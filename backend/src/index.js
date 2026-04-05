@@ -9,8 +9,10 @@ import { accountRoutes } from "./routes/accountRoutes.js";
 import { groupRoutes } from "./routes/groupRoutes.js";
 import { messageRoutes } from "./routes/messageRoutes.js";
 import { qrRoutes } from "./routes/qrRoutes.js";
+import { schedulerRoutes } from "./routes/schedulerRoutes.js";
 import { ZaloManager } from "./services/ZaloManager.js";
 import { QrLoginService } from "./services/QrLoginService.js";
+import { SchedulerService } from "./services/SchedulerService.js";
 
 dotenv.config();
 
@@ -20,11 +22,8 @@ const httpServer = createServer(app);
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(",").map((o) => o.trim())
   : true;
-// socket.on("batch:stop", () => {
-//   zaloManager.stopBatch();
-// });
+
 const io = new Server(httpServer, {
-  
   cors: { origin: ALLOWED_ORIGINS, methods: ["GET", "POST"] },
 });
 
@@ -40,16 +39,21 @@ app.set("zaloManager", zaloManager);
 const qrLoginService = new QrLoginService(io, zaloManager);
 app.set("qrLoginService", qrLoginService);
 
+const schedulerService = new SchedulerService(io, zaloManager);
+app.set("schedulerService", schedulerService);
+
+// ✅ Health check — UptimeRobot ping vào đây để giữ server không ngủ
+app.get("/health", (req, res) => res.json({ status: "ok" }));
+
 app.use("/api/accounts", accountRoutes);
 app.use("/api/groups", groupRoutes);
 app.use("/api/messages", messageRoutes);
 app.use("/api/qr", qrRoutes);
+app.use("/api/scheduler", schedulerRoutes);
 
 io.on("connection", (socket) => {
   console.log("Client connected:", socket.id);
-socket.on("batch:stop", () => {
-  zaloManager.stopBatch();
-});
+
   // 1. GET ACCOUNTS
   socket.on("get:accounts", () => {
     socket.emit("accounts", zaloManager.getAccounts());
@@ -74,117 +78,83 @@ socket.on("batch:stop", () => {
     socket.emit("friends:list", result);
   });
 
-  // 3. GET GROUPS - lấy danh sách nhóm của các account được chọn
-socket.on("get:groups", async ({ accountIds }) => {
-  const result = [];
-
-  for (const accId of accountIds) {
-    const api = zaloManager.getApi(accId);
-    if (!api) continue;
-
-    try {
-      const raw = await api.getAllGroups();
-      const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
-      const groupIds = Object.keys(raw?.gridVerMap || {});
-
-      const infoResult = await api.getGroupInfo(groupIds);
-      const gridInfoMap = infoResult?.gridInfoMap || {};
-
-      Object.values(gridInfoMap).forEach(g => {
-        result.push({
-          accountId:   accId,
-          ownerName:   accInfo?.name || "",
-          groupId:     g.groupId,
-          groupLink:   g.linkJoin   || "",
-          name:        g.name       || "Không tên",
-          avatar:      g.avt        || "",
-          totalMember: g.totalMem   || g.memVerList?.length || g.memberIds?.length || 0,
-        });
-      });
-
-    } catch (err) {
-      console.error("Lỗi get groups:", err.message);
-    }
-  }
-
-  socket.emit("groups:list", result);
-});
-  // 3b. GET GROUP MEMBERS - lấy thành viên của 1 nhóm cụ thể (qua groupLink)
-socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
-  try {
-    const api = zaloManager.getApi(accountId);
-    if (!api) return socket.emit("group-members:list", []);
-
-    const res = await api.getGroupInfo(groupId);
-    const group = res?.gridInfoMap?.[groupId];
-    if (!group) return socket.emit("group-members:list", []);
-
-    const creatorId = String(group.creatorId || "");
-    const adminIds = new Set((group.adminIds || []).map(String));
-
-    // 👉 lấy userId từ memVerList
-    let members = group.memVerList.map((item, index) => {
-      const userId = item.split("_")[0];
-
-      let role = "Thành viên";
-      if (userId === creatorId) role = "Trưởng nhóm";
-      else if (adminIds.has(userId)) role = "Phó nhóm";
-
-      return {
-        stt: index + 1,
-        userId,
-        name: "Loading...",
-        avatar: "",
-        role,
-      };
-    });
-
-    // 🔥 CHIA BATCH
-    const chunkSize = 50;
-
-    for (let i = 0; i < members.length; i += chunkSize) {
-      const chunk = members.slice(i, i + chunkSize);
-      const ids = chunk.map(m => m.userId);
-
+  // 3. GET GROUPS
+  socket.on("get:groups", async ({ accountIds }) => {
+    const result = [];
+    for (const accId of accountIds) {
+      const api = zaloManager.getApi(accId);
+      if (!api) continue;
       try {
-        const resInfo = await api.getUserInfo(ids);
-        const profiles = resInfo.changed_profiles || {}; // ✅ FIX Ở ĐÂY
-
-        chunk.forEach(m => {
-          const info = profiles[m.userId]; // ✅ đúng key
-
-          if (info) {
-            m.name = info.displayName || m.userId;
-            m.avatar = info.avatar || "";
-          } else {
-            m.name = m.userId; // fallback
-          }
+        const raw = await api.getAllGroups();
+        const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
+        const groupIds = Object.keys(raw?.gridVerMap || {});
+        const infoResult = await api.getGroupInfo(groupIds);
+        const gridInfoMap = infoResult?.gridInfoMap || {};
+        Object.values(gridInfoMap).forEach(g => {
+          result.push({
+            accountId:   accId,
+            ownerName:   accInfo?.name || "",
+            groupId:     g.groupId,
+            groupLink:   g.linkJoin   || "",
+            name:        g.name       || "Không tên",
+            avatar:      g.avt        || "",
+            totalMember: g.totalMem   || g.memVerList?.length || g.memberIds?.length || 0,
+          });
         });
-
       } catch (err) {
-        console.log("Lỗi getUserInfo:", err.message);
+        console.error("Lỗi get groups:", err.message);
       }
     }
+    socket.emit("groups:list", result);
+  });
 
-    // 👉 filter nếu cần
-    if (skipLeader) {
-      members = members.filter(m => m.role === "Thành viên");
+  // 3b. GET GROUP MEMBERS
+  socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
+    try {
+      const api = zaloManager.getApi(accountId);
+      if (!api) return socket.emit("group-members:list", []);
+      const res = await api.getGroupInfo(groupId);
+      const group = res?.gridInfoMap?.[groupId];
+      if (!group) return socket.emit("group-members:list", []);
+      const creatorId = String(group.creatorId || "");
+      const adminIds = new Set((group.adminIds || []).map(String));
+      let members = group.memVerList.map((item, index) => {
+        const userId = item.split("_")[0];
+        let role = "Thành viên";
+        if (userId === creatorId) role = "Trưởng nhóm";
+        else if (adminIds.has(userId)) role = "Phó nhóm";
+        return { stt: index + 1, userId, name: "Loading...", avatar: "", role };
+      });
+      const chunkSize = 50;
+      for (let i = 0; i < members.length; i += chunkSize) {
+        const chunk = members.slice(i, i + chunkSize);
+        const ids = chunk.map(m => m.userId);
+        try {
+          const resInfo = await api.getUserInfo(ids);
+          const profiles = resInfo.changed_profiles || {};
+          chunk.forEach(m => {
+            const info = profiles[m.userId];
+            if (info) { m.name = info.displayName || m.userId; m.avatar = info.avatar || ""; }
+            else m.name = m.userId;
+          });
+        } catch (err) {
+          console.log("Lỗi getUserInfo:", err.message);
+        }
+      }
+      if (skipLeader) members = members.filter(m => m.role === "Thành viên");
+      socket.emit("group-members:list", members);
+    } catch (err) {
+      console.error("Lỗi:", err.message);
+      socket.emit("group-members:list", []);
     }
+  });
 
-    socket.emit("group-members:list", members);
-
-  } catch (err) {
-    console.error("Lỗi:", err.message);
-    socket.emit("group-members:list", []);
-  }
-});
   // 4. SEND BY PHONE
   socket.on("msg:send-by-phone", async (payload) => {
     const { accountIds, phones, message, imageBase64, config } = payload;
     let done = 0, successCount = 0, failCount = 0;
     const total = phones.length;
     socket._stopMsg = false;
-
     for (const phone of phones) {
       if (socket._stopMsg) break;
       const accId = accountIds[done % accountIds.length];
@@ -214,7 +184,6 @@ socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
     let done = 0, successCount = 0, failCount = 0;
     const total = friendIds.length;
     socket._stopMsg = false;
-
     for (const userId of friendIds) {
       if (socket._stopMsg) break;
       const accId = accountIds[done % accountIds.length];
@@ -238,7 +207,6 @@ socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
     let done = 0, successCount = 0, failCount = 0;
     const total = memberIds.length;
     socket._stopMsg = false;
-
     for (const userId of memberIds) {
       if (socket._stopMsg) break;
       const accId = accountIds[done % accountIds.length];
@@ -261,9 +229,7 @@ socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
   });
 
   // 7. STOP
-  socket.on("msg:stop", () => {
-    socket._stopMsg = true;
-  });
+  socket.on("msg:stop", () => { socket._stopMsg = true; });
 
   socket.on("disconnect", () => console.log("Client disconnected:", socket.id));
 });
