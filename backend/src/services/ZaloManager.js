@@ -245,16 +245,17 @@ export class ZaloManager {
     }
 
     const stat = fs.statSync(filePath);
-    console.log(`[sendSingleImage] File exists, size=${stat.size} bytes, path=${filePath}`);
+    console.log(`[sendSingleImage] File exists size=${stat.size} path=${filePath}`);
 
     try {
-      console.log(`[sendSingleImage] Calling api.sendMessage with attachments...`);
-      const result = await api.sendMessage(
-        { msg: "", attachments: [filePath] },
-        userId,
-        ThreadType.User
-      );
-      console.log(`[sendSingleImage] SUCCESS result=`, JSON.stringify(result));
+      // uploadAttachment tự gửi ảnh đến người dùng trong zca-js
+      console.log(`[sendSingleImage] Calling uploadAttachment...`);
+      const uploaded = await api.uploadAttachment([filePath], userId, ThreadType.User);
+      console.log(`[sendSingleImage] uploadAttachment result=`, JSON.stringify(uploaded));
+
+      if (!uploaded || uploaded.length === 0) {
+        throw new Error("uploadAttachment trả về rỗng");
+      }
     } catch (err) {
       console.error(`[sendSingleImage] ERROR:`, err.message);
       throw err;
