@@ -242,9 +242,7 @@ export class ZaloManager {
       return { filePath: tmpPath, isTemp: true };
     }
     // type === "file": value là relative path (vd: "uploads/abc.jpg")
-    console.log("PATH:", filePath);
-console.log("EXIST:", fs.existsSync(filePath));
-console.log("SIZE:", fs.statSync(filePath).size);
+   
     const filePath = path.resolve(rootDir, imageSource.value);
     console.log(`[_resolveImagePath] File path resolved -> ${filePath}`);
     return { filePath, isTemp: false };
@@ -253,11 +251,11 @@ console.log("SIZE:", fs.statSync(filePath).size);
   // ── Upload 1 ảnh lấy attachment object (dùng lại cho nhiều người) ────────
   async _uploadImageOnce(api, filePath, firstUserId) {
     console.log(`[_uploadImageOnce] uploading ${filePath} ...`);
-    const fs = await import("fs");
+    
 
 const buffer = fs.readFileSync(filePath);
-
-const uploaded = await api.uploadAttachment(buffer, members[0].userId, ThreadType.User);
+console.log("SIZE:", buffer.length);
+const uploaded = await api.uploadAttachment([buffer], userId, ThreadType.User);
 
 console.log("UPLOAD RESULT:", uploaded);
     const attachment = uploaded?.[0] ?? null;
@@ -349,7 +347,11 @@ console.log("UPLOAD RESULT:", uploaded);
         for (const src of imageSources) {
           const { filePath, isTemp } = await this._resolveImagePath(src);
           try {
-            const uploaded = await api.uploadAttachment([filePath], members[0].userId, ThreadType.User);
+            const buffer = fs.readFileSync(filePath);
+
+const uploaded = await api.uploadAttachment([buffer], members[0].userId, ThreadType.User);
+
+console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, uploaded);
             console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, JSON.stringify(uploaded));
             const attachment = Array.isArray(uploaded) ? uploaded[0] : uploaded;
             attachments.push(attachment || null);
