@@ -242,6 +242,9 @@ export class ZaloManager {
       return { filePath: tmpPath, isTemp: true };
     }
     // type === "file": value là relative path (vd: "uploads/abc.jpg")
+    console.log("PATH:", filePath);
+console.log("EXIST:", fs.existsSync(filePath));
+console.log("SIZE:", fs.statSync(filePath).size);
     const filePath = path.resolve(rootDir, imageSource.value);
     console.log(`[_resolveImagePath] File path resolved -> ${filePath}`);
     return { filePath, isTemp: false };
@@ -250,7 +253,13 @@ export class ZaloManager {
   // ── Upload 1 ảnh lấy attachment object (dùng lại cho nhiều người) ────────
   async _uploadImageOnce(api, filePath, firstUserId) {
     console.log(`[_uploadImageOnce] uploading ${filePath} ...`);
-    const uploaded = await api.uploadAttachment([filePath], firstUserId, ThreadType.User);
+    const fs = await import("fs");
+
+const buffer = fs.readFileSync(filePath);
+
+const uploaded = await api.uploadAttachment(buffer, members[0].userId, ThreadType.User);
+
+console.log("UPLOAD RESULT:", uploaded);
     const attachment = uploaded?.[0] ?? null;
     console.log(`[_uploadImageOnce] result=`, JSON.stringify(attachment));
     if (!attachment) throw new Error("uploadAttachment trả về null");
