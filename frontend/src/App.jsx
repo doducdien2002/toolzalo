@@ -10,6 +10,7 @@ import styles from "./App.module.css";
 import { MessageByPhone }   from "./components/MessageByPhone";
 import { MessageByFriends } from "./components/MessageByFriends";
 import { MessageByGroup }   from "./components/MessageByGroup";
+
 /* ─────────────────────────────────────────────
    NAV STRUCTURE
    ───────────────────────────────────────────── */
@@ -18,44 +19,49 @@ const NAV = [
     id: "account",
     icon: "👤",
     label: "Quản lý tài khoản",
+    iconClass: "iconAccount",
     subs: [
-      { id: "account-list", icon: "📋", label: "Danh sách tài khoản" },
+      { id: "account-list", label: "Danh sách tài khoản" },
     ],
   },
   {
     id: "group",
     icon: "👥",
     label: "Chức năng nhóm",
+    iconClass: "iconGroup",
     subs: [
-      { id: "group-interact", icon: "⚡", label: "Tương tác nhóm" },
-      { id: "group-link",     icon: "🔗", label: "Tương tác với link nhóm" },
+      { id: "group-interact", label: "Tương tác nhóm" },
+      { id: "group-link",     label: "Tương tác link nhóm" },
     ],
   },
   {
     id: "message",
     icon: "💬",
     label: "Chức năng nhắn tin",
+    iconClass: "iconMessage",
     subs: [
-      { id: "msg-phone",   icon: "📱", label: "Theo số điện thoại" },
-      { id: "msg-friends", icon: "🤝", label: "Theo bạn bè" },
-      { id: "msg-group",   icon: "👥", label: "Theo nhóm" },
+      { id: "msg-phone",   label: "Theo số điện thoại" },
+      { id: "msg-friends", label: "Theo bạn bè" },
+      { id: "msg-group",   label: "Theo nhóm" },
     ],
   },
   {
     id: "friend",
     icon: "🔗",
     label: "Chức năng kết bạn",
+    iconClass: "iconFriend",
     subs: [
-      { id: "friend-add",    icon: "➕", label: "Kết bạn" },
-      { id: "friend-manage", icon: "📂", label: "Quản lý kết bạn" },
+      { id: "friend-add",    label: "Kết bạn" },
+      { id: "friend-manage", label: "Quản lý kết bạn" },
     ],
   },
   {
     id: "util",
     icon: "🧩",
     label: "Tiện ích",
+    iconClass: "iconUtil",
     subs: [
-      { id: "util-misc", icon: "⚙️", label: "Tiện ích khác" },
+      { id: "util-misc", label: "Tiện ích khác" },
     ],
   },
 ];
@@ -63,7 +69,7 @@ const NAV = [
 /* ─────────────────────────────────────────────
    ACCOUNT DROPDOWN
    ───────────────────────────────────────────── */
-function AccountDropdown({ socket }) {
+function AccountDropdown({ socket, onAccountAdded }) {
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
   const toggleSelectAccount = useStore((s) => s.toggleSelectAccount);
@@ -164,13 +170,33 @@ function AccountDropdown({ socket }) {
         </div>
       )}
 
-      {showLogin && <LoginModal socket={socket} onClose={() => setShowLogin(false)} onSuccess={fetchAccounts} />}
-      {qrRelogin && <LoginModal socket={socket} initialStep="qr" targetAccount={qrRelogin}
-        onClose={() => setQrRelogin(null)} onSuccess={() => { fetchAccounts(); setQrRelogin(null); }} />}
-      {ctxMenu && <ContextMenu x={ctxMenu.x} y={ctxMenu.y} account={ctxMenu.account}
-        onClose={() => setCtxMenu(null)}
-        onRemove={(id) => removeAccount(id)}
-        onLoginQr={(acc) => { setQrRelogin(acc); setCtxMenu(null); }} />}
+      {showLogin && (
+        <LoginModal
+          socket={socket}
+          onClose={() => setShowLogin(false)}
+          onSuccess={() => {
+            fetchAccounts();
+            onAccountAdded && onAccountAdded();
+          }}
+        />
+      )}
+      {qrRelogin && (
+        <LoginModal
+          socket={socket}
+          initialStep="qr"
+          targetAccount={qrRelogin}
+          onClose={() => setQrRelogin(null)}
+          onSuccess={() => { fetchAccounts(); setQrRelogin(null); }}
+        />
+      )}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x} y={ctxMenu.y} account={ctxMenu.account}
+          onClose={() => setCtxMenu(null)}
+          onRemove={(id) => removeAccount(id)}
+          onLoginQr={(acc) => { setQrRelogin(acc); setCtxMenu(null); }}
+        />
+      )}
     </div>
   );
 }
@@ -179,14 +205,34 @@ function AccountDropdown({ socket }) {
    USER BADGE
    ───────────────────────────────────────────── */
 function UserBadge() {
-  const { user, logout } = useAuth();
+  const { user, userInfo, logout } = useAuth();
   const [confirm, setConfirm] = useState(false);
   if (!user) return null;
-  const displayName = user.displayName || user.email?.split("@")[0] || "User";
+
+  const displayName = userInfo?.displayName || user.displayName || user.email?.split("@")[0] || "User";
+
+  let daysLeft = null;
+  if (userInfo?.expiresAt) {
+    const now     = new Date();
+    const expires = userInfo.expiresAt.toDate();
+    const diff    = Math.ceil((expires - now) / (1000 * 60 * 60 * 24));
+    daysLeft = diff > 0 ? diff : 0;
+  }
+
   return (
     <div className={styles.userBadge}>
       <div className={styles.userBadgeAvatar}>{displayName[0]?.toUpperCase()}</div>
-      <span className={styles.userBadgeName}>{displayName}</span>
+      <div className={styles.userBadgeInfo}>
+        <span className={styles.userBadgeName}>{displayName}</span>
+        {daysLeft !== null && (
+          <span
+            className={styles.userBadgeDays}
+            style={{ color: daysLeft <= 3 ? "#ef4444" : undefined }}
+          >
+            Còn {daysLeft} ngày
+          </span>
+        )}
+      </div>
       {!confirm ? (
         <button className={styles.logoutBtn} onClick={() => setConfirm(true)} title="Đăng xuất">⎋</button>
       ) : (
@@ -216,11 +262,11 @@ function ComingSoon({ icon, label }) {
 /* ─────────────────────────────────────────────
    SIDEBAR
    ───────────────────────────────────────────── */
-function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running, collapsed, onToggle }) {
+function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running, collapsed, onToggle, mobileOpen, onMobileClose, onAccountAdded }) {
   const [expanded, setExpanded] = useState(() => {
     const init = {};
     NAV.forEach(n => { init[n.id] = false; });
-    init["group"] = true; // mở sẵn group
+    init["group"] = true;
     return init;
   });
 
@@ -231,87 +277,105 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
     onNavClick(nav.id);
   };
 
+  const handleSubClick = (navId, subId) => {
+    onSubClick(navId, subId);
+    onMobileClose();
+  };
+
   return (
-    <div className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ""}`}>
-      {/* ── Logo + Toggle ── */}
-      <div className={styles.sidebarLogo}>
-        <div className={styles.sidebarLogoCircle}>Z</div>
-        {!collapsed && (
-          <div className={styles.sidebarLogoText}>
-            <div className={styles.sidebarBrand}>MAOFAST</div>
-            <div className={styles.sidebarVersion}>Phần mềm tự động Zalo</div>
-          </div>
-        )}
-        <button
-          className={styles.sidebarToggleBtn}
-          onClick={onToggle}
-          title={collapsed ? "Mở rộng" : "Thu gọn"}
-        >
-          {collapsed ? "›" : "‹"}
-        </button>
-      </div>
+    <>
+      <div
+        className={`${styles.sidebarOverlay} ${mobileOpen ? "" : styles.sidebarOverlayHidden}`}
+        onClick={onMobileClose}
+      />
 
-      {/* ── Nav ── */}
-      <div className={styles.sidebarNav}>
-        {NAV.map(nav => {
-          const isOpen   = expanded[nav.id] && !collapsed;
-          const isActive = activeNav === nav.id;
-          return (
-            <div key={nav.id}>
-              <button
-                className={`${styles.sidebarItem} ${isActive ? styles.sidebarItemActive : ""}`}
-                onClick={() => handleNavClick(nav)}
-                title={collapsed ? nav.label : undefined}
-              >
-                <span className={styles.sidebarItemIcon}>{nav.icon}</span>
-                {!collapsed && (
-                  <>
-                    <span className={styles.sidebarItemLabel}>{nav.label}</span>
-                    {nav.subs?.length > 0 && (
-                      <span className={`${styles.sidebarChevron} ${isOpen ? styles.sidebarChevronOpen : ""}`}>
-                        ›
-                      </span>
-                    )}
-                  </>
-                )}
-              </button>
-
-              {isOpen && nav.subs?.map(sub => (
-                <button
-                  key={sub.id}
-                  className={`${styles.sidebarSub} ${activeSub === sub.id ? styles.sidebarSubActive : ""}`}
-                  onClick={() => onSubClick(nav.id, sub.id)}
-                >
-                  <span className={styles.sidebarSubLine} />
-                  <span className={styles.sidebarSubLabel}>{sub.label}</span>
-                </button>
-              ))}
+      <div className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ""} ${mobileOpen ? styles.sidebarMobileOpen : ""}`}>
+        {/* ── Logo + Toggle ── */}
+        <div className={styles.sidebarLogo}>
+          <div className={styles.sidebarLogoCircle}>Z</div>
+          {!collapsed && (
+            <div className={styles.sidebarLogoText}>
+              <div className={styles.sidebarBrand}>MAOFAST</div>
+              <div className={styles.sidebarVersion}>Phần mềm tự động Zalo</div>
             </div>
-          );
-        })}
-      </div>
+          )}
+          <button
+            className={styles.sidebarToggleBtn}
+            onClick={onToggle}
+            title={collapsed ? "Mở rộng" : "Thu gọn"}
+          >
+            {collapsed ? "›" : "‹"}
+          </button>
+        </div>
 
-      {/* ── Footer ── */}
-      <div className={styles.sidebarFooter}>
-        {!collapsed && (
-          <>
-            {running && (
-              <div className={styles.runningBadge}>
-                <span className={styles.pulse} />
-                Đang chạy...
+        {/* ── Nav ── */}
+        <div className={styles.sidebarNav}>
+          {NAV.map(nav => {
+            const isOpen   = expanded[nav.id] && !collapsed;
+            const isActive = activeNav === nav.id;
+            return (
+              <div key={nav.id} className={styles.sidebarNavGroup}>
+                <button
+                  className={`${styles.sidebarItem} ${isActive ? styles.sidebarItemActive : ""}`}
+                  onClick={() => handleNavClick(nav)}
+                  title={collapsed ? nav.label : undefined}
+                >
+                  <span className={`${styles.sidebarItemIcon} ${styles[nav.iconClass]}`}>
+                    {nav.icon}
+                  </span>
+                  {!collapsed && (
+                    <>
+                      <span className={styles.sidebarItemLabel}>{nav.label}</span>
+                      {nav.subs?.length > 0 && (
+                        <span className={`${styles.sidebarChevron} ${isOpen ? styles.sidebarChevronOpen : ""}`}>
+                          ›
+                        </span>
+                      )}
+                    </>
+                  )}
+                </button>
+
+                {isOpen && (
+                  <div className={styles.sidebarSubGroup}>
+                    {nav.subs.map(sub => (
+                      <button
+                        key={sub.id}
+                        className={`${styles.sidebarSub} ${activeSub === sub.id ? styles.sidebarSubActive : ""}`}
+                        onClick={() => handleSubClick(nav.id, sub.id)}
+                      >
+                        <span className={styles.sidebarSubDot} />
+                        <span className={styles.sidebarSubLabel}>{sub.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-            <AccountDropdown socket={socket} />
-            <UserBadge />
-          </>
-        )}
-        {collapsed && running && (
-          <div className={styles.runningDot} title="Đang chạy...">
-            <span className={styles.pulse} />
-          </div>
-        )}
+            );
+          })}
+        </div>
+
+        {/* ── Footer ── */}
+        <div className={styles.sidebarFooter}>
+          {!collapsed && (
+            <>
+              {running && (
+                <div className={styles.runningBadge}>
+                  <span className={styles.pulse} />
+                  Đang chạy...
+                </div>
+              )}
+              <AccountDropdown socket={socket} onAccountAdded={onAccountAdded} />
+              <UserBadge />
+            </>
+          )}
+          {collapsed && running && (
+            <div className={styles.runningDot} title="Đang chạy...">
+              <span className={styles.pulse} />
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -323,11 +387,22 @@ function MainApp() {
   const fetchAccounts = useStore((s) => s.fetchAccounts);
   const running       = useStore((s) => s.running);
 
-  const [activeNav, setActiveNav] = useState("group");
-  const [activeSub, setActiveSub] = useState("group-interact");
-  const [collapsed, setCollapsed] = useState(false);
+  const [activeNav,   setActiveNav]   = useState("group");
+  const [activeSub,   setActiveSub]   = useState("group-interact");
+  const [collapsed,   setCollapsed]   = useState(false);
+  const [mobileOpen,  setMobileOpen]  = useState(false);
 
   useEffect(() => { fetchAccounts(); }, [fetchAccounts]);
+
+  const isMobile = () => window.innerWidth < 640;
+
+  const handleToggle = () => {
+    if (isMobile()) {
+      setMobileOpen(o => !o);
+    } else {
+      setCollapsed(c => !c);
+    }
+  };
 
   const handleNavClick = (navId) => {
     const nav = NAV.find(n => n.id === navId);
@@ -340,17 +415,23 @@ function MainApp() {
     setActiveSub(subId);
   };
 
+  // Sau khi thêm tài khoản thành công → chuyển về trang danh sách
+  const handleAccountAdded = () => {
+    setActiveNav("account");
+    setActiveSub("account-list");
+  };
+
   const currentNavObj = NAV.find(n => n.id === activeNav);
   const currentSubObj = currentNavObj?.subs?.find(s => s.id === activeSub);
 
   const renderContent = () => {
     switch (activeSub) {
-      case "account-list":   return <AccountListPanel socket={socket} />;
+      case "account-list":   return <AccountListPanel socket={socket} onAccountAdded={handleAccountAdded} />;
       case "group-interact": return <GroupInteraction socket={socket} />;
       case "group-link":     return <ComingSoon icon="🔗" label="Tương tác với link nhóm" />;
-     case "msg-phone":    return <MessageByPhone   socket={socket} />;
-case "msg-friends":  return <MessageByFriends socket={socket} />;
-case "msg-group":    return <MessageByGroup   socket={socket} />;
+      case "msg-phone":      return <MessageByPhone   socket={socket} />;
+      case "msg-friends":    return <MessageByFriends socket={socket} />;
+      case "msg-group":      return <MessageByGroup   socket={socket} />;
       case "friend-add":     return <ComingSoon icon="➕" label="Kết bạn" />;
       case "friend-manage":  return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
       case "util-misc":      return <ComingSoon icon="⚙️" label="Tiện ích khác" />;
@@ -368,16 +449,18 @@ case "msg-group":    return <MessageByGroup   socket={socket} />;
         onSubClick={handleSubClick}
         running={running}
         collapsed={collapsed}
-        onToggle={() => setCollapsed(c => !c)}
+        onToggle={handleToggle}
+        mobileOpen={mobileOpen}
+        onMobileClose={() => setMobileOpen(false)}
+        onAccountAdded={handleAccountAdded}
       />
 
       <div className={styles.mainArea}>
-        {/* Topbar breadcrumb */}
         <div className={styles.topBar}>
           <button
             className={styles.topBarToggle}
-            onClick={() => setCollapsed(c => !c)}
-            title={collapsed ? "Mở sidebar" : "Ẩn sidebar"}
+            onClick={handleToggle}
+            title="Menu"
           >
             ☰
           </button>
@@ -441,7 +524,7 @@ export default function App() {
 /* ─────────────────────────────────────────────
    ACCOUNT LIST PANEL
    ───────────────────────────────────────────── */
-function AccountListPanel({ socket }) {
+function AccountListPanel({ socket, onAccountAdded }) {
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
   const toggleSelectAccount = useStore((s) => s.toggleSelectAccount);
@@ -538,13 +621,33 @@ function AccountListPanel({ socket }) {
         </table>
       </div>
 
-      {showLogin && <LoginModal socket={socket} onClose={() => setShowLogin(false)} onSuccess={fetchAccounts} />}
-      {qrRelogin && <LoginModal socket={socket} initialStep="qr" targetAccount={qrRelogin}
-        onClose={() => setQrRelogin(null)} onSuccess={() => { fetchAccounts(); setQrRelogin(null); }} />}
-      {ctxMenu && <ContextMenu x={ctxMenu.x} y={ctxMenu.y} account={ctxMenu.account}
-        onClose={() => setCtxMenu(null)}
-        onRemove={(id) => removeAccount(id)}
-        onLoginQr={(acc) => { setQrRelogin(acc); setCtxMenu(null); }} />}
+      {showLogin && (
+        <LoginModal
+          socket={socket}
+          onClose={() => setShowLogin(false)}
+          onSuccess={() => {
+            fetchAccounts();
+            onAccountAdded && onAccountAdded();
+          }}
+        />
+      )}
+      {qrRelogin && (
+        <LoginModal
+          socket={socket}
+          initialStep="qr"
+          targetAccount={qrRelogin}
+          onClose={() => setQrRelogin(null)}
+          onSuccess={() => { fetchAccounts(); setQrRelogin(null); }}
+        />
+      )}
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x} y={ctxMenu.y} account={ctxMenu.account}
+          onClose={() => setCtxMenu(null)}
+          onRemove={(id) => removeAccount(id)}
+          onLoginQr={(acc) => { setQrRelogin(acc); setCtxMenu(null); }}
+        />
+      )}
     </div>
   );
 }

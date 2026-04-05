@@ -55,6 +55,8 @@ export function GroupInteraction() {
 
       {/* ── Top Bar ── */}
       <div className={styles.topBar}>
+
+        {/* Hàng 1: Link input + Quét */}
         <div className={styles.groupInput}>
           <span className={styles.inputLabel}>Link nhóm</span>
           <input
@@ -73,31 +75,35 @@ export function GroupInteraction() {
           </button>
         </div>
 
-        <div className={styles.stats}>
-          <div className={styles.statChip}>🔵 Bôi đen: <b>{selectedMembers.length}</b></div>
-          <div className={styles.statChip}>👥 Tổng: <b>{members.length}</b></div>
-          {running && countdown > 0 && (
-            <div className={styles.countdown}>⏱ <b>{countdown}s</b></div>
-          )}
+        {/* Hàng 2: Stats + Run button cùng hàng */}
+        <div className={styles.statsRow}>
+          <div className={styles.stats}>
+            <div className={styles.statChip}>🔵 Bôi đen: <b>{selectedMembers.length}</b></div>
+            <div className={styles.statChip}>👥 Tổng: <b>{members.length}</b></div>
+            {running && countdown > 0 && (
+              <div className={styles.countdown}>⏱ <b>{countdown}s</b></div>
+            )}
+          </div>
+
+          <div className={styles.runBtns}>
+            {!running ? (
+              <button
+                className="btn btn-success btn-sm"
+                onClick={runBatch}
+                disabled={!canRun}
+                title={
+                  noAction ? "Hãy chọn ít nhất một hành động" :
+                  imageMissing ? "Hãy upload ảnh trước khi gửi" : ""
+                }
+              >
+                ▶ Chạy ({selectedMembers.length})
+              </button>
+            ) : (
+              <button className="btn btn-danger btn-sm" onClick={stopBatch}>⏹ Dừng</button>
+            )}
+          </div>
         </div>
 
-        <div className={styles.runBtns}>
-          {!running ? (
-            <button
-              className="btn btn-success btn-sm"
-              onClick={runBatch}
-              disabled={!canRun}
-              title={
-                noAction ? "Hãy chọn ít nhất một hành động" :
-                imageMissing ? "Hãy upload ảnh trước khi gửi" : ""
-              }
-            >
-              ▶ Chạy ({selectedMembers.length})
-            </button>
-          ) : (
-            <button className="btn btn-danger btn-sm" onClick={stopBatch}>⏹ Dừng</button>
-          )}
-        </div>
       </div>
 
       {/* ── Tab Bar ── */}
@@ -189,7 +195,6 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
     </div>
   );
 
-  // Lọc theo tên hoặc SĐT
   const filtered = members.filter((m) => {
     const q = (searchText || "").toLowerCase();
     return (
@@ -204,12 +209,10 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
   const handleToggleAll = () => {
     const filteredIds = filtered.map((m) => m.userId);
     if (allFilteredSelected) {
-      // Bỏ chọn tất cả trong filtered
       filteredIds.forEach((id) => {
         if (selectedMembers.includes(id)) onToggle(id);
       });
     } else {
-      // Chọn tất cả trong filtered chưa được chọn
       filteredIds.forEach((id) => {
         if (!selectedMembers.includes(id)) onToggle(id);
       });
@@ -219,7 +222,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
   return (
     <div className={styles.tableWrap}>
 
-      {/* ── Ô tìm kiếm ── */}
+      {/* Ô tìm kiếm */}
       <div style={{
         padding: "8px 12px",
         borderBottom: "1px solid var(--border)",
@@ -322,10 +325,10 @@ function ConfigPanel({ config, onChange }) {
     try {
       const formData = new FormData();
       files.forEach((f) => formData.append("images", f));
-    const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/messages/upload-images`, {
-  method: "POST",
-  body: formData,
-});
+      const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/messages/upload-images`, {
+        method: "POST",
+        body: formData,
+      });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "Upload thất bại");
       onChange({ imageSources: [...imageSources, ...data.files] });
@@ -350,7 +353,7 @@ function ConfigPanel({ config, onChange }) {
       <div className={styles.configSection}>
         <div className={styles.configTitle}>🎯 Chọn hành động</div>
 
-        {/* ── Bỏ qua trưởng/phó nhóm ── */}
+        {/* Bỏ qua trưởng/phó nhóm */}
         <div style={{
           display: "flex",
           alignItems: "center",
@@ -457,7 +460,7 @@ function ConfigPanel({ config, onChange }) {
                   {imageSources.map((img, idx) => (
                     <div key={idx} style={{position:"relative"}}>
                       <img
-                       src={`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}${img.previewUrl}`}
+                        src={`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}${img.previewUrl}`}
                         alt={img.originalName}
                         title={`${idx + 1}. ${img.originalName}`}
                         style={{width:72,height:72,objectFit:"cover",borderRadius:6,border:"2px solid var(--border)",cursor:"default"}}

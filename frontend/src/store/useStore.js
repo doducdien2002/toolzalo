@@ -11,21 +11,43 @@ export const useStore = create((set, get) => {
   socket.on("account:added",   () => get().fetchAccounts());
   socket.on("account:removed", () => get().fetchAccounts());
 
-  // Khi account Pending -> Live sau khi quét QR trên browser
   socket.on("account:upgraded", ({ accountId, info }) => {
     get().updateAccount(accountId, { ...info, status: "Live" });
   });
 
   socket.on("action:result", (result) => {
     if (result.userId) {
-      const statusText =
-        result.action === "addFriend"
-          ? result.status === "success"
+      let statusText;
+
+      switch (result.action) {
+        case "addFriend":
+          statusText = result.status === "success"
             ? `[${result.accountName}]: Gửi kết bạn thành công`
-            : `[${result.accountName}]: Lỗi - ${result.message}`
-          : result.status === "success"
-          ? `[${result.accountName}]: Nhắn tin thành công`
-          : `[${result.accountName}]: Lỗi - ${result.message}`;
+            : `[${result.accountName}]: Lỗi kết bạn - ${result.message}`;
+          break;
+
+        case "sendImage":
+          if (result.status === "success") {
+            statusText = `[${result.accountName}]: Gửi ảnh thành công`;
+          } else if (result.status === "partial") {
+            statusText = `[${result.accountName}]: ${result.message}`;
+          } else {
+            statusText = `[${result.accountName}]: Lỗi gửi ảnh - ${result.message}`;
+          }
+          break;
+
+        case "sendMessage":
+          statusText = result.status === "success"
+            ? `[${result.accountName}]: Nhắn tin thành công`
+            : `[${result.accountName}]: Lỗi nhắn tin - ${result.message}`;
+          break;
+
+        default:
+          statusText = result.status === "success"
+            ? `[${result.accountName}]: Thành công`
+            : `[${result.accountName}]: Lỗi - ${result.message}`;
+      }
+
       get().updateMemberStatus(result.userId, statusText);
     }
     get().addLog(result);
@@ -55,7 +77,6 @@ export const useStore = create((set, get) => {
       }
     },
 
-    // Cập nhật 1 account trong store theo accountId (không cần fetch lại toàn bộ)
     updateAccount: (accountId, patch) => {
       set((s) => ({
         accounts: s.accounts.map((a) =>

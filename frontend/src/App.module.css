@@ -2,14 +2,13 @@
    CSS VARIABLES
    ════════════════════════════════════════════════ */
 :root {
-  --sidebar-bg:      #1a1d2e;
-  --sidebar-hover:   rgba(255,255,255,0.06);
-  --sidebar-active:  rgba(26,115,232,0.18);
-  --sidebar-border:  rgba(255,255,255,0.07);
-  --sidebar-text:    rgba(255,255,255,0.65);
-  --sidebar-text2:   rgba(255,255,255,0.35);
+  --sidebar-bg:      #ffffff;
+  --sidebar-hover:   rgba(0,0,0,0.04);
+  --sidebar-border:  #e2e5ee;
+  --sidebar-text:    #374151;
+  --sidebar-text2:   #9ba3b8;
   --sidebar-accent:  #1a73e8;
-  --sidebar-width:   220px;
+  --sidebar-width:   230px;
 
   --bg1:     #fff;
   --bg2:     #f5f6fa;
@@ -21,7 +20,7 @@
 }
 
 /* ════════════════════════════════════════════════
-   APP SHELL — sidebar layout
+   APP SHELL
    ════════════════════════════════════════════════ */
 .app {
   display: flex;
@@ -38,7 +37,7 @@
   width: var(--sidebar-width);
   min-width: var(--sidebar-width);
   height: 100vh;
-  background: var(--sidebar-bg);
+  background: #ffffff;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--sidebar-border);
@@ -51,8 +50,8 @@
 
 /* Collapsed state */
 .sidebarCollapsed {
-  width: 52px !important;
-  min-width: 52px !important;
+  width: 58px !important;
+  min-width: 58px !important;
 }
 
 .sidebarCollapsed .sidebarItem {
@@ -62,7 +61,7 @@
 
 .sidebarCollapsed .sidebarItemIcon {
   width: auto;
-  font-size: 17px;
+  font-size: 18px;
 }
 
 .sidebarCollapsed .sidebarFooter {
@@ -70,15 +69,15 @@
   padding: 10px 6px;
 }
 
-/* Toggle button inside logo bar */
+/* Toggle button */
 .sidebarToggleBtn {
   margin-left: auto;
   flex-shrink: 0;
   width: 24px; height: 24px;
   border-radius: 6px;
-  border: 1px solid rgba(255,255,255,0.1);
-  background: rgba(255,255,255,0.05);
-  color: rgba(255,255,255,0.5);
+  border: 1px solid #e2e5ee;
+  background: #f5f6fa;
+  color: #9ba3b8;
   font-size: 16px;
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
@@ -86,8 +85,8 @@
   line-height: 1;
 }
 .sidebarToggleBtn:hover {
-  background: rgba(255,255,255,0.12);
-  color: #fff;
+  background: #e2e5ee;
+  color: #374151;
 }
 
 .sidebarLogoText {
@@ -100,30 +99,30 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 14px 12px;
+  padding: 16px 14px 14px;
   border-bottom: 1px solid var(--sidebar-border);
   flex-shrink: 0;
 }
 
 .sidebarLogoCircle {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background: linear-gradient(135deg, #1a73e8, #0052cc);
   color: #fff;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 900;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(26,115,232,0.35);
+  box-shadow: 0 4px 12px rgba(26,115,232,0.4);
 }
 
 .sidebarBrand {
   font-size: 13px;
   font-weight: 800;
-  color: #fff;
+  color: #1a1d2e;
   letter-spacing: 0.3px;
   line-height: 1.2;
 }
@@ -138,22 +137,30 @@
 .sidebarNav {
   flex: 1;
   overflow-y: auto;
-  padding: 8px 0;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .sidebarNav::-webkit-scrollbar { width: 3px; }
 .sidebarNav::-webkit-scrollbar-thumb {
-  background: rgba(255,255,255,0.1);
+  background: #e2e5ee;
   border-radius: 3px;
+}
+
+/* ── Nav group wrapper ── */
+.sidebarNavGroup {
+  margin-bottom: 2px;
 }
 
 /* Parent nav item */
 .sidebarItem {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  padding: 8px 14px;
+  padding: 9px 12px;
   border: none;
   background: transparent;
   color: var(--sidebar-text);
@@ -161,32 +168,45 @@
   font-weight: 600;
   cursor: pointer;
   text-align: left;
-  transition: background 0.12s, color 0.12s;
-  border-radius: 0;
+  border-radius: 10px;
   position: relative;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
 }
 
 .sidebarItem:hover {
-  background: var(--sidebar-hover);
-  color: #fff;
+  background: rgba(0,0,0,0.04);
+  color: #111827;
+  transform: translateX(1px);
 }
 
 .sidebarItemActive {
-  color: #fff !important;
-  background: var(--sidebar-hover) !important;
+  color: #1a73e8 !important;
+  background: rgba(26,115,232,0.08) !important;
 }
 
-.sidebarItemActive .sidebarItemIcon {
-  opacity: 1;
-}
-
+/* Icon wrapper với màu riêng cho từng mục */
 .sidebarItemIcon {
-  font-size: 15px;
+  font-size: 16px;
   flex-shrink: 0;
-  opacity: 0.8;
-  width: 20px;
-  text-align: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s;
 }
+
+.sidebarItem:hover .sidebarItemIcon {
+  transform: scale(1.08);
+}
+
+/* Màu icon theo từng nav — pastel light */
+.iconAccount  { background: #EEF2FF; color: #667eea; }
+.iconGroup    { background: #FFF0F7; color: #f56aab; }
+.iconMessage  { background: #E8F6FF; color: #4facfe; }
+.iconFriend   { background: #EDFBF4; color: #38c985; }
+.iconUtil     { background: #FFF5F0; color: #fa8c5a; }
 
 .sidebarItemLabel {
   flex: 1;
@@ -194,10 +214,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 13px;
 }
 
 .sidebarChevron {
-  font-size: 16px;
+  font-size: 14px;
   color: var(--sidebar-text2);
   transition: transform 0.2s;
   display: inline-block;
@@ -210,12 +231,19 @@
 }
 
 /* Sub items */
+.sidebarSubGroup {
+  margin: 2px 0 4px 0;
+  padding-left: 8px;
+  border-left: 2px solid #e2e5ee;
+  margin-left: 27px;
+}
+
 .sidebarSub {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 14px 6px 38px;
+  padding: 7px 10px;
   border: none;
   background: transparent;
   color: var(--sidebar-text2);
@@ -223,33 +251,37 @@
   font-weight: 500;
   cursor: pointer;
   text-align: left;
-  transition: background 0.12s, color 0.12s;
+  border-radius: 8px;
+  transition: background 0.12s, color 0.12s, padding-left 0.12s;
   position: relative;
 }
 
 .sidebarSub:hover {
-  background: var(--sidebar-hover);
-  color: rgba(255,255,255,0.8);
+  background: rgba(0,0,0,0.04);
+  color: #374151;
+  padding-left: 14px;
 }
 
 .sidebarSubActive {
-  color: #5ba4f5 !important;
-  background: rgba(26,115,232,0.12) !important;
+  color: #1a73e8 !important;
+  background: rgba(26,115,232,0.08) !important;
   font-weight: 600;
+  padding-left: 14px;
 }
 
-.sidebarSubActive .sidebarSubLine {
-  background: #5ba4f5;
-}
-
-.sidebarSubLine {
-  width: 3px;
-  height: 14px;
-  background: rgba(255,255,255,0.15);
-  border-radius: 2px;
+.sidebarSubDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #d1d5db;
   flex-shrink: 0;
-  position: absolute;
-  left: 24px;
+  transition: background 0.15s, transform 0.15s;
+}
+
+.sidebarSubActive .sidebarSubDot {
+  background: #1a73e8;
+  transform: scale(1.3);
+  box-shadow: 0 0 6px rgba(26,115,232,0.4);
 }
 
 .sidebarSubLabel {
@@ -270,7 +302,7 @@
 }
 
 /* ════════════════════════════════════════════════
-   MAIN AREA (right of sidebar)
+   MAIN AREA
    ════════════════════════════════════════════════ */
 .mainArea {
   flex: 1;
@@ -293,7 +325,6 @@
   z-index: 100;
 }
 
-/* Hamburger toggle in topbar */
 .topBarToggle {
   width: 30px; height: 30px;
   border-radius: 7px;
@@ -312,7 +343,6 @@
   border-color: var(--primary);
 }
 
-/* Running dot (collapsed mode) */
 .runningDot {
   display: flex;
   align-items: center;
@@ -344,7 +374,6 @@
   font-weight: 600;
 }
 
-/* Content */
 .content {
   flex: 1;
   overflow: hidden;
@@ -382,7 +411,7 @@
   50%       { opacity: 0.4; transform: scale(0.65); }
 }
 
-/* ── Coming Soon ── */
+/* Coming Soon */
 .comingSoon {
   flex: 1;
   display: flex;
@@ -408,22 +437,22 @@
   width: 100%;
   height: 38px;
   padding: 0 8px;
-  background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(255,255,255,0.1);
+  background: #f5f6fa;
+  border: 1px solid #e2e5ee;
   border-radius: 8px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
 
 .accTrigger:hover {
-  background: rgba(255,255,255,0.09);
-  border-color: rgba(255,255,255,0.18);
+  background: #edf0f7;
+  border-color: #c5cde0;
 }
 
 .accTriggerAvatar {
   width: 24px; height: 24px;
   border-radius: 50%; object-fit: cover;
-  border: 1.5px solid rgba(255,255,255,0.15);
+  border: 1.5px solid #e2e5ee;
   flex-shrink: 0;
 }
 
@@ -443,13 +472,13 @@
 
 .accTriggerName {
   font-size: 11px; font-weight: 600;
-  color: rgba(255,255,255,0.85);
+  color: #1a1d2e;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   line-height: 1.3;
 }
 
 .accTriggerPhone {
-  font-size: 10px; color: rgba(255,255,255,0.35); line-height: 1.3;
+  font-size: 10px; color: #9ba3b8; line-height: 1.3;
 }
 
 .accTriggerBadge {
@@ -459,21 +488,20 @@
 }
 
 .accTriggerChevron {
-  font-size: 11px; color: rgba(255,255,255,0.3);
+  font-size: 11px; color: #9ba3b8;
   flex-shrink: 0; transition: transform 0.2s; display: inline-block;
 }
 
-/* Panel — opens upward from sidebar footer */
 .accPanel {
   position: absolute;
   bottom: calc(100% + 6px);
   left: 0;
   right: 0;
   z-index: 999;
-  background: #1e2235;
-  border: 1px solid rgba(255,255,255,0.12);
+  background: #ffffff;
+  border: 1px solid #e2e5ee;
   border-radius: 10px;
-  box-shadow: 0 -8px 32px rgba(0,0,0,0.4);
+  box-shadow: 0 -8px 32px rgba(0,0,0,0.1);
   display: flex; flex-direction: column; overflow: hidden;
   animation: dropUp 0.15s ease;
 }
@@ -486,29 +514,29 @@
 .accPanelHead {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 12px 6px;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
-  font-size: 12px; font-weight: 700; color: rgba(255,255,255,0.8);
+  border-bottom: 1px solid #e2e5ee;
+  font-size: 12px; font-weight: 700; color: #1a1d2e;
 }
 
-.accPanelCounter { font-size: 11px; color: rgba(255,255,255,0.3); font-weight: 400; }
+.accPanelCounter { font-size: 11px; color: #9ba3b8; font-weight: 400; }
 
 .accPanelHint {
-  font-size: 10px; color: rgba(255,255,255,0.3);
+  font-size: 10px; color: #9ba3b8;
   padding: 4px 12px;
-  background: rgba(255,255,255,0.03);
-  border-bottom: 1px solid rgba(255,255,255,0.06);
+  background: #f5f6fa;
+  border-bottom: 1px solid #e2e5ee;
 }
 
 .accList {
   max-height: 200px; overflow-y: auto; padding: 4px 0;
 }
 .accList::-webkit-scrollbar { width: 3px; }
-.accList::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+.accList::-webkit-scrollbar-thumb { background: #e2e5ee; border-radius: 3px; }
 
 .accEmpty {
   display: flex; flex-direction: column; align-items: center;
   padding: 16px 0; gap: 5px;
-  font-size: 12px; color: rgba(255,255,255,0.3);
+  font-size: 12px; color: #9ba3b8;
 }
 
 .accRow {
@@ -516,12 +544,12 @@
   padding: 7px 12px; cursor: pointer;
   transition: background 0.12s;
 }
-.accRow:hover { background: rgba(255,255,255,0.05); }
-.accRowSel    { background: rgba(26,115,232,0.15) !important; }
+.accRow:hover { background: #f5f6fa; }
+.accRowSel    { background: rgba(26,115,232,0.08) !important; }
 .accCheck     { flex-shrink: 0; accent-color: var(--primary); }
-.accIdx       { font-size: 10px; color: rgba(255,255,255,0.25); width: 14px; text-align: center; }
+.accIdx       { font-size: 10px; color: #9ba3b8; width: 14px; text-align: center; }
 
-.accAvatar    { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; border: 1px solid rgba(255,255,255,0.15); }
+.accAvatar    { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; border: 1px solid #e2e5ee; }
 .accAvatarPH  {
   width: 26px; height: 26px; border-radius: 50%;
   background: linear-gradient(135deg, #4f8ef7, #1a73e8);
@@ -530,10 +558,10 @@
 }
 
 .accInfo  { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.accName  { font-size: 12px; font-weight: 600; color: rgba(255,255,255,0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.accPhone { font-size: 10px; color: rgba(255,255,255,0.3); }
+.accName  { font-size: 12px; font-weight: 600; color: #1a1d2e; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.accPhone { font-size: 10px; color: #9ba3b8; }
 
-.accPanelFoot { padding: 7px 12px 9px; border-top: 1px solid rgba(255,255,255,0.07); }
+.accPanelFoot { padding: 7px 12px 9px; border-top: 1px solid #e2e5ee; }
 
 /* ════════════════════════════════════════════════
    USER BADGE
@@ -543,8 +571,8 @@
   align-items: center;
   gap: 7px;
   padding: 5px 8px;
-  background: rgba(255,255,255,0.04);
-  border: 1px solid rgba(255,255,255,0.08);
+  background: #f5f6fa;
+  border: 1px solid #e2e5ee;
   border-radius: 8px;
 }
 
@@ -559,14 +587,14 @@
 
 .userBadgeName {
   font-size: 11px;
-  color: rgba(255,255,255,0.6);
+  color: #5a6282;
   flex: 1;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 .logoutBtn {
   background: none; border: none;
-  color: rgba(255,255,255,0.25);
+  color: #9ba3b8;
   cursor: pointer; font-size: 13px;
   padding: 0 2px; line-height: 1;
   transition: color 0.2s;
@@ -575,7 +603,7 @@
 
 .logoutConfirm {
   display: flex; align-items: center; gap: 4px;
-  font-size: 10px; color: rgba(255,255,255,0.4);
+  font-size: 10px; color: #9ba3b8;
 }
 
 .logoutConfirmYes {
@@ -585,7 +613,7 @@
 }
 
 .logoutConfirmNo {
-  background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.5);
+  background: #f5f6fa; color: #5a6282;
   border: none; border-radius: 4px; padding: 2px 6px;
   font-size: 10px; cursor: pointer;
 }
@@ -657,3 +685,94 @@
   display: flex; align-items: center; justify-content: center;
 }
 .accTableName { font-size: 13px; font-weight: 600; color: var(--text1); }
+
+/* ════════════════════════════════════════════════
+   MOBILE OVERLAY
+   ════════════════════════════════════════════════ */
+.sidebarOverlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.5);
+  z-index: 199;
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+/* ════════════════════════════════════════════════
+   RESPONSIVE — Tablet (640px – 1024px)
+   ════════════════════════════════════════════════ */
+@media (max-width: 1024px) {
+  :root { --sidebar-width: 200px; }
+  .sidebarBrand { font-size: 12px; }
+  .sidebarItem  { font-size: 12px; padding: 8px 10px; }
+  .sidebarSub   { font-size: 11.5px; }
+  .topBar { padding: 0 12px; gap: 8px; }
+  .breadcrumbNav, .breadcrumbSub { font-size: 12px; }
+  .accountPage { padding: 16px 18px; }
+  .accountPageTitle { font-size: 14px; }
+  .accTable { font-size: 12px; }
+  .accTable th { padding: 8px 10px; }
+  .accTable td { padding: 8px 10px; }
+}
+
+/* ════════════════════════════════════════════════
+   RESPONSIVE — Mobile (< 640px)
+   ════════════════════════════════════════════════ */
+@media (max-width: 639px) {
+  .app { position: relative; overflow: hidden; }
+
+  .sidebar {
+    position: fixed;
+    top: 0; left: 0;
+    height: 100%;
+    width: 250px !important;
+    min-width: 250px !important;
+    transform: translateX(-100%);
+    transition: transform 0.25s cubic-bezier(0.4,0,0.2,1);
+    z-index: 300;
+    box-shadow: 4px 0 24px rgba(0,0,0,0.12);
+  }
+
+  .sidebarMobileOpen { transform: translateX(0) !important; }
+
+  .sidebarOverlay { display: block; }
+  .sidebarOverlayHidden { display: none !important; }
+  .sidebarToggleBtn { display: none; }
+
+  .mainArea { width: 100%; flex: 1; }
+
+  .topBar { height: 48px; padding: 0 12px; gap: 8px; }
+  .topBarToggle { display: flex; width: 32px; height: 32px; }
+
+  .breadcrumbNav { font-size: 13px; }
+  .breadcrumbSep { display: none; }
+  .breadcrumbSub { display: none; }
+
+  .runningBadge { font-size: 10px; padding: 4px 8px; gap: 5px; }
+
+  .sidebarItem { padding: 11px 12px; font-size: 13px; }
+  .sidebarItemIcon { width: 32px; height: 32px; font-size: 15px; }
+  .sidebarSub { padding: 8px 10px; font-size: 12px; }
+
+  .sidebarFooter { padding: 10px 12px 14px; }
+
+  .accPanel { left: 0; right: 0; bottom: calc(100% + 8px); }
+  .accList { max-height: 160px; }
+
+  .accountPage { padding: 12px; gap: 10px; height: auto; min-height: 100%; }
+  .accountPageHeader { flex-direction: column; align-items: flex-start; gap: 6px; }
+  .accountPageTitle { font-size: 14px; }
+  .accountPageHint { font-size: 10.5px; padding: 4px 8px; }
+  .accountPageTable { border-radius: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  .accTable { font-size: 12px; min-width: 480px; }
+  .accTable th { padding: 8px 10px; font-size: 10px; }
+  .accTable td { padding: 8px 10px; }
+  .accTableAvatar, .accTableAvatarPH { width: 28px; height: 28px; font-size: 12px; }
+  .accTableName { font-size: 12px; }
+
+  .comingSoonIcon  { font-size: 36px; }
+  .comingSoonTitle { font-size: 14px; }
+  .comingSoonSub   { font-size: 11px; }
+}

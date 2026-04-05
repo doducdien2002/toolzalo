@@ -79,6 +79,9 @@
 
 .runBtns { display: flex; gap: 6px; flex-shrink: 0; }
 
+/* statsRow: wrapper cho stats + runBtns (dùng trên mobile) */
+.statsRow { display: contents; }
+
 /* ── Tab bar — icon pills ── */
 .tabs {
   display: flex; align-items: center; gap: 4px;
@@ -247,7 +250,7 @@
 }
 .configModalClose:hover { background: var(--red-soft); color: var(--red); border-color: rgba(239,68,68,0.2); }
 
-/* ── Config body (reuse grid inside modal) ── */
+/* ── Config body ── */
 .configWrap {
   flex: 1; overflow-y: auto; padding: 18px 20px;
 }
@@ -316,4 +319,165 @@
   border-top: 1.5px solid var(--border);
   display: flex; justify-content: flex-end; gap: 8px;
   flex-shrink: 0;
+}
+
+
+/* ════════════════════════════════════════════════
+   RESPONSIVE — Tablet (640px – 1024px)
+   ════════════════════════════════════════════════ */
+@media (max-width: 1024px) {
+  .topBar { padding: 8px 10px; gap: 6px; }
+  .configGrid { grid-template-columns: 1fr; }
+}
+
+
+/* ════════════════════════════════════════════════
+   RESPONSIVE — Mobile (< 640px)
+   ════════════════════════════════════════════════ */
+@media (max-width: 639px) {
+
+  /* Top bar xếp dọc */
+  .topBar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  /* Hàng 1: LINK NHÓM | input | Quét */
+  .groupInput {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+
+  .inputLabel {
+    font-size: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .linkInput {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+  }
+
+  /* Hàng 2: stats + nút Chạy cùng hàng */
+  .statsRow {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .stats {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1;
+    flex-wrap: wrap;
+  }
+
+  .statChip {
+    font-size: 10px;
+    padding: 3px 7px;
+    white-space: nowrap;
+  }
+
+  .countdown {
+    font-size: 10px;
+    padding: 3px 8px;
+  }
+
+  .runBtns {
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+
+  .runBtns button {
+    white-space: nowrap;
+    font-size: 12px;
+    padding: 5px 12px;
+  }
+
+  /* Tabs */
+  .tabs {
+    padding: 5px 8px;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .tab {
+    font-size: 11px;
+    padding: 5px 10px;
+  }
+
+  .configBtn {
+    font-size: 11px;
+    padding: 5px 10px;
+    margin-left: 0;
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Table scroll ngang */
+  .tableWrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table {
+    min-width: 560px;
+    font-size: 11.5px;
+  }
+
+  .table th,
+  .table td {
+    padding: 7px 8px;
+  }
+
+  .memberAvatar,
+  .avatarPlaceholder {
+    width: 24px;
+    height: 24px;
+    font-size: 10px;
+  }
+
+  /* Config modal */
+  .configModal {
+    width: 96vw;
+    max-height: 90vh;
+  }
+
+  .configModalHeader { padding: 12px 14px; }
+  .configModalTitle  { font-size: 13px; }
+
+  .configWrap {
+    padding: 12px 14px;
+  }
+
+  .configGrid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .configModalFooter {
+    padding: 10px 14px;
+    gap: 6px;
+  }
+
+  .configModalFooter button { flex: 1; }
+
+  /* Log table */
+  .logWrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .logWrap .table {
+    min-width: 520px;
+  }
 }

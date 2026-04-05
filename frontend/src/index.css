@@ -141,3 +141,112 @@ input:focus, textarea:focus, select:focus {
   70%  { box-shadow: 0 0 0 5px transparent; }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
+
+
+/* ═══════════════════════════════════════════════
+   RESPONSIVE — Tablet (640px – 1024px)
+   ═══════════════════════════════════════════════ */
+@media (max-width: 1024px) {
+
+  body {
+    font-size: 12.5px;
+  }
+
+  /* Input / select / textarea: padding gọn hơn */
+  input, textarea, select {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  /* Buttons: padding gọn hơn một chút */
+  .btn {
+    padding: 6px 13px;
+    font-size: 11.5px;
+  }
+  .btn-sm {
+    padding: 4px 10px;
+    font-size: 11px;
+  }
+
+  /* Badge: giữ nguyên, đủ nhỏ rồi */
+}
+
+
+/* ═══════════════════════════════════════════════
+   RESPONSIVE — Mobile (< 640px)
+   ═══════════════════════════════════════════════ */
+@media (max-width: 639px) {
+
+  /* ── Body & root ── */
+  body {
+    font-size: 13px;        /* giữ 13px cho dễ đọc trên nhỏ */
+    overflow: auto;         /* cho phép scroll toàn trang trên mobile */
+    height: auto;
+    min-height: 100vh;
+    /* Ngăn zoom khi focus input trên iOS */
+    -webkit-text-size-adjust: 100%;
+  }
+
+  #root {
+    height: auto;
+    min-height: 100vh;
+    /* Dùng safe-area-inset cho iPhone notch / home bar */
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* ── Scrollbar: ẩn trên mobile (touch scroll) ── */
+  ::-webkit-scrollbar { width: 0; height: 0; }
+
+  /* ── Inputs: font 16px để iOS không zoom khi focus ── */
+  input, textarea, select {
+    font-size: 16px;        /* iOS requirement: < 16px sẽ auto-zoom */
+    padding: 9px 12px;
+    border-radius: var(--r-md);
+  }
+
+  /* ── Buttons: touch target tối thiểu 44px height ── */
+  .btn {
+    padding: 10px 16px;
+    font-size: 13px;
+    min-height: 44px;
+    border-radius: var(--r-md);
+    /* Tắt hover transform trên touch */
+    transform: none !important;
+  }
+  .btn-sm {
+    padding: 7px 12px;
+    font-size: 12px;
+    min-height: 36px;
+  }
+
+  /* Tắt translateY hover trên touch device (tránh stuck state) */
+  .btn-primary:hover,
+  .btn-danger:hover,
+  .btn-success:hover { transform: none; }
+
+  /* ── Badges: hơi lớn hơn cho dễ đọc ── */
+  .badge {
+    font-size: 11px;
+    padding: 3px 9px;
+  }
+
+  /* ── Role tags ── */
+  .tag-role-0,
+  .tag-role-1,
+  .tag-role-2 { font-size: 12px; }
+
+  /* ── Border radius scale down nhẹ ── */
+  :root {
+    --r-xl: 16px;
+    --r-lg: 12px;
+  }
+
+  /* ── Shadow: giảm bớt để nhẹ hơn trên mobile ── */
+  :root {
+    --shadow-lg: 0 8px 20px rgba(0,0,0,0.1), 0 2px 6px rgba(0,0,0,0.05);
+    --shadow-xl: 0 16px 32px rgba(0,0,0,0.12), 0 4px 10px rgba(0,0,0,0.06);
+  }
+
+  /* ── Tắt button scale active (cảm giác mượt hơn trên touch) ── */
+  button:active { transform: scale(0.98); }
+}
