@@ -1,0 +1,14 @@
+{
+  "name": "zalo-group-tool",
+  "version": "1.0.0",
+  "description": "MAX ZALO - Phần Mềm Tự Động Hóa Zalo",
+  "scripts": {
+    "install:all": "cd backend && npm install && cd ../frontend && npm install",
+    "start:backend": "cd backend && npm run dev",
+    "start:frontend": "cd frontend && npm start",
+    "dev": "concurrently \"npm run start:backend\" \"npm run start:frontend\""
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

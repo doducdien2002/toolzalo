@@ -1,0 +1,574 @@
+import React, { useState, useEffect, useRef } from "react";
+import { useStore } from "../store/useStore";
+import styles from "./GroupInteraction.module.css";
+
+function roleLabel(role) {
+  if (role === "Trưởng nhóm") return <span className="tag-role-0">👑 Trưởng nhóm</span>;
+  if (role === "Phó nhóm")    return <span className="tag-role-1">⭐ Phó nhóm</span>;
+  return <span className="tag-role-2">Thành viên</span>;
+}
+
+function useCountdown(running, delayMin, delayMax) {
+  const [countdown, setCountdown] = useState(0);
+  const timerRef = useRef(null);
+  useEffect(() => {
+    if (!running) { setCountdown(0); clearInterval(timerRef.current); return; }
+    const start = () => {
+      const s = Math.round(delayMin + Math.random() * (delayMax - delayMin));
+      setCountdown(s);
+      clearInterval(timerRef.current);
+      timerRef.current = setInterval(() => {
+        setCountdown(c => { if (c <= 1) { start(); return 0; } return c - 1; });
+      }, 1000);
+    };
+    start();
+    return () => clearInterval(timerRef.current);
+  }, [running]);
+  return countdown;
+}
+
+export function GroupInteraction() {
+  const {
+    groupLink, setGroupLink,
+    fetchMembers, loadingMembers,
+    members, selectedMembers,
+    toggleSelectMember, toggleSelectAllMembers,
+    batchConfig, setBatchConfig,
+    running, runBatch, stopBatch,
+    logs, selectedAccountIds,
+  } = useStore();
+
+  const [activeTab, setActiveTab] = useState("members");
+  const [showConfig, setShowConfig] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const countdown = useCountdown(running, batchConfig.delayMin, batchConfig.delayMax);
+
+  const noAction = !batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage;
+  const imageMissing = batchConfig.doSendImage && !(batchConfig.imageSources?.length);
+  const canRun = selectedMembers.length > 0
+    && selectedAccountIds.length > 0
+    && !noAction
+    && !imageMissing;
+
+  return (
+    <div className={styles.wrap}>
+
+      {/* ── Top Bar ── */}
+      <div className={styles.topBar}>
+        <div className={styles.groupInput}>
+          <span className={styles.inputLabel}>Link nhóm</span>
+          <input
+            className={styles.linkInput}
+            placeholder="https://zalo.me/g/xxxxxx"
+            value={groupLink}
+            onChange={(e) => setGroupLink(e.target.value)}
+          />
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={fetchMembers}
+            disabled={loadingMembers || !selectedAccountIds.length || !groupLink}
+            title="Quét thành viên"
+          >
+            {loadingMembers ? "⏳ Đang quét..." : "🔍 Quét"}
+          </button>
+        </div>
+
+        <div className={styles.stats}>
+          <div className={styles.statChip}>🔵 Bôi đen: <b>{selectedMembers.length}</b></div>
+          <div className={styles.statChip}>👥 Tổng: <b>{members.length}</b></div>
+          {running && countdown > 0 && (
+            <div className={styles.countdown}>⏱ <b>{countdown}s</b></div>
+          )}
+        </div>
+
+        <div className={styles.runBtns}>
+          {!running ? (
+            <button
+              className="btn btn-success btn-sm"
+              onClick={runBatch}
+              disabled={!canRun}
+              title={
+                noAction ? "Hãy chọn ít nhất một hành động" :
+                imageMissing ? "Hãy upload ảnh trước khi gửi" : ""
+              }
+            >
+              ▶ Chạy ({selectedMembers.length})
+            </button>
+          ) : (
+            <button className="btn btn-danger btn-sm" onClick={stopBatch}>⏹ Dừng</button>
+          )}
+        </div>
+      </div>
+
+      {/* ── Tab Bar ── */}
+      <div className={styles.tabs}>
+        <button
+          className={`${styles.tab} ${activeTab === "members" ? styles.tabActive : ""}`}
+          onClick={() => setActiveTab("members")}
+        >
+          <span className={styles.tabIcon}>👥</span>
+          Thành viên
+          {members.length > 0 && (
+            <span className="badge badge-blue" style={{marginLeft:2,padding:'1px 6px',fontSize:10}}>
+              {members.length}
+            </span>
+          )}
+        </button>
+
+        <button
+          className={`${styles.tab} ${activeTab === "logs" ? styles.tabActive : ""}`}
+          onClick={() => setActiveTab("logs")}
+        >
+          <span className={styles.tabIcon}>📊</span>
+          Nhật ký
+          {logs.length > 0 && (
+            <span className="badge badge-blue" style={{marginLeft:2,padding:'1px 6px',fontSize:10}}>
+              {logs.length}
+            </span>
+          )}
+        </button>
+
+        <button className={styles.configBtn} onClick={() => setShowConfig(true)}>
+          ⚙ Cấu hình tương tác
+        </button>
+      </div>
+
+      {/* ── Content ── */}
+      <div className={styles.content}>
+        {activeTab === "members" && (
+          <MemberTable
+            members={members}
+            selectedMembers={selectedMembers}
+            onToggle={toggleSelectMember}
+            onToggleAll={toggleSelectAllMembers}
+            loading={loadingMembers}
+            searchText={searchText}
+            setSearchText={setSearchText}
+          />
+        )}
+        {activeTab === "logs" && <LogPanel logs={logs} />}
+      </div>
+
+      {/* ── Config Modal ── */}
+      {showConfig && (
+        <div className={styles.configOverlay} onClick={(e) => e.target === e.currentTarget && setShowConfig(false)}>
+          <div className={styles.configModal}>
+            <div className={styles.configModalHeader}>
+              <div className={styles.configModalTitle}>⚙ Cấu hình tương tác</div>
+              <button className={styles.configModalClose} onClick={() => setShowConfig(false)}>✕</button>
+            </div>
+            <div className={styles.configWrap}>
+              <ConfigPanel config={batchConfig} onChange={setBatchConfig} />
+            </div>
+            <div className={styles.configModalFooter}>
+              <button className="btn btn-ghost" onClick={() => setShowConfig(false)}>Đóng</button>
+              <button className="btn btn-primary" onClick={() => setShowConfig(false)}>✓ Lưu cấu hình</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   MemberTable
+══════════════════════════════════════════════════════════════════════════════ */
+function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading, searchText, setSearchText }) {
+  if (loading) return (
+    <div className={styles.loadingWrap}>
+      <div className={styles.spinner} />
+      <span>Đang quét thành viên nhóm...</span>
+    </div>
+  );
+
+  if (!members.length) return (
+    <div className={styles.emptyState}>
+      <div className={styles.emptyIcon}>👥</div>
+      <div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div>
+    </div>
+  );
+
+  // Lọc theo tên hoặc SĐT
+  const filtered = members.filter((m) => {
+    const q = (searchText || "").toLowerCase();
+    return (
+      m.name?.toLowerCase().includes(q) ||
+      m.phone?.includes(q)
+    );
+  });
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((m) => selectedMembers.includes(m.userId));
+
+  const handleToggleAll = () => {
+    const filteredIds = filtered.map((m) => m.userId);
+    if (allFilteredSelected) {
+      // Bỏ chọn tất cả trong filtered
+      filteredIds.forEach((id) => {
+        if (selectedMembers.includes(id)) onToggle(id);
+      });
+    } else {
+      // Chọn tất cả trong filtered chưa được chọn
+      filteredIds.forEach((id) => {
+        if (!selectedMembers.includes(id)) onToggle(id);
+      });
+    }
+  };
+
+  return (
+    <div className={styles.tableWrap}>
+
+      {/* ── Ô tìm kiếm ── */}
+      <div style={{
+        padding: "8px 12px",
+        borderBottom: "1px solid var(--border)",
+        background: "var(--bg)",
+      }}>
+        <input
+          type="text"
+          placeholder="🔍 Tìm kiếm theo tên hoặc SĐT..."
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+          style={{
+            width: "100%",
+            padding: "6px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: "var(--bg2)",
+            color: "var(--text)",
+            fontSize: 13,
+            outline: "none",
+            boxSizing: "border-box",
+          }}
+        />
+        {searchText && (
+          <div style={{ fontSize: 11, color: "var(--text2)", marginTop: 4 }}>
+            Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
+          </div>
+        )}
+      </div>
+
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th style={{width:32}}>
+              <input type="checkbox" checked={allFilteredSelected} onChange={handleToggleAll} />
+            </th>
+            <th style={{width:36}}>STT</th>
+            <th style={{width:34}}>Ảnh</th>
+            <th>Tên</th>
+            <th style={{width:54}}>Giới tính</th>
+            <th style={{width:88}}>Ngày sinh</th>
+            <th style={{width:108}}>SĐT</th>
+            <th style={{width:108}}>Vai trò</th>
+            <th>Trạng thái</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filtered.map((m) => {
+            const sel = selectedMembers.includes(m.userId);
+            return (
+              <tr
+                key={m.userId || m.stt}
+                className={`${sel ? styles.rowSelected : ""} ${m.status ? styles.rowDone : ""}`}
+                onClick={() => onToggle(m.userId)}
+              >
+                <td onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" checked={sel} onChange={() => onToggle(m.userId)} />
+                </td>
+                <td className={styles.mono}>{m.stt}</td>
+                <td>
+                  {m.avatar
+                    ? <img src={m.avatar} alt="" className={styles.memberAvatar} />
+                    : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
+                  }
+                </td>
+                <td className={styles.memberName}>{m.name}</td>
+                <td className={styles.mono}>{m.gender}</td>
+                <td className={styles.mono}>{m.dob || "—"}</td>
+                <td className={styles.mono}>{m.phone || "—"}</td>
+                <td>{roleLabel(m.role)}</td>
+                <td className={styles.statusCell}>
+                  {m.status
+                    ? <span className={m.status.startsWith("✓") ? "badge badge-green" : "badge badge-red"}>{m.status}</span>
+                    : <span className={styles.pending}>—</span>
+                  }
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   ConfigPanel
+══════════════════════════════════════════════════════════════════════════════ */
+function ConfigPanel({ config, onChange }) {
+  const fileInputRef  = useRef(null);
+  const [uploading, setUploading]     = useState(false);
+  const [uploadError, setUploadError] = useState("");
+
+  const imageSources = config.imageSources || [];
+
+  const handleFileChange = async (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+    setUploading(true);
+    setUploadError("");
+    try {
+      const formData = new FormData();
+      files.forEach((f) => formData.append("images", f));
+      const res  = await fetch("http://localhost:5000/api/messages/upload-images", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || "Upload thất bại");
+      onChange({ imageSources: [...imageSources, ...data.files] });
+    } catch (err) {
+      setUploadError(err.message);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const removeImage = (idx) => {
+    onChange({ imageSources: imageSources.filter((_, i) => i !== idx) });
+  };
+
+  const clearImages = () => onChange({ imageSources: [] });
+
+  return (
+    <div className={styles.configGrid}>
+
+      {/* ── Hành động ── */}
+      <div className={styles.configSection}>
+        <div className={styles.configTitle}>🎯 Chọn hành động</div>
+
+        {/* ── Bỏ qua trưởng/phó nhóm ── */}
+        <div style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          background: "var(--bg2)",
+          border: "1px solid var(--border)",
+          borderRadius: 8,
+          padding: "8px 12px",
+          marginBottom: 10,
+        }}>
+          <input
+            type="checkbox"
+            id="skipLeaders"
+            checked={!!config.skipLeaders}
+            onChange={(e) => onChange({ skipLeaders: e.target.checked })}
+            style={{ cursor: "pointer", width: 15, height: 15 }}
+          />
+          <label htmlFor="skipLeaders" style={{ cursor: "pointer", fontSize: 13, userSelect: "none" }}>
+            🚫 Bỏ qua <b>Trưởng nhóm</b> & <b>Phó nhóm</b> khi chạy
+          </label>
+        </div>
+
+        {/* Kết bạn */}
+        <div className={styles.actionCheckbox}>
+          <label className={styles.checkboxLabel}>
+            <input type="checkbox" checked={config.doAddFriend}
+              onChange={(e) => onChange({ doAddFriend: e.target.checked })} />
+            <span>🤝 Kết bạn</span>
+          </label>
+          {config.doAddFriend && (
+            <div className={styles.configField} style={{marginTop:6}}>
+              <label>Lời nhắn kết bạn</label>
+              <textarea rows={3} value={config.friendMsg}
+                onChange={(e) => onChange({ friendMsg: e.target.value })}
+                placeholder="Xin chào {name}, mình muốn kết bạn!" />
+              <span className={styles.hint}>Dùng {"{name}"} để thay tên thành viên</span>
+            </div>
+          )}
+        </div>
+
+        {/* Nhắn tin */}
+        <div className={styles.actionCheckbox}>
+          <label className={styles.checkboxLabel}>
+            <input type="checkbox" checked={config.doSendMessage}
+              onChange={(e) => onChange({ doSendMessage: e.target.checked })} />
+            <span>💬 Nhắn tin</span>
+          </label>
+          {config.doSendMessage && (
+            <div className={styles.configField} style={{marginTop:6}}>
+              <label>Nội dung tin nhắn</label>
+              <textarea rows={4} value={config.messageText}
+                onChange={(e) => onChange({ messageText: e.target.value })}
+                placeholder="Xin chào {name}..." />
+              <span className={styles.hint}>Dùng {"{name}"} để thay tên thành viên</span>
+            </div>
+          )}
+        </div>
+
+        {/* Gửi ảnh */}
+        <div className={styles.actionCheckbox}>
+          <label className={styles.checkboxLabel}>
+            <input type="checkbox" checked={!!config.doSendImage}
+              onChange={(e) => onChange({ doSendImage: e.target.checked })} />
+            <span>🖼 Gửi ảnh</span>
+          </label>
+
+          {config.doSendImage && (
+            <div className={styles.configField} style={{marginTop:8}}>
+              <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading}
+                >
+                  {uploading ? "⏳ Đang upload..." : "📁 Chọn ảnh"}
+                </button>
+                {imageSources.length > 0 && (
+                  <button className="btn btn-ghost btn-sm" onClick={clearImages}>
+                    🗑 Xoá tất cả
+                  </button>
+                )}
+                <span className={styles.hint} style={{margin:0}}>
+                  {imageSources.length > 0
+                    ? `${imageSources.length} ảnh đã chọn — gửi lần lượt theo thứ tự`
+                    : "Chọn 1 hoặc nhiều ảnh"}
+                </span>
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/gif,image/webp"
+                style={{display:"none"}}
+                onChange={handleFileChange}
+              />
+
+              {uploadError && (
+                <div className={styles.warnText} style={{marginTop:4}}>⚠️ {uploadError}</div>
+              )}
+
+              {imageSources.length > 0 && (
+                <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10,maxHeight:220,overflowY:"auto",padding:4}}>
+                  {imageSources.map((img, idx) => (
+                    <div key={idx} style={{position:"relative"}}>
+                      <img
+                        src={`http://localhost:5000${img.previewUrl}`}
+                        alt={img.originalName}
+                        title={`${idx + 1}. ${img.originalName}`}
+                        style={{width:72,height:72,objectFit:"cover",borderRadius:6,border:"2px solid var(--border)",cursor:"default"}}
+                      />
+                      <div style={{position:"absolute",top:2,left:4,fontSize:10,fontWeight:700,color:"#fff",textShadow:"0 0 4px #000"}}>
+                        {idx + 1}
+                      </div>
+                      <button
+                        onClick={() => removeImage(idx)}
+                        style={{position:"absolute",top:-6,right:-6,width:18,height:18,borderRadius:"50%",background:"#ef4444",color:"#fff",border:"none",cursor:"pointer",fontSize:11,lineHeight:"18px",textAlign:"center",padding:0}}
+                        title="Xoá ảnh này"
+                      >✕</button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {imageSources.length === 0 && !uploading && (
+                <div className={styles.warnText} style={{marginTop:6}}>
+                  ⚠️ Chưa có ảnh nào — hãy chọn ảnh trước khi chạy
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {!config.doAddFriend && !config.doSendMessage && !config.doSendImage && (
+          <div className={styles.warnText}>⚠️ Hãy chọn ít nhất một hành động</div>
+        )}
+      </div>
+
+      {/* ── Thời gian & vòng lặp ── */}
+      <div className={styles.configSection}>
+        <div className={styles.configTitle}>⏱ Thời gian & vòng lặp</div>
+
+        <div className={styles.configField}>
+          <label>Delay giữa các lượt (giây)</label>
+          <div className={styles.rangeRow}>
+            <input type="number" value={config.delayMin} min={1}
+              onChange={(e) => onChange({ delayMin: +e.target.value })} />
+            <span>→</span>
+            <input type="number" value={config.delayMax} min={1}
+              onChange={(e) => onChange({ delayMax: +e.target.value })} />
+          </div>
+          <span className={styles.hint}>Random trong khoảng này để tránh bị block</span>
+        </div>
+
+        <div className={styles.configField}>
+          <label>Số vòng lặp</label>
+          <input type="number" value={config.maxLoops} min={1}
+            onChange={(e) => onChange({ maxLoops: +e.target.value })} />
+        </div>
+
+        <div className={styles.configField}>
+          <label>Nghỉ giữa vòng lặp (phút)</label>
+          <input type="number" value={config.interval2Loop} min={1}
+            onChange={(e) => onChange({ interval2Loop: +e.target.value })} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   LogPanel
+══════════════════════════════════════════════════════════════════════════════ */
+function LogPanel({ logs }) {
+  if (!logs.length) return (
+    <div className={styles.emptyState}>
+      <div className={styles.emptyIcon}>📊</div>
+      <div>Chưa có hoạt động nào</div>
+    </div>
+  );
+
+  return (
+    <div className={styles.logWrap}>
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th style={{width:130}}>Thời gian</th>
+            <th style={{width:130}}>Tài khoản</th>
+            <th style={{width:130}}>Thành viên</th>
+            <th style={{width:100}}>Hành động</th>
+            <th style={{width:80}}>Kết quả</th>
+            <th>Chi tiết</th>
+          </tr>
+        </thead>
+        <tbody>
+          {logs.map((log, i) => (
+            <tr key={i}>
+              <td className={styles.mono} style={{fontSize:10}}>
+                {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
+              </td>
+              <td>{log.accountName || "—"}</td>
+              <td>{log.memberName || "—"}</td>
+              <td>
+                {log.action === "addFriend"   && <span className="badge badge-blue">🤝 Kết bạn</span>}
+                {log.action === "sendMessage" && <span className="badge badge-yellow">💬 Nhắn tin</span>}
+                {log.action === "sendImages"  && <span className="badge badge-purple">🖼 Gửi ảnh</span>}
+                {log.action === "system"      && <span className="badge badge-green">⚙ Hệ thống</span>}
+              </td>
+              <td>
+                {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
+                {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
+                {log.status === "error"   && <span className="badge badge-red">✗ Lỗi</span>}
+              </td>
+              <td style={{fontSize:11,color:"var(--text2)"}}>{log.message}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
