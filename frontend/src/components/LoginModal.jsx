@@ -4,7 +4,7 @@ import { doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import styles from "./LoginModal.module.css";
 
-const API = `${import.meta.env.VITE_BACKEND_URL}/api`;
+const API = `${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api`;
 
 // Định dạng cột hỗ trợ
 const COLUMN_OPTIONS = ["Phone", "Password", "Imei", "UserAgent", "Proxy", "(bỏ qua)"];
