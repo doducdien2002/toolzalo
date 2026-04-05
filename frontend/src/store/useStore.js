@@ -1,246 +1,206 @@
+import { create } from "zustand";
+import axios from "axios";
+import { io } from "socket.io-client";
 
-import { fileURLToPath } from "url";
+const BACKEND_URL = "https://toolzalo.onrender.com";
+const API = `${BACKEND_URL}/api`;
+const socket = io(BACKEND_URL);
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const JOBS_FILE = path.resolve(__dirname, "../../scheduler_jobs.json");
+export const useStore = create((set, get) => {
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-const sleep  = (ms) => new Promise((r) => setTimeout(r, ms));
-const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+  socket.on("account:added",   () => get().fetchAccounts());
+  socket.on("account:removed", () => get().fetchAccounts());
 
-function loadJobs() {
-  try {
-    if (fs.existsSync(JOBS_FILE)) {
-      return JSON.parse(fs.readFileSync(JOBS_FILE, "utf-8"));
+  socket.on("account:upgraded", ({ accountId, info }) => {
+    get().updateAccount(accountId, { ...info, status: "Live" });
+  });
+
+  socket.on("action:result", (result) => {
+    if (result.userId) {
+      // ✅ Lưu status dạng "success" | "partial" | "error" thay vì text dài
+      get().updateMemberStatus(result.userId, {
+        status: result.status,
+        label: result.message,
+        action: result.action,
+        accountName: result.accountName,
+      });
     }
-  } catch {}
-  return [];
-}
+    get().addLog(result);
+  });
 
-function saveJobs(jobs) {
-  fs.writeFileSync(JOBS_FILE, JSON.stringify(jobs, null, 2), "utf-8");
-}
+  socket.on("batch:done", ({ totalMembers }) => {
+    set({ running: false });
+    get().addLog({
+      action: "system",
+      status: "success",
+      message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`,
+      timestamp: new Date().toISOString(),
+    });
+  });
 
-function nextRunTime(job) {
-  const now = Date.now();
+  return {
+    // ── Accounts ──────────────────────────────────────────────────────────────
+    accounts: [],
+    selectedAccountIds: [],
 
-  if (job.scheduleType === "once") {
-    const t = new Date(job.runAt).getTime();
-    return t > now ? t : null;
-  }
+    fetchAccounts: async () => {
+      try {
+        const { data } = await axios.get(`${API}/accounts`);
+        if (data.success) set({ accounts: data.accounts });
+      } catch (err) {
+        console.error("fetchAccounts error:", err.message);
+      }
+    },
 
-  if (job.scheduleType === "interval") {
-    const intervalMs = job.intervalValue * unitToMs(job.intervalUnit);
-    const lastRun = job.lastRunAt ? new Date(job.lastRunAt).getTime() : 0;
-    const next = lastRun + intervalMs;
-    return next > now ? next : now + 1000;
-  }
+    updateAccount: (accountId, patch) => {
+      set((s) => ({
+        accounts: s.accounts.map((a) =>
+          a.accountId === accountId ? { ...a, ...patch } : a
+        ),
+      }));
+    },
 
-  if (job.scheduleType === "daily") {
-    const [h, m] = job.dailyTime.split(":").map(Number);
-    const today = new Date();
-    today.setHours(h, m, 0, 0);
-    if (today.getTime() > now) return today.getTime();
-    today.setDate(today.getDate() + 1);
-    return today.getTime();
-  }
+    addAccount: async (payload) => {
+      const { data } = await axios.post(`${API}/accounts/add`, payload);
+      if (data.success) await get().fetchAccounts();
+      return data;
+    },
 
-  return null;
-}
+    removeAccount: async (accountId) => {
+      await axios.delete(`${API}/accounts/${accountId}`);
+      await get().fetchAccounts();
+    },
 
-function unitToMs(unit) {
-  switch (unit) {
-    case "minutes": return 60 * 1000;
-    case "hours":   return 60 * 60 * 1000;
-    case "days":    return 24 * 60 * 60 * 1000;
-    default:        return 60 * 1000;
-  }
-}
+    toggleSelectAccount: (accountId) => {
+      set((s) => ({
+        selectedAccountIds: s.selectedAccountIds.includes(accountId)
+          ? s.selectedAccountIds.filter((id) => id !== accountId)
+          : [...s.selectedAccountIds, accountId],
+      }));
+    },
 
-// ── SchedulerService ─────────────────────────────────────────────────────────
-export class SchedulerService {
-  constructor(io, zaloManager) {
-    this.io          = io;
-    this.zaloManager = zaloManager;
-    this.timers      = new Map();
-    this.jobs        = loadJobs();
-    this._rescheduleAll();
-  }
+    // ── Group Members ─────────────────────────────────────────────────────────
+    groupLink: "",
+    members: [],
+    selectedMembers: [],
+    loadingMembers: false,
 
-  // ── PUBLIC API ──────────────────────────────────────────────────────────────
+    setGroupLink: (v) => set({ groupLink: v }),
 
-  getJobs(uid) {
-    return this.jobs.filter((j) => j.uid === uid);
-  }
+    fetchMembers: async () => {
+      const { selectedAccountIds, groupLink } = get();
+      if (!selectedAccountIds.length || !groupLink) return;
+      set({ loadingMembers: true, members: [], selectedMembers: [] });
+      try {
+        const { data } = await axios.post(`${API}/groups/members`, {
+          accountId: selectedAccountIds[0],
+          groupLink,
+        });
+        if (data.success) set({ members: data.members });
+      } catch (err) {
+        console.error("fetchMembers error:", err.message);
+      } finally {
+        set({ loadingMembers: false });
+      }
+    },
 
-  createJob(uid, jobData) {
-    const job = {
-      id:            crypto.randomUUID(),
-      uid,
-      name:          jobData.name || "Lịch không tên",
-      scheduleType:  jobData.scheduleType,
-      runAt:         jobData.runAt        || null,
-      intervalValue: jobData.intervalValue || 24,
-      intervalUnit:  jobData.intervalUnit  || "hours",
-      dailyTime:     jobData.dailyTime     || "08:00",
-      accountIds:    jobData.accountIds,
-      members:       jobData.members,
-      batchConfig:   jobData.batchConfig,
-      status:        "active",
-      createdAt:     new Date().toISOString(),
-      lastRunAt:     null,
-      nextRunAt:     null,
-      runCount:      0,
-      lastResult:    null, // ✅ lưu kết quả lần chạy gần nhất
-    };
+    toggleSelectMember: (userId) => {
+      set((s) => ({
+        selectedMembers: s.selectedMembers.includes(userId)
+          ? s.selectedMembers.filter((id) => id !== userId)
+          : [...s.selectedMembers, userId],
+      }));
+    },
 
-    job.nextRunAt = new Date(nextRunTime(job) || Date.now()).toISOString();
-    this.jobs.push(job);
-    saveJobs(this.jobs);
-    this._schedule(job);
-    return job;
-  }
+    toggleSelectAllMembers: () => {
+      const { members, selectedMembers } = get();
+      const allIds = members.map((m) => m.userId);
+      set({
+        selectedMembers: selectedMembers.length === allIds.length ? [] : allIds,
+      });
+    },
 
-  deleteJob(uid, jobId) {
-    const job = this.jobs.find((j) => j.id === jobId && j.uid === uid);
-    if (!job) return false;
-    this._clearTimer(jobId);
-    this.jobs = this.jobs.filter((j) => j.id !== jobId);
-    saveJobs(this.jobs);
-    return true;
-  }
+    // ✅ Giờ lưu object { status, label, action, accountName }
+    updateMemberStatus: (userId, statusObj) => {
+      set((s) => ({
+        members: s.members.map((m) =>
+          m.userId === userId ? { ...m, statusObj } : m
+        ),
+      }));
+    },
 
-  pauseJob(uid, jobId) {
-    const job = this.jobs.find((j) => j.id === jobId && j.uid === uid);
-    if (!job) return false;
-    job.status = "paused";
-    this._clearTimer(jobId);
-    saveJobs(this.jobs);
-    return true;
-  }
+    // ── Batch config ──────────────────────────────────────────────────────────
+    batchConfig: {
+      doAddFriend: true,
+      doSendMessage: false,
+      doSendImage: false,
+      skipLeaders: true,
+      friendMsg: "Xin chào {name}, mình muốn kết bạn!",
+      messageText: "Xin chào {name}, mình muốn kết nối với bạn!",
+      delayMin: 3,
+      delayMax: 8,
+      interval2Loop: 5,
+      maxLoops: 1,
+    },
 
-  resumeJob(uid, jobId) {
-    const job = this.jobs.find((j) => j.id === jobId && j.uid === uid);
-    if (!job) return false;
-    job.status = "active";
-    job.nextRunAt = new Date(nextRunTime(job) || Date.now()).toISOString();
-    saveJobs(this.jobs);
-    this._schedule(job);
-    return true;
-  }
+    setBatchConfig: (patch) =>
+      set((s) => ({ batchConfig: { ...s.batchConfig, ...patch } })),
 
-  // ── INTERNAL ────────────────────────────────────────────────────────────────
+    // ── Running ───────────────────────────────────────────────────────────────
+    running: false,
 
-  _rescheduleAll() {
-    for (const job of this.jobs) {
-      if (job.status === "active") this._schedule(job);
-    }
-  }
+    runBatch: async () => {
+      const { selectedAccountIds, members, selectedMembers, batchConfig } = get();
 
-  _clearTimer(jobId) {
-    if (this.timers.has(jobId)) {
-      clearTimeout(this.timers.get(jobId));
-      this.timers.delete(jobId);
-    }
-  }
-
-  _schedule(job) {
-    this._clearTimer(job.id);
-    const next = nextRunTime(job);
-    if (!next) {
-      job.status = "done";
-      saveJobs(this.jobs);
-      return;
-    }
-
-    const delay = Math.max(next - Date.now(), 0);
-    console.log(`[Scheduler] Job "${job.name}" sẽ chạy sau ${Math.round(delay / 1000)}s`);
-
-    const timer = setTimeout(() => this._runJob(job), delay);
-    this.timers.set(job.id, timer);
-  }
-
-  async _runJob(job) {
-    console.log(`[Scheduler] ▶ Chạy job "${job.name}" (${job.id})`);
-
-    job.lastRunAt = new Date().toISOString();
-    job.runCount  = (job.runCount || 0) + 1;
-    job.status    = "running";
-    saveJobs(this.jobs);
-
-    this.io.emit("scheduler:started", { jobId: job.id, name: job.name });
-
-    let successCount = 0;
-    let failCount    = 0;
-
-    try {
-      const { accountIds, members, batchConfig = {} } = job;
-
-      // ✅ Dùng đúng field names từ useStore.batchConfig
-      const {
-        doAddFriend   = false,
-        doSendMessage = false,
-        doSendImage   = false,
-        friendMsg     = "Xin chào {name}, mình muốn kết bạn!",
-        messageText   = "",
-        imageSources  = [],
-        delayMin      = 3,
-        delayMax      = 8,
-        skipLeaders   = true,
-      } = batchConfig;
-
-      console.log(`[Scheduler] doAddFriend=${doAddFriend} | doSendMessage=${doSendMessage} | members=${members.length}`);
-
-      // ✅ Lọc trưởng/phó nhóm nếu cần
-      let targets = members;
-      if (skipLeaders) {
-        targets = members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
+      // ✅ Chặn chạy nhiều lần
+      if (get().running) {
+        console.warn("[runBatch] Đang chạy rồi, bỏ qua...");
+        return;
       }
 
-      for (let i = 0; i < targets.length; i++) {
-        const member = targets[i];
-        const accId  = accountIds[i % accountIds.length];
-
-        try {
-          if (doAddFriend) {
-            await this.zaloManager.addFriend(accId, member.userId, member.name, friendMsg);
-            await sleep(random(delayMin, delayMax) * 1000);
-          }
-
-          if (doSendMessage && messageText) {
-            await this.zaloManager.sendMessage(accId, member.userId, member.name, messageText);
-            await sleep(random(delayMin, delayMax) * 1000);
-          }
-
-          if (doSendImage && imageSources.length > 0) {
-            await this.zaloManager.sendImages(accId, member.userId, member.name, imageSources);
-            await sleep(random(delayMin, delayMax) * 1000);
-          }
-
-          successCount++;
-          console.log(`[Scheduler] ✅ ${member.name || member.userId}`);
-        } catch (err) {
-          failCount++;
-          console.warn(`[Scheduler] ❌ ${member.name || member.userId}: ${err.message}`);
-        }
+      let targets = members.filter((m) => selectedMembers.includes(m.userId));
+      if (batchConfig.skipLeaders) {
+        targets = targets.filter(
+          (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
+        );
       }
+      if (!targets.length || !selectedAccountIds.length) return;
 
-      job.lastResult = { successCount, failCount, total: targets.length, runAt: job.lastRunAt };
-      job.status = job.scheduleType === "once" ? "done" : "active";
-      this.io.emit("scheduler:done", { jobId: job.id, name: job.name, runCount: job.runCount, successCount, failCount });
+      set({ running: true });
 
-    } catch (err) {
-      console.error(`[Scheduler] Lỗi job "${job.name}":`, err.message);
-      job.lastResult = { error: err.message, runAt: job.lastRunAt };
-      job.status = "active";
-      this.io.emit("scheduler:error", { jobId: job.id, name: job.name, error: err.message });
-    }
+      try {
+        await axios.post(`${API}/messages/batch`, {
+          accountIds: selectedAccountIds,
+          members: targets,
+          ...batchConfig,
+        });
+      } catch (err) {
+        set({ running: false });
+        get().addLog({
+          action: "system",
+          status: "error",
+          message: `Lỗi: ${err.message}`,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    },
 
-    if (job.status === "active") {
-      job.nextRunAt = new Date(nextRunTime(job) || Date.now()).toISOString();
-      this._schedule(job);
-    }
+    stopBatch: () => {
+      // ✅ Báo backend dừng qua socket
+      socket.emit("batch:stop");
+      set({ running: false });
+      get().addLog({
+        action: "system",
+        status: "error",
+        message: "🛑 Người dùng đã dừng.",
+        timestamp: new Date().toISOString(),
+      });
+    },
 
-    saveJobs(this.jobs);
-  }
-}
+    // ── Logs ──────────────────────────────────────────────────────────────────
+    logs: [],
+
+    addLog: (log) =>
+      set((s) => ({ logs: [log, ...s.logs].slice(0, 500) })),
+  };
+});

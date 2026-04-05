@@ -1,7 +1,6 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { ThreadType } from "zca-js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const JOBS_FILE = path.resolve(__dirname, "../../scheduler_jobs.json");
@@ -177,37 +176,46 @@ export class SchedulerService {
 
     try {
       const { accountIds, members, batchConfig = {} } = job;
+
+      // ✅ Dùng đúng field names từ useStore.batchConfig
       const {
-        tgTamDungTu = 3,
-        tgTamDungDen = 7,
-        tuDongKetBan = false,
-        message = "",
+        doAddFriend   = false,
+        doSendMessage = false,
+        doSendImage   = false,
+        friendMsg     = "Xin chào {name}, mình muốn kết bạn!",
+        messageText   = "",
+        imageSources  = [],
+        delayMin      = 3,
+        delayMax      = 8,
+        skipLeaders   = true,
       } = batchConfig;
 
-      const total = members.length;
+      console.log(`[Scheduler] doAddFriend=${doAddFriend} | doSendMessage=${doSendMessage} | members=${members.length}`);
 
-      for (let i = 0; i < members.length; i++) {
-        const member = members[i];
+      // ✅ Lọc trưởng/phó nhóm nếu cần
+      let targets = members;
+      if (skipLeaders) {
+        targets = members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
+      }
+
+      for (let i = 0; i < targets.length; i++) {
+        const member = targets[i];
         const accId  = accountIds[i % accountIds.length];
-        const api    = this.zaloManager.getApi(accId);
-
-        if (!api) {
-          failCount++;
-          console.warn(`[Scheduler] Không tìm thấy API cho account ${accId}`);
-          continue;
-        }
 
         try {
-          // Tự động kết bạn nếu bật
-          if (tuDongKetBan) {
-            try {
-              await api.sendFriendRequest("", member.userId);
-            } catch (_) {}
+          if (doAddFriend) {
+            await this.zaloManager.addFriend(accId, member.userId, member.name, friendMsg);
+            await sleep(random(delayMin, delayMax) * 1000);
           }
 
-          // Gửi tin nhắn nếu có
-          if (message) {
-            await api.sendMessage(message, member.userId, ThreadType.User);
+          if (doSendMessage && messageText) {
+            await this.zaloManager.sendMessage(accId, member.userId, member.name, messageText);
+            await sleep(random(delayMin, delayMax) * 1000);
+          }
+
+          if (doSendImage && imageSources.length > 0) {
+            await this.zaloManager.sendImages(accId, member.userId, member.name, imageSources);
+            await sleep(random(delayMin, delayMax) * 1000);
           }
 
           successCount++;
@@ -216,28 +224,11 @@ export class SchedulerService {
           failCount++;
           console.warn(`[Scheduler] ❌ ${member.name || member.userId}: ${err.message}`);
         }
-
-        // Delay giữa các thành viên
-        const ms = random(tgTamDungTu, tgTamDungDen) * 1000;
-        await sleep(ms);
       }
 
-      // ✅ Lưu kết quả lần chạy
-      job.lastResult = {
-        successCount,
-        failCount,
-        total: members.length,
-        runAt: job.lastRunAt,
-      };
-
+      job.lastResult = { successCount, failCount, total: targets.length, runAt: job.lastRunAt };
       job.status = job.scheduleType === "once" ? "done" : "active";
-      this.io.emit("scheduler:done", {
-        jobId: job.id,
-        name: job.name,
-        runCount: job.runCount,
-        successCount,
-        failCount,
-      });
+      this.io.emit("scheduler:done", { jobId: job.id, name: job.name, runCount: job.runCount, successCount, failCount });
 
     } catch (err) {
       console.error(`[Scheduler] Lỗi job "${job.name}":`, err.message);
@@ -246,7 +237,6 @@ export class SchedulerService {
       this.io.emit("scheduler:error", { jobId: job.id, name: job.name, error: err.message });
     }
 
-    // Lên lịch lần tiếp theo
     if (job.status === "active") {
       job.nextRunAt = new Date(nextRunTime(job) || Date.now()).toISOString();
       this._schedule(job);
