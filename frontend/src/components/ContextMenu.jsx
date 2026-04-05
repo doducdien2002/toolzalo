@@ -2,7 +2,7 @@ import React, { useEffect, useRef } from "react";
 import axios from "axios";
 import styles from "./ContextMenu.module.css";
 
-const API = "http://localhost:5000/api";
+const API = `${import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}/api`;
 
 /**
  * ContextMenu

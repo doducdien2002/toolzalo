@@ -8,7 +8,7 @@ import { db } from "../firebase";
 import styles from "./AccountManager.module.css";
 import axios from "axios";
 
-const API = "http://localhost:5000/api";
+const API = `${import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}/api`;
 
 export function AccountManager({ socket }) {
   const accounts            = useStore((s) => s.accounts);

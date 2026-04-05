@@ -322,7 +322,7 @@ function ConfigPanel({ config, onChange }) {
     try {
       const formData = new FormData();
       files.forEach((f) => formData.append("images", f));
-      const res  = await fetch("http://localhost:5000/api/messages/upload-images", {
+      const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}/api/messages/upload-images`, {
         method: "POST",
         body: formData,
       });
@@ -457,7 +457,7 @@ function ConfigPanel({ config, onChange }) {
                   {imageSources.map((img, idx) => (
                     <div key={idx} style={{position:"relative"}}>
                       <img
-                        src={`http://localhost:5000${img.previewUrl}`}
+                       src={`${import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}${img.previewUrl}`}
                         alt={img.originalName}
                         title={`${idx + 1}. ${img.originalName}`}
                         style={{width:72,height:72,objectFit:"cover",borderRadius:6,border:"2px solid var(--border)",cursor:"default"}}
