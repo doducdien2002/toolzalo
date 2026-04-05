@@ -17,38 +17,13 @@ export const useStore = create((set, get) => {
 
   socket.on("action:result", (result) => {
     if (result.userId) {
-      let statusText;
-
-      switch (result.action) {
-        case "addFriend":
-          statusText = result.status === "success"
-            ? `[${result.accountName}]: Gửi kết bạn thành công`
-            : `[${result.accountName}]: Lỗi kết bạn - ${result.message}`;
-          break;
-
-        case "sendImage":
-          if (result.status === "success") {
-            statusText = `[${result.accountName}]: Gửi ảnh thành công`;
-          } else if (result.status === "partial") {
-            statusText = `[${result.accountName}]: ${result.message}`;
-          } else {
-            statusText = `[${result.accountName}]: Lỗi gửi ảnh - ${result.message}`;
-          }
-          break;
-
-        case "sendMessage":
-          statusText = result.status === "success"
-            ? `[${result.accountName}]: Nhắn tin thành công`
-            : `[${result.accountName}]: Lỗi nhắn tin - ${result.message}`;
-          break;
-
-        default:
-          statusText = result.status === "success"
-            ? `[${result.accountName}]: Thành công`
-            : `[${result.accountName}]: Lỗi - ${result.message}`;
-      }
-
-      get().updateMemberStatus(result.userId, statusText);
+      // ✅ Lưu status dạng "success" | "partial" | "error" thay vì text dài
+      get().updateMemberStatus(result.userId, {
+        status: result.status,
+        label: result.message,
+        action: result.action,
+        accountName: result.accountName,
+      });
     }
     get().addLog(result);
   });
@@ -64,7 +39,7 @@ export const useStore = create((set, get) => {
   });
 
   return {
-    // ── Accounts ─────────────────────────────────────────────────────────────
+    // ── Accounts ──────────────────────────────────────────────────────────────
     accounts: [],
     selectedAccountIds: [],
 
@@ -145,10 +120,11 @@ export const useStore = create((set, get) => {
       });
     },
 
-    updateMemberStatus: (userId, status) => {
+    // ✅ Giờ lưu object { status, label, action, accountName }
+    updateMemberStatus: (userId, statusObj) => {
       set((s) => ({
         members: s.members.map((m) =>
-          m.userId === userId ? { ...m, status } : m
+          m.userId === userId ? { ...m, statusObj } : m
         ),
       }));
     },
@@ -175,14 +151,19 @@ export const useStore = create((set, get) => {
 
     runBatch: async () => {
       const { selectedAccountIds, members, selectedMembers, batchConfig } = get();
-      let targets = members.filter((m) => selectedMembers.includes(m.userId));
 
+      // ✅ Chặn chạy nhiều lần
+      if (get().running) {
+        console.warn("[runBatch] Đang chạy rồi, bỏ qua...");
+        return;
+      }
+
+      let targets = members.filter((m) => selectedMembers.includes(m.userId));
       if (batchConfig.skipLeaders) {
         targets = targets.filter(
           (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
         );
       }
-
       if (!targets.length || !selectedAccountIds.length) return;
 
       set({ running: true });
@@ -205,11 +186,13 @@ export const useStore = create((set, get) => {
     },
 
     stopBatch: () => {
+      // ✅ Báo backend dừng qua socket
+      socket.emit("batch:stop");
       set({ running: false });
       get().addLog({
         action: "system",
         status: "error",
-        message: "Người dùng đã dừng.",
+        message: "🛑 Người dùng đã dừng.",
         timestamp: new Date().toISOString(),
       });
     },

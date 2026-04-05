@@ -292,12 +292,26 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
                 <td className={styles.mono}>{m.dob || "—"}</td>
                 <td className={styles.mono}>{m.phone || "—"}</td>
                 <td>{roleLabel(m.role)}</td>
-                <td className={styles.statusCell}>
-                  {m.status
-                    ? <span className={m.status.startsWith("✓") ? "badge badge-green" : "badge badge-red"}>{m.status}</span>
-                    : <span className={styles.pending}>—</span>
-                  }
-                </td>
+             
+<td className={styles.statusCell}>
+  {m.statusObj ? (
+    <span className={
+      m.statusObj.status === "success" ? "badge badge-green" :
+      m.statusObj.status === "partial" ? "badge badge-yellow" :
+      m.statusObj.status === "error"   ? "badge badge-red" : ""
+    }>
+      {m.statusObj.status === "success" ? "✓ OK" :
+       m.statusObj.status === "partial" ? "⚠ Một phần" :
+       m.statusObj.status === "error"   ? "✗ Lỗi" : ""}
+    </span>
+  ) : (
+    <span className={styles.pending}>—</span>
+  )}
+</td>
+
+// Trong LogPanel — sửa action sendImage
+{(log.action === "sendImage" || log.action === "sendImages") && 
+  <span className="badge badge-purple">🖼 Gửi ảnh</span>}
               </tr>
             );
           })}

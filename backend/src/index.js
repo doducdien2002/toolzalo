@@ -24,7 +24,9 @@ const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
 const io = new Server(httpServer, {
   cors: { origin: ALLOWED_ORIGINS, methods: ["GET", "POST"] },
 });
-
+socket.on("batch:stop", () => {
+  zaloManager.stopBatch();
+});
 app.use(cors({ origin: ALLOWED_ORIGINS }));
 app.use(express.json({ limit: "10mb" }));
 app.use("/uploads", express.static("uploads"));
