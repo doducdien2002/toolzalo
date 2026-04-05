@@ -237,8 +237,8 @@ export class ZaloManager {
   // ── Upload 1 ảnh lấy attachment object (dùng lại cho nhiều người) ────────
   async _uploadImageOnce(api, filePath, firstUserId) {
     console.log(`[_uploadImageOnce] uploading ${filePath} ...`);
-    const fileStream = fs.createReadStream(filePath);
-    const attachment = await api.uploadAttachment(fileStream, firstUserId, ThreadType.User);
+    const uploaded = await api.uploadAttachment([filePath], firstUserId, ThreadType.User);
+    const attachment = uploaded?.[0] ?? null;
     console.log(`[_uploadImageOnce] result=`, JSON.stringify(attachment));
     if (!attachment) throw new Error("uploadAttachment trả về null");
     return attachment;
@@ -327,10 +327,10 @@ export class ZaloManager {
         for (const src of imageSources) {
           const { filePath, isTemp } = await this._resolveImagePath(src);
           try {
-            const fileStream = fs.createReadStream(filePath);
-            const attachment = await api.uploadAttachment(fileStream, members[0].userId, ThreadType.User);
-            console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, JSON.stringify(attachment));
-            attachments.push(attachment);
+            const uploaded = await api.uploadAttachment([filePath], members[0].userId, ThreadType.User);
+            console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, JSON.stringify(uploaded));
+            const attachment = Array.isArray(uploaded) ? uploaded[0] : uploaded;
+            attachments.push(attachment || null);
           } catch (err) {
             console.error(`[runBatchAction] Upload FAILED for accId=${accId}:`, err.message);
             attachments.push(null);
