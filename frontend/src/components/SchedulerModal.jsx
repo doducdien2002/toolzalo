@@ -137,6 +137,19 @@ export function SchedulerModal({ onClose }) {
                       {job.scheduleType === "daily"    && <span>📅 Mỗi ngày lúc {job.dailyTime}</span>}
                     </div>
 
+                    {/* ✅ Kết quả lần chạy gần nhất */}
+                    {job.lastResult && (
+                      <div style={resultBox(!!job.lastResult.error)}>
+                        {job.lastResult.error
+                          ? `❌ Lỗi: ${job.lastResult.error}`
+                          : `✅ ${job.lastResult.successCount}/${job.lastResult.total} thành công · ${job.lastResult.failCount} thất bại`
+                        }
+                        <span style={{marginLeft:6,opacity:0.6,fontSize:10}}>
+                          {new Date(job.lastResult.runAt).toLocaleString("vi-VN")}
+                        </span>
+                      </div>
+                    )}
+
                     {job.nextRunAt && job.status !== "done" && (
                       <div style={{ fontSize: 11, color: "#6b7280", marginTop: 4 }}>
                         ⏭ Lần tới: {new Date(job.nextRunAt).toLocaleString("vi-VN")}
@@ -278,3 +291,4 @@ const radioLabel = (a) => ({ padding:"7px 14px",borderRadius:8,border:`1px solid
 const btnPrimary = { padding:"7px 16px",borderRadius:6,border:"none",background:"var(--primary,#6366f1)",color:"#fff",cursor:"pointer",fontSize:13,fontWeight:500 };
 const btnGhost   = { padding:"7px 16px",borderRadius:6,border:"1px solid var(--border,#2e2e3e)",background:"transparent",color:"var(--text,#eee)",cursor:"pointer",fontSize:13 };
 const btnDanger  = { padding:"7px 16px",borderRadius:6,border:"none",background:"#ef4444",color:"#fff",cursor:"pointer",fontSize:13 };
+const resultBox  = (isErr) => ({ fontSize:11,padding:"6px 10px",borderRadius:6,background:isErr?"rgba(239,68,68,0.1)":"rgba(16,185,129,0.1)",border:`1px solid ${isErr?"#ef4444":"#10b981"}`,color:isErr?"#f87171":"#34d399",marginTop:2 });
