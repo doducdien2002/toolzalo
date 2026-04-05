@@ -327,7 +327,7 @@ function MainApp() {
   const [activeSub, setActiveSub] = useState("group-interact");
   const [collapsed, setCollapsed] = useState(false);
 
-  useEffect(() => { fetchAccounts(); }, []);
+  useEffect(() => { fetchAccounts(); }, [fetchAccounts]);
 
   const handleNavClick = (navId) => {
     const nav = NAV.find(n => n.id === navId);
