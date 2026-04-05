@@ -77,14 +77,17 @@ export class ZaloManager {
 
       const zalo = new Zalo({
         imageMetadataGetter: async (filePath) => {
+          console.log("[imageMetadataGetter] called with:", filePath);
           const data = await fs.promises.readFile(filePath);
           const meta = await sharp(data).metadata();
-          return {
+          const result = {
             width: meta.width,
             height: meta.height,
             totalSize: data.length,
-            fileName: require("path").basename(filePath),
+            fileName: path.basename(filePath),
           };
+          console.log("[imageMetadataGetter] result:", JSON.stringify(result));
+          return result;
         },
       });
 
