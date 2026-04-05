@@ -20,13 +20,14 @@ const httpServer = createServer(app);
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(",").map((o) => o.trim())
   : true;
-
+// socket.on("batch:stop", () => {
+//   zaloManager.stopBatch();
+// });
 const io = new Server(httpServer, {
+  
   cors: { origin: ALLOWED_ORIGINS, methods: ["GET", "POST"] },
 });
-socket.on("batch:stop", () => {
-  zaloManager.stopBatch();
-});
+
 app.use(cors({ origin: ALLOWED_ORIGINS }));
 app.use(express.json({ limit: "10mb" }));
 app.use("/uploads", express.static("uploads"));
@@ -46,7 +47,9 @@ app.use("/api/qr", qrRoutes);
 
 io.on("connection", (socket) => {
   console.log("Client connected:", socket.id);
-
+socket.on("batch:stop", () => {
+  zaloManager.stopBatch();
+});
   // 1. GET ACCOUNTS
   socket.on("get:accounts", () => {
     socket.emit("accounts", zaloManager.getAccounts());
