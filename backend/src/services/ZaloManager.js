@@ -7,7 +7,7 @@ import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const rootDir   = path.resolve(__dirname, "../../");
+const rootDir = path.resolve(__dirname, "../../");
 
 export class ZaloManager {
   constructor(io) {
@@ -31,7 +31,7 @@ export class ZaloManager {
     try {
       const result = await this.addAccount({ cookie, imei, userAgent });
       if (result.success) {
-        const newId  = result.accountId;
+        const newId = result.accountId;
         const newAcc = this.accounts.get(newId);
         if (newAcc) {
           this.accounts.set(accountId, newAcc);
@@ -58,8 +58,8 @@ export class ZaloManager {
           parsedCookie = cookie
             .split(";")
             .map((c) => {
-              const idx   = c.indexOf("=");
-              const name  = c.slice(0, idx).trim();
+              const idx = c.indexOf("=");
+              const name = c.slice(0, idx).trim();
               const value = c.slice(idx + 1).trim();
               return { name, value, domain: "chat.zalo.me", path: "/", secure: true };
             })
@@ -91,19 +91,19 @@ export class ZaloManager {
         },
       });
 
-      const api     = await zalo.login({ cookie: parsedCookie, imei: imei || uuidv4(), userAgent: ua });
+      const api = await zalo.login({ cookie: parsedCookie, imei: imei || uuidv4(), userAgent: ua });
 
-      // Bắt buộc start listener để uploadAttachment và sendMessage hoạt động
+      // Bắt buộc start listener
       api.listener.start();
-      console.log("[addAccount] listener started");
+      console.log("[addAccount] listener started for", accountId);
 
       const profile = await api.fetchAccountInfo();
 
       const info = {
-        id:     profile?.profile?.userId      || accountId,
-        name:   profile?.profile?.displayName || "Unknown",
-        phone:  profile?.profile?.phoneNumber || "",
-        avatar: profile?.profile?.avatar      || "",
+        id: profile?.profile?.userId || accountId,
+        name: profile?.profile?.displayName || "Unknown",
+        phone: profile?.profile?.phoneNumber || "",
+        avatar: profile?.profile?.avatar || "",
         status: "Live",
       };
 
@@ -119,7 +119,7 @@ export class ZaloManager {
   async loginWithPassword({ phone, password, imei, userAgent }) {
     const accountId = uuidv4();
     try {
-      const ua   = userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+      const ua = userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
       const info = { id: accountId, name: phone, phone, avatar: "", status: "Pending" };
       this.accounts.set(accountId, { api: null, info, status: "Pending", cookie: "", password, imei: imei || "", userAgent: ua });
       this.emit("account:added", { accountId, info });
@@ -140,41 +140,55 @@ export class ZaloManager {
     }));
   }
 
-  getApi(accountId)     { return this.accounts.get(accountId)?.api || null; }
-  getZaloApi(accountId) { return this.getApi(accountId); }
+  getApi(accountId) {
+    return this.accounts.get(accountId)?.api || null;
+  }
 
+  getZaloApi(accountId) {
+    return this.getApi(accountId);
+  }
+
+  // ── Lấy danh sách thành viên nhóm ─────────────────────────────────────
   async getGroupMembers(accountId, groupLink) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, error: "Account not found" };
     try {
-      const firstPage  = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
-      let allMembers   = firstPage?.currentMems || [];
+      const firstPage = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
+      let allMembers = firstPage?.currentMems || [];
       const totalMember = firstPage?.totalMember || 0;
-      const creatorId   = String(firstPage?.creatorId || "");
-      const adminIds    = new Set((firstPage?.adminIds || []).map(String));
-      let memberPage    = 2;
+      const creatorId = String(firstPage?.creatorId || "");
+      const adminIds = new Set((firstPage?.adminIds || []).map(String));
+      let memberPage = 2;
+
       while (allMembers.length < totalMember) {
-        const nextPage   = await api.getGroupLinkInfo({ link: groupLink, memberPage });
+        const nextPage = await api.getGroupLinkInfo({ link: groupLink, memberPage });
         const pageMembers = nextPage?.currentMems || [];
         if (!pageMembers.length) break;
         allMembers = allMembers.concat(pageMembers);
         memberPage++;
         if (memberPage > 100) break;
       }
+
       const formatted = allMembers.map((m, idx) => {
         const memberId = String(m.id || m.userId || m.uid || "");
         let role = "Thành viên";
         if (memberId === creatorId) role = "Trưởng nhóm";
         else if (adminIds.has(memberId)) role = "Phó nhóm";
+
         return {
-          stt: idx + 1, userId: memberId,
+          stt: idx + 1,
+          userId: memberId,
           name: m.dName || m.displayName || m.zaloName || "Unknown",
           gender: m.gender === 1 ? "Nam" : m.gender === 2 ? "Nữ" : "",
-          dob: m.dob || "", phone: m.phoneNumber || "", role,
+          dob: m.dob || "",
+          phone: m.phoneNumber || "",
+          role,
           avatar: m.avatar ? (m.avatar.startsWith("//") ? `https:${m.avatar}` : m.avatar) : "",
-          status: "", selected: false,
+          status: "",
+          selected: false,
         };
       });
+
       return { success: true, members: formatted, groupLink, total: allMembers.length };
     } catch (err) {
       return { success: false, error: err.message };
@@ -186,6 +200,7 @@ export class ZaloManager {
     if (!api) return { success: false, error: "Account not found" };
     const acc = this.accounts.get(accountId);
     const msg = (friendMsg || "Xin chào {name}, mình muốn kết bạn!").replace(/\{name\}/g, memberName);
+
     try {
       await api.sendFriendRequest(msg, userId);
       const result = {
@@ -209,8 +224,9 @@ export class ZaloManager {
   async sendMessage(accountId, userId, memberName, messageText) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, error: "Account not found" };
-    const acc       = this.accounts.get(accountId);
+    const acc = this.accounts.get(accountId);
     const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
+
     try {
       await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
       const result = {
@@ -234,49 +250,54 @@ export class ZaloManager {
   // ── Resolve imageSource -> đường dẫn file tuyệt đối ────────────────────
   async _resolveImagePath(imageSource) {
     if (imageSource.type === "url") {
-      const res     = await fetch(imageSource.value);
-      const buffer  = Buffer.from(await res.arrayBuffer());
+      const res = await fetch(imageSource.value);
+      const buffer = Buffer.from(await res.arrayBuffer());
       const tmpPath = path.join(rootDir, `uploads/tmp_${Date.now()}_${Math.random().toString(36).slice(2)}.jpg`);
       fs.writeFileSync(tmpPath, buffer);
       console.log(`[_resolveImagePath] Downloaded URL -> ${tmpPath}`);
       return { filePath: tmpPath, isTemp: true };
     }
-    // type === "file": value là relative path (vd: "uploads/abc.jpg")
-   
+
+    // type === "file"
     const filePath = path.resolve(rootDir, imageSource.value);
-    console.log(`[_resolveImagePath] File path resolved -> ${filePath}`);
+    console.log(`[_resolveImagePath] Resolved -> ${filePath}`);
     return { filePath, isTemp: false };
   }
 
-  // ── Upload 1 ảnh lấy attachment object (dùng lại cho nhiều người) ────────
-  async _uploadImageOnce(api, filePath, firstUserId) {
-    console.log(`[_uploadImageOnce] uploading ${filePath} ...`);
-    
+  // ── Upload 1 ảnh (truyền filePath trực tiếp - fix lỗi Invalid source type) ────────
+  async _uploadImageOnce(api, filePath, threadId) {
+    console.log(`[_uploadImageOnce] Uploading: ${path.basename(filePath)}`);
 
-const buffer = fs.readFileSync(filePath);
-console.log("SIZE:", buffer.length);
-const uploaded = await api.uploadAttachment([buffer], userId, ThreadType.User);
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`File không tồn tại: ${filePath}`);
+    }
 
-console.log("UPLOAD RESULT:", uploaded);
-    const attachment = uploaded?.[0] ?? null;
-    console.log(`[_uploadImageOnce] result=`, JSON.stringify(attachment));
+    const uploaded = await api.uploadAttachment(
+      [filePath],           // Truyền đường dẫn file trực tiếp
+      threadId,
+      ThreadType.User
+    );
+
+    const attachment = Array.isArray(uploaded) ? uploaded[0] : uploaded;
     if (!attachment) throw new Error("uploadAttachment trả về null");
+
+    console.log(`[_uploadImageOnce] Upload thành công`);
     return attachment;
   }
 
   // ── Gửi ảnh đã upload cho 1 user ────────────────────────────────────────
   async sendSingleImage(api, userId, attachment, msg = "") {
-    console.log(`[sendSingleImage] userId=${userId}`);
+    console.log(`[sendSingleImage] Sending to userId=${userId}`);
     const result = await api.sendMessage(
       { msg, attachments: [attachment] },
       userId,
       ThreadType.User
     );
-    console.log(`[sendSingleImage] result=`, JSON.stringify(result));
+    console.log(`[sendSingleImage] Result:`, JSON.stringify(result));
     return result;
   }
 
-  // ── Gửi nhiều ảnh cho 1 user (upload mỗi ảnh 1 lần rồi gửi) ─────────────
+  // ── Gửi nhiều ảnh cho 1 user ────────────────────────────────────────────
   async sendImages(accountId, userId, memberName, imageSources = []) {
     console.log(`[sendImages] accountId=${accountId} userId=${userId} count=${imageSources.length}`);
 
@@ -284,30 +305,35 @@ console.log("UPLOAD RESULT:", uploaded);
     if (!api) return { success: false, error: "Account not found" };
     if (!imageSources.length) return { success: true, skipped: true };
 
-    const acc   = this.accounts.get(accountId);
+    const acc = this.accounts.get(accountId);
     const delay = (ms) => new Promise((r) => setTimeout(r, ms));
     const errors = [];
 
     for (let i = 0; i < imageSources.length; i++) {
-      console.log(`[sendImages] Image ${i + 1}/${imageSources.length}`);
       const { filePath, isTemp } = await this._resolveImagePath(imageSources[i]);
+
       try {
-        if (!fs.existsSync(filePath)) throw new Error(`File không tồn tại: ${filePath}`);
         const attachment = await this._uploadImageOnce(api, filePath, userId);
         await this.sendSingleImage(api, userId, attachment);
-        console.log(`[sendImages] Image ${i + 1} sent OK`);
-        if (i < imageSources.length - 1) await delay(1200);
+        console.log(`[sendImages] Ảnh ${i + 1} gửi thành công`);
+
+        if (i < imageSources.length - 1) await delay(1500);
       } catch (err) {
-        console.error(`[sendImages] Image ${i + 1} FAILED:`, err.message);
+        console.error(`[sendImages] Ảnh ${i + 1} thất bại:`, err.message);
         errors.push({ index: i + 1, error: err.message });
       } finally {
-        if (isTemp) { try { fs.unlinkSync(filePath); } catch (_) {} }
+        if (isTemp) {
+          try { fs.unlinkSync(filePath); } catch (_) {}
+        }
       }
     }
 
     const success = errors.length === 0;
-    const result  = {
-      accountId, accountName: acc.info.name, userId, memberName,
+    const result = {
+      accountId,
+      accountName: acc.info.name,
+      userId,
+      memberName,
       action: "sendImage",
       status: success ? "success" : errors.length === imageSources.length ? "error" : "partial",
       message: success
@@ -317,11 +343,11 @@ console.log("UPLOAD RESULT:", uploaded);
       timestamp: new Date().toISOString(),
     };
 
-    console.log(`[sendImages] DONE status=${result.status}`);
     this.emit("action:result", result);
     return { success, result };
   }
 
+  // ── Batch Action chính ─────────────────────────────────────────────────
   async runBatchAction({
     accountIds, members,
     doAddFriend = false, doSendMessage = false, doSendImage = false,
@@ -330,42 +356,38 @@ console.log("UPLOAD RESULT:", uploaded);
   }) {
     console.log(`[runBatchAction] START doAddFriend=${doAddFriend} doSendMessage=${doSendMessage} doSendImage=${doSendImage} imageSources=${imageSources.length} members=${members.length}`);
 
-    const delay       = (ms) => new Promise((r) => setTimeout(r, ms));
+    const delay = (ms) => new Promise((r) => setTimeout(r, ms));
     const randomDelay = () => delay((delayMin + Math.random() * (delayMax - delayMin)) * 1000);
     let accIdx = 0;
 
-    // Upload tất cả ảnh 1 lần duy nhất trước khi loop members
-    // Mỗi account upload riêng vì attachment gắn với account
-    const uploadedPerAccount = {}; // { accountId: [attachment1, attachment2, ...] }
+    const uploadedPerAccount = {};
 
+    // Pre-upload ảnh trước khi chạy batch
     if (doSendImage && imageSources.length > 0 && members.length > 0) {
       console.log(`[runBatchAction] Pre-uploading ${imageSources.length} images...`);
+
       for (const accId of accountIds) {
         const api = this.getApi(accId);
         if (!api) continue;
+
         const attachments = [];
         for (const src of imageSources) {
           const { filePath, isTemp } = await this._resolveImagePath(src);
           try {
-            const buffer = fs.readFileSync(filePath);
-
-const uploaded = await api.uploadAttachment([buffer], members[0].userId, ThreadType.User);
-
-console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, uploaded);
-            console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, JSON.stringify(uploaded));
-            const attachment = Array.isArray(uploaded) ? uploaded[0] : uploaded;
-            attachments.push(attachment || null);
+            const attachment = await this._uploadImageOnce(api, filePath, members[0].userId);
+            attachments.push(attachment);
           } catch (err) {
             console.error(`[runBatchAction] Upload FAILED for accId=${accId}:`, err.message);
             attachments.push(null);
           } finally {
-            if (isTemp) { try { fs.unlinkSync(filePath); } catch (_) {} }
+            if (isTemp) try { fs.unlinkSync(filePath); } catch (_) {}
           }
         }
         uploadedPerAccount[accId] = attachments;
       }
     }
 
+    // Xử lý từng thành viên
     for (let loop = 0; loop < maxLoops; loop++) {
       for (const member of members) {
         const accountId = accountIds[accIdx % accountIds.length];
@@ -391,9 +413,8 @@ console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, uploaded);
               continue;
             }
             try {
-              console.log(`[runBatchAction] Sending image ${i+1} to userId=${member.userId}`);
               await this.sendSingleImage(this.getApi(accountId), member.userId, attachment);
-              if (i < attachments.length - 1) await delay(1200);
+              if (i < attachments.length - 1) await delay(1500);
             } catch (err) {
               console.error(`[runBatchAction] Send image ${i+1} FAILED:`, err.message);
               errors.push({ index: i + 1, error: err.message });
@@ -402,8 +423,10 @@ console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, uploaded);
 
           const success = errors.length === 0;
           this.emit("action:result", {
-            accountId, accountName: acc.info.name,
-            userId: member.userId, memberName: member.name,
+            accountId,
+            accountName: acc.info.name,
+            userId: member.userId,
+            memberName: member.name,
             action: "sendImage",
             status: success ? "success" : errors.length === attachments.length ? "error" : "partial",
             message: success
