@@ -8,8 +8,7 @@ import { db } from "../firebase";
 import styles from "./AccountManager.module.css";
 import axios from "axios";
 
-const API = `${import.meta.env.VITE_BACKEND_URL || "http://localhost:5000"}/api`;
-
+const API = `${"https://toolzalo.onrender.com"}/api`;
 export function AccountManager({ socket }) {
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
