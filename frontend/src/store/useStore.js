@@ -2,9 +2,9 @@ import { create } from "zustand";
 import axios from "axios";
 import { io } from "socket.io-client";
 
-const API = "http://localhost:5000/api";
-
-const socket = io("http://localhost:5000");
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
+const API = `${BACKEND_URL}/api`;
+const socket = io(BACKEND_URL);
 
 export const useStore = create((set, get) => {
 
