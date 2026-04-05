@@ -79,11 +79,21 @@ export class ZaloManager {
         imageMetadataGetter: async (filePath) => {
           const data = await fs.promises.readFile(filePath);
           const meta = await sharp(data).metadata();
-          return { width: meta.width, height: meta.height };
+          return {
+            width: meta.width,
+            height: meta.height,
+            totalSize: data.length,
+            fileName: require("path").basename(filePath),
+          };
         },
       });
 
       const api     = await zalo.login({ cookie: parsedCookie, imei: imei || uuidv4(), userAgent: ua });
+
+      // Bắt buộc start listener để uploadAttachment và sendMessage hoạt động
+      api.listener.start();
+      console.log("[addAccount] listener started");
+
       const profile = await api.fetchAccountInfo();
 
       const info = {
