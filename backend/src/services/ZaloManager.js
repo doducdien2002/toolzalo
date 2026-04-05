@@ -234,47 +234,34 @@ export class ZaloManager {
     return { filePath, isTemp: false };
   }
 
-  // ── Gửi 1 ảnh cho 1 user ────────────────────────────────────────────────
-  async sendSingleImage(api, userId, imageSource) {
-    console.log(`[sendSingleImage] START userId=${userId} source=`, JSON.stringify(imageSource));
-
-    const { filePath, isTemp } = await this._resolveImagePath(imageSource);
-
-    if (!fs.existsSync(filePath)) {
-      throw new Error(`File không tồn tại: ${filePath}`);
-    }
-
-    const stat = fs.statSync(filePath);
-    console.log(`[sendSingleImage] File exists size=${stat.size} path=${filePath}`);
-
-    try {
-      // uploadAttachment tự gửi ảnh đến người dùng trong zca-js
-      console.log(`[sendSingleImage] Calling uploadAttachment...`);
-      const uploaded = await api.uploadAttachment([filePath], userId, ThreadType.User);
-      console.log(`[sendSingleImage] uploadAttachment result=`, JSON.stringify(uploaded));
-
-      if (!uploaded || uploaded.length === 0) {
-        throw new Error("uploadAttachment trả về rỗng");
-      }
-    } catch (err) {
-      console.error(`[sendSingleImage] ERROR:`, err.message);
-      throw err;
-    } finally {
-      if (isTemp) {
-        try { fs.unlinkSync(filePath); } catch (_) {}
-      }
-    }
+  // ── Upload 1 ảnh lấy attachment object (dùng lại cho nhiều người) ────────
+  async _uploadImageOnce(api, filePath, firstUserId) {
+    console.log(`[_uploadImageOnce] uploading ${filePath} ...`);
+    const fileStream = fs.createReadStream(filePath);
+    const attachment = await api.uploadAttachment(fileStream, firstUserId, ThreadType.User);
+    console.log(`[_uploadImageOnce] result=`, JSON.stringify(attachment));
+    if (!attachment) throw new Error("uploadAttachment trả về null");
+    return attachment;
   }
 
-  // ── Gửi nhiều ảnh cho 1 user ─────────────────────────────────────────────
+  // ── Gửi ảnh đã upload cho 1 user ────────────────────────────────────────
+  async sendSingleImage(api, userId, attachment, msg = "") {
+    console.log(`[sendSingleImage] userId=${userId}`);
+    const result = await api.sendMessage(
+      { msg, attachments: [attachment] },
+      userId,
+      ThreadType.User
+    );
+    console.log(`[sendSingleImage] result=`, JSON.stringify(result));
+    return result;
+  }
+
+  // ── Gửi nhiều ảnh cho 1 user (upload mỗi ảnh 1 lần rồi gửi) ─────────────
   async sendImages(accountId, userId, memberName, imageSources = []) {
     console.log(`[sendImages] accountId=${accountId} userId=${userId} count=${imageSources.length}`);
 
     const api = this.getApi(accountId);
-    if (!api) {
-      console.error(`[sendImages] API not found for accountId=${accountId}`);
-      return { success: false, error: "Account not found" };
-    }
+    if (!api) return { success: false, error: "Account not found" };
     if (!imageSources.length) return { success: true, skipped: true };
 
     const acc   = this.accounts.get(accountId);
@@ -282,14 +269,19 @@ export class ZaloManager {
     const errors = [];
 
     for (let i = 0; i < imageSources.length; i++) {
-      console.log(`[sendImages] Sending image ${i + 1}/${imageSources.length}`);
+      console.log(`[sendImages] Image ${i + 1}/${imageSources.length}`);
+      const { filePath, isTemp } = await this._resolveImagePath(imageSources[i]);
       try {
-        await this.sendSingleImage(api, userId, imageSources[i]);
+        if (!fs.existsSync(filePath)) throw new Error(`File không tồn tại: ${filePath}`);
+        const attachment = await this._uploadImageOnce(api, filePath, userId);
+        await this.sendSingleImage(api, userId, attachment);
         console.log(`[sendImages] Image ${i + 1} sent OK`);
         if (i < imageSources.length - 1) await delay(1200);
       } catch (err) {
         console.error(`[sendImages] Image ${i + 1} FAILED:`, err.message);
         errors.push({ index: i + 1, error: err.message });
+      } finally {
+        if (isTemp) { try { fs.unlinkSync(filePath); } catch (_) {} }
       }
     }
 
@@ -297,11 +289,7 @@ export class ZaloManager {
     const result  = {
       accountId, accountName: acc.info.name, userId, memberName,
       action: "sendImage",
-      status: success
-        ? "success"
-        : errors.length === imageSources.length
-          ? "error"
-          : "partial",
+      status: success ? "success" : errors.length === imageSources.length ? "error" : "partial",
       message: success
         ? `Gửi ${imageSources.length} ảnh thành công`
         : `Gửi ${imageSources.length - errors.length}/${imageSources.length} ảnh thành công`,
@@ -309,7 +297,7 @@ export class ZaloManager {
       timestamp: new Date().toISOString(),
     };
 
-    console.log(`[sendImages] DONE status=${result.status} errors=`, errors);
+    console.log(`[sendImages] DONE status=${result.status}`);
     this.emit("action:result", result);
     return { success, result };
   }
@@ -326,6 +314,34 @@ export class ZaloManager {
     const randomDelay = () => delay((delayMin + Math.random() * (delayMax - delayMin)) * 1000);
     let accIdx = 0;
 
+    // Upload tất cả ảnh 1 lần duy nhất trước khi loop members
+    // Mỗi account upload riêng vì attachment gắn với account
+    const uploadedPerAccount = {}; // { accountId: [attachment1, attachment2, ...] }
+
+    if (doSendImage && imageSources.length > 0 && members.length > 0) {
+      console.log(`[runBatchAction] Pre-uploading ${imageSources.length} images...`);
+      for (const accId of accountIds) {
+        const api = this.getApi(accId);
+        if (!api) continue;
+        const attachments = [];
+        for (const src of imageSources) {
+          const { filePath, isTemp } = await this._resolveImagePath(src);
+          try {
+            const fileStream = fs.createReadStream(filePath);
+            const attachment = await api.uploadAttachment(fileStream, members[0].userId, ThreadType.User);
+            console.log(`[runBatchAction] Uploaded image for accId=${accId}:`, JSON.stringify(attachment));
+            attachments.push(attachment);
+          } catch (err) {
+            console.error(`[runBatchAction] Upload FAILED for accId=${accId}:`, err.message);
+            attachments.push(null);
+          } finally {
+            if (isTemp) { try { fs.unlinkSync(filePath); } catch (_) {} }
+          }
+        }
+        uploadedPerAccount[accId] = attachments;
+      }
+    }
+
     for (let loop = 0; loop < maxLoops; loop++) {
       for (const member of members) {
         const accountId = accountIds[accIdx % accountIds.length];
@@ -339,8 +355,39 @@ export class ZaloManager {
           await this.sendMessage(accountId, member.userId, member.name, messageText);
           await randomDelay();
         }
-        if (doSendImage && imageSources.length > 0) {
-          await this.sendImages(accountId, member.userId, member.name, imageSources);
+        if (doSendImage && uploadedPerAccount[accountId]?.length > 0) {
+          const attachments = uploadedPerAccount[accountId];
+          const acc = this.accounts.get(accountId);
+          const errors = [];
+
+          for (let i = 0; i < attachments.length; i++) {
+            const attachment = attachments[i];
+            if (!attachment) {
+              errors.push({ index: i + 1, error: "Upload thất bại trước đó" });
+              continue;
+            }
+            try {
+              console.log(`[runBatchAction] Sending image ${i+1} to userId=${member.userId}`);
+              await this.sendSingleImage(this.getApi(accountId), member.userId, attachment);
+              if (i < attachments.length - 1) await delay(1200);
+            } catch (err) {
+              console.error(`[runBatchAction] Send image ${i+1} FAILED:`, err.message);
+              errors.push({ index: i + 1, error: err.message });
+            }
+          }
+
+          const success = errors.length === 0;
+          this.emit("action:result", {
+            accountId, accountName: acc.info.name,
+            userId: member.userId, memberName: member.name,
+            action: "sendImage",
+            status: success ? "success" : errors.length === attachments.length ? "error" : "partial",
+            message: success
+              ? `Gửi ${attachments.length} ảnh thành công`
+              : `Gửi ${attachments.length - errors.length}/${attachments.length} ảnh thành công`,
+            errors,
+            timestamp: new Date().toISOString(),
+          });
           await randomDelay();
         }
       }
