@@ -4,7 +4,7 @@ import { doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
 import styles from "./LoginModal.module.css";
 
-const API = "http://localhost:5000/api";
+const API = `${import.meta.env.VITE_BACKEND_URL}/api`;
 
 // Định dạng cột hỗ trợ
 const COLUMN_OPTIONS = ["Phone", "Password", "Imei", "UserAgent", "Proxy", "(bỏ qua)"];
