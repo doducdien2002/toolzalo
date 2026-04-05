@@ -23,7 +23,7 @@ function useCountdown(running, delayMin, delayMax) {
     };
     start();
     return () => clearInterval(timerRef.current);
-  }, [running]);
+  }, [running, delayMin, delayMax]);
   return countdown;
 }
 

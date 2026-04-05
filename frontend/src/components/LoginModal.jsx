@@ -102,7 +102,7 @@ export function LoginModal({
       socket.off("qr:image", onQrImage);
       socket.off("qr:status", onQrStatus);
     };
-  }, [socket, step, uid]);
+  },  [socket, step, uid, onClose, onSuccess]);
 
   // ── Cookie login ──
   const handleCookieLogin = async () => {
@@ -238,10 +238,10 @@ export function LoginModal({
     if (successCount > 0) onSuccess && onSuccess({ count: successCount });
   };
 
-  const handleBulkClose = () => {
-    if (bulkDone) onClose();
-    else onClose();
-  };
+  // const handleBulkClose = () => {
+  //   if (bulkDone) onClose();
+  //   else onClose();
+  // };
 
   const resetBulk = () => {
     setBulkResults([]);

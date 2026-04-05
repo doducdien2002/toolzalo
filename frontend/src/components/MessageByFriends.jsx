@@ -17,7 +17,7 @@ export function MessageByFriends({ socket }) {
   });
 
   const [image, setImage]           = useState(null);
-  const [friends, setFriends]       = useState([]);
+  const [friends] = useState([]);
   const [configOpen, setConfigOpen] = useState(false);
 
   const accounts = [{ phone: "899181926", name: "Manh Cuonggg" }];
