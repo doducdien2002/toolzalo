@@ -7,19 +7,15 @@ const BACKEND = import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.c
  * ConfigModal — dùng chung cho MessageByPhone, MessageByFriends, MessageByGroup
  *
  * Props:
- *  open        boolean
- *  onClose     () => void
- *  onSave      (form) => void
- *  form        object   — state từ component cha
- *  setForm     fn       — setter từ component cha
- *  extraFields ReactNode|null  — slot checkbox riêng (locTrung, chiaDeu, ...)
- *
- * form phải có các field:
- *  doAddFriend, doSendMessage, doSendImage,
- *  skipLeaders, friendMsg, messageText, imageSources,
- *  delayMin, delayMax, maxLoops, interval2Loop
+ *  open           boolean
+ *  onClose        () => void
+ *  onSave         (form) => void
+ *  form           object   — state từ component cha
+ *  setForm        fn       — setter từ component cha
+ *  extraFields    ReactNode|null  — slot checkbox riêng (locTrung, chiaDeu, ...)
+ *  hideAddFriend  boolean  — ẩn block kết bạn (dùng cho MessageByFriends)
  */
-export function ConfigModal({ open, onClose, onSave, form, setForm, extraFields = null }) {
+export function ConfigModal({ open, onClose, onSave, form, setForm, extraFields = null, hideAddFriend = false }) {
   const fileInputRef                  = useRef(null);
   const [uploading, setUploading]     = useState(false);
   const [uploadError, setUploadError] = useState("");
@@ -51,7 +47,10 @@ export function ConfigModal({ open, onClose, onSave, form, setForm, extraFields 
 
   const removeImage = (idx) => set("imageSources", imageSources.filter((_, i) => i !== idx));
 
-  const noAction = !form.doAddFriend && !form.doSendMessage && !form.doSendImage;
+  // Nếu hideAddFriend thì không tính doAddFriend vào noAction
+  const noAction = hideAddFriend
+    ? !form.doSendMessage && !form.doSendImage
+    : !form.doAddFriend && !form.doSendMessage && !form.doSendImage;
 
   const handleSave = () => {
     if (noAction) { alert("Vui lòng chọn ít nhất một hành động!"); return; }
@@ -86,21 +85,23 @@ export function ConfigModal({ open, onClose, onSave, form, setForm, extraFields 
                 <label htmlFor="cfg_skip">🚫 Bỏ qua <b>Trưởng nhóm</b> &amp; <b>Phó nhóm</b> khi chạy</label>
               </CheckRow>
 
-              {/* Kết bạn */}
-              <ActionBlock
-                checked={!!form.doAddFriend}
-                onToggle={v => set("doAddFriend", v)}
-                label="🤝 Kết bạn"
-              >
-                <label style={labelStyle}>Lời nhắn kết bạn</label>
-                <textarea
-                  style={taStyle} rows={3}
-                  value={form.friendMsg || ""}
-                  onChange={e => set("friendMsg", e.target.value)}
-                  placeholder="Xin chào {name}, mình muốn kết bạn!"
-                />
-                <span style={hintStyle}>Dùng {"{name}"} để thay tên thành viên</span>
-              </ActionBlock>
+              {/* Kết bạn — ẩn khi hideAddFriend=true */}
+              {!hideAddFriend && (
+                <ActionBlock
+                  checked={!!form.doAddFriend}
+                  onToggle={v => set("doAddFriend", v)}
+                  label="🤝 Kết bạn"
+                >
+                  <label style={labelStyle}>Lời nhắn kết bạn</label>
+                  <textarea
+                    style={taStyle} rows={3}
+                    value={form.friendMsg || ""}
+                    onChange={e => set("friendMsg", e.target.value)}
+                    placeholder="Xin chào {name}, mình muốn kết bạn!"
+                  />
+                  <span style={hintStyle}>Dùng {"{name}"} để thay tên thành viên</span>
+                </ActionBlock>
+              )}
 
               {/* Nhắn tin */}
               <ActionBlock

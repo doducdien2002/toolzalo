@@ -111,7 +111,7 @@ export function MessageByFriends({ socket }) {
     if (!socket)             { addLog("⛔ Chưa kết nối server", "error"); return; }
     if (!selAccIds.length)   { addLog("⚠️ Chưa chọn tài khoản", "warn"); return; }
     if (!selFriendIds.length){ addLog("⚠️ Chưa chọn bạn bè nào", "warn"); return; }
-    if (!form.doAddFriend && !form.doSendMessage && !form.doSendImage) {
+    if (!form.doSendMessage && !form.doSendImage) {
       addLog("⚠️ Chưa chọn hành động trong cấu hình", "warn"); return;
     }
     const targets = friends.filter(f => selFriendIds.includes(f.userId));
@@ -120,7 +120,7 @@ export function MessageByFriends({ socket }) {
     socket.emit("msg:send-by-friends", {
       accountIds:    selAccIds,
       members:       targets,
-      doAddFriend:   form.doAddFriend,
+      doAddFriend:   false,              // ← luôn false, đã là bạn rồi
       doSendMessage: form.doSendMessage,
       doSendImage:   form.doSendImage,
       friendMsg:     form.friendMsg,
@@ -166,6 +166,7 @@ export function MessageByFriends({ socket }) {
         onSave={f => setForm(f)}
         form={form}
         setForm={setForm}
+        hideAddFriend={true}   // ← ẩn checkbox kết bạn
       />
 
       <div className={styles.body}>

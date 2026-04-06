@@ -99,8 +99,8 @@ const checkIsFriend = async (api, userId) => {
 
 /**
  * Hàm gửi chung cho cả 3 mode.
- * FE gửi: accountIds, members/phones, doAddFriend, doSendMessage, doSendImage,
- *         friendMsg, messageText, imageSources, delayMin, delayMax
+ * skipFriendError: true  → lỗi kết bạn chỉ warn, không fail target (dùng cho send-by-friends)
+ * skipFriendError: false → lỗi kết bạn throw bình thường (send-by-phone, send-by-group)
  */
 const runSendLoop = async (socket, {
   label,
@@ -114,6 +114,7 @@ const runSendLoop = async (socket, {
   imageSources,
   delayMin,
   delayMax,
+  skipFriendError = false,
 }) => {
   const total     = targets.length;
   const delay_min = delayMin ?? 3;
@@ -121,7 +122,7 @@ const runSendLoop = async (socket, {
   let done = 0, successCount = 0, failCount = 0;
   socket._stopMsg = false;
 
-  console.log(`[${label}] ▶ Bắt đầu ${total} targets | doAddFriend=${doAddFriend} doSendMessage=${doSendMessage} doSendImage=${doSendImage}`);
+  console.log(`[${label}] ▶ Bắt đầu ${total} targets | doAddFriend=${doAddFriend} doSendMessage=${doSendMessage} doSendImage=${doSendImage} skipFriendError=${skipFriendError}`);
   console.log(`[${label}] delay=${delay_min}-${delay_max}s | accountIds=`, accountIds);
 
   for (const target of targets) {
@@ -159,8 +160,21 @@ const runSendLoop = async (socket, {
         console.log(`[${label}] 👥 uid=${finalUid} isFriend=${isFriend}`);
         if (!isFriend) {
           const msg = (friendMsg || "Xin chào, mình muốn kết bạn!").replace("{name}", displayName);
-          await api.sendFriendRequest(msg, finalUid);
-          console.log(`[${label}] ✅ Đã gửi kết bạn uid=${finalUid}`);
+          if (skipFriendError) {
+            // send-by-friends: đã là bạn hoặc lỗi khác → chỉ warn, vẫn tiếp tục gửi tin
+            try {
+              await api.sendFriendRequest(msg, finalUid);
+              console.log(`[${label}] ✅ Đã gửi kết bạn uid=${finalUid}`);
+            } catch (err) {
+              console.warn(`[${label}] ⚠️ Bỏ qua lỗi kết bạn uid=${finalUid}: ${err.message}`);
+            }
+          } else {
+            // send-by-phone / send-by-group: throw bình thường
+            await api.sendFriendRequest(msg, finalUid);
+            console.log(`[${label}] ✅ Đã gửi kết bạn uid=${finalUid}`);
+          }
+        } else {
+          console.log(`[${label}] ℹ️ uid=${finalUid} đã là bạn, bỏ qua kết bạn`);
         }
       }
 
@@ -345,21 +359,22 @@ io.on("connection", (socket) => {
     await runSendLoop(socket, {
       label: "send-by-phone",
       accountIds,
-      targets:       phones,
-      doAddFriend:   !!doAddFriend,
-      doSendMessage: !!doSendMessage,
-      doSendImage:   !!doSendImage,
+      targets:         phones,
+      doAddFriend:     !!doAddFriend,
+      doSendMessage:   !!doSendMessage,
+      doSendImage:     !!doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
+      skipFriendError: false, // throw bình thường
     });
   });
 
-  // 5. SEND BY FRIENDS
+  // 5. SEND BY FRIENDS — không cần kết bạn, chỉ gửi tin/ảnh
   socket.on("msg:send-by-friends", async (payload) => {
     console.log("[msg:send-by-friends] payload keys:", Object.keys(payload || {}));
     const {
       accountIds, members, friendIds,
-      doAddFriend, doSendMessage, doSendImage,
+      doSendMessage, doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
     } = payload;
@@ -372,11 +387,12 @@ io.on("connection", (socket) => {
       label: "send-by-friends",
       accountIds,
       targets,
-      doAddFriend:   !!doAddFriend,
-      doSendMessage: !!doSendMessage,
-      doSendImage:   !!doSendImage,
+      doAddFriend:     false,           // ← luôn false, đã là bạn rồi
+      doSendMessage:   !!doSendMessage,
+      doSendImage:     !!doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
+      skipFriendError: false,           // không dùng đến vì doAddFriend=false
     });
   });
 
@@ -398,11 +414,12 @@ io.on("connection", (socket) => {
       label: "send-by-group",
       accountIds,
       targets,
-      doAddFriend:   !!doAddFriend,
-      doSendMessage: !!doSendMessage,
-      doSendImage:   !!doSendImage,
+      doAddFriend:     !!doAddFriend,
+      doSendMessage:   !!doSendMessage,
+      doSendImage:     !!doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
+      skipFriendError: false, // throw bình thường
     });
   });
 
