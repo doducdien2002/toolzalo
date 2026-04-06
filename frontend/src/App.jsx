@@ -397,10 +397,9 @@ function MainApp() {
   useEffect(() => { fetchAccounts(); }, [fetchAccounts]);
 
   // ✅ Load batch config sau khi user đăng nhập
-  useEffect(() => {
+useEffect(() => {
     if (user?.uid) loadBatchConfig(user.uid);
-  }, [user?.uid]);
-
+  }, [user?.uid, loadBatchConfig]);
   const isMobile = () => window.innerWidth < 640;
 
   const handleToggle = () => {
