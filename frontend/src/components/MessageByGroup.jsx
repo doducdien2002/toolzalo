@@ -187,10 +187,7 @@ export function MessageByGroup({ socket }) {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <h2 className={styles.title}>
-          <span className={`${styles.connDot} ${socket ? styles.connOk : styles.connErr}`} />
-          👥 NHẮN TIN THEO THÀNH VIÊN NHÓM
-        </h2>
+       
         <div className={styles.headerBtns}>
           <button className={styles.btnConfig} onClick={() => setConfigOpen(true)}>⚙ Cấu hình tương tác</button>
           {running

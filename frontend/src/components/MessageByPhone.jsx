@@ -116,10 +116,7 @@ export function MessageByPhone({ socket }) {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-        <h2 className={styles.title}>
-          <span className={`${styles.connDot} ${socket ? styles.connOk : styles.connErr}`} />
-          📱 NHẮN TIN THEO SỐ ĐIỆN THOẠI
-        </h2>
+       
         <div className={styles.headerBtns}>
           <button className={styles.btnConfig} onClick={() => setConfigOpen(true)}>⚙ Cấu hình tương tác</button>
           {running
