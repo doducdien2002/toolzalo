@@ -150,7 +150,6 @@ export function GroupInteraction() {
           ⚙ Cấu hình tương tác
         </button>
 
-        {/* 👇 Nút lên lịch mới */}
         <button className={styles.configBtn} onClick={() => setShowScheduler(true)}>
           🕐 Lên lịch
         </button>
@@ -292,7 +291,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
             return (
               <tr
                 key={m.userId || m.stt}
-                className={`${sel ? styles.rowSelected : ""} ${m.status ? styles.rowDone : ""}`}
+                className={`${sel ? styles.rowSelected : ""} ${m.statusObj ? styles.rowDone : ""}`}
                 onClick={() => onToggle(m.userId)}
               >
                 <td onClick={(e) => e.stopPropagation()}>
@@ -310,11 +309,20 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
                 <td className={styles.mono}>{m.dob || "—"}</td>
                 <td className={styles.mono}>{m.phone || "—"}</td>
                 <td>{roleLabel(m.role)}</td>
+
+                {/* ── Trạng thái: chỉ hiện sau khi xong hết tất cả hành động ── */}
                 <td className={styles.statusCell}>
-                  {m.status
-                    ? <span className={m.status.startsWith("✓") ? "badge badge-green" : "badge badge-red"}>{m.status}</span>
-                    : <span className={styles.pending}>—</span>
-                  }
+                  {m.statusObj ? (
+                    <span className={
+                      m.statusObj.status === "success" ? "badge badge-green" :
+                      m.statusObj.status === "error"   ? "badge badge-red"   :
+                      "badge badge-yellow"
+                    }>
+                      {m.statusObj.label}
+                    </span>
+                  ) : (
+                    <span className={styles.pending}>—</span>
+                  )}
                 </td>
               </tr>
             );

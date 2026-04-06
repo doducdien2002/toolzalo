@@ -383,9 +383,11 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
    MAIN APP
    ───────────────────────────────────────────── */
 function MainApp() {
-  const socket        = useSocket();
-  const fetchAccounts = useStore((s) => s.fetchAccounts);
-  const running       = useStore((s) => s.running);
+  const socket           = useSocket();
+  const fetchAccounts    = useStore((s) => s.fetchAccounts);
+  const loadBatchConfig  = useStore((s) => s.loadBatchConfig);  // ✅
+  const running          = useStore((s) => s.running);
+  const { user }         = useAuth();                           // ✅
 
   const [activeNav,   setActiveNav]   = useState("group");
   const [activeSub,   setActiveSub]   = useState("group-interact");
@@ -393,6 +395,11 @@ function MainApp() {
   const [mobileOpen,  setMobileOpen]  = useState(false);
 
   useEffect(() => { fetchAccounts(); }, [fetchAccounts]);
+
+  // ✅ Load batch config sau khi user đăng nhập
+  useEffect(() => {
+    if (user?.uid) loadBatchConfig(user.uid);
+  }, [user?.uid]);
 
   const isMobile = () => window.innerWidth < 640;
 
@@ -415,7 +422,6 @@ function MainApp() {
     setActiveSub(subId);
   };
 
-  // Sau khi thêm tài khoản thành công → chuyển về trang danh sách
   const handleAccountAdded = () => {
     setActiveNav("account");
     setActiveSub("account-list");

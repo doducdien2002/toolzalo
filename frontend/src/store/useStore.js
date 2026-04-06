@@ -6,6 +6,38 @@ const BACKEND_URL = "https://toolzalo.onrender.com";
 const API = `${BACKEND_URL}/api`;
 const socket = io(BACKEND_URL);
 
+// Buffer gom action theo userId, xử lý ngoài store
+const pendingActions = {}; // { userId: { actions: [], timer } }
+
+function flushMember(userId, store) {
+  const entry = pendingActions[userId];
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  delete pendingActions[userId];
+
+  const actions = entry.actions;
+  const hasError   = actions.some(a => a.status === "error");
+  const hasPartial = actions.some(a => a.status === "partial");
+  const overallStatus = hasError ? "error" : hasPartial ? "partial" : "success";
+
+  const actionLabel = {
+    addFriend:   "🤝 Kết bạn",
+    sendMessage: "💬 Nhắn tin",
+    sendImages:  "🖼 Gửi ảnh",
+  };
+  const statusIcon = { success: "✓", partial: "⚠", error: "✗" };
+
+  const label = actions
+    .map(a => `${actionLabel[a.action] || a.action} ${statusIcon[a.status] || ""}`)
+    .join(" · ");
+
+  store.updateMemberStatus(userId, {
+    status: overallStatus,
+    label,
+    accountName: actions[0]?.accountName,
+  });
+}
+
 export const useStore = create((set, get) => {
 
   socket.on("account:added",   () => get().fetchAccounts());
@@ -17,18 +49,20 @@ export const useStore = create((set, get) => {
 
   socket.on("action:result", (result) => {
     if (result.userId) {
-      // ✅ Lưu status dạng "success" | "partial" | "error" thay vì text dài
-      get().updateMemberStatus(result.userId, {
-        status: result.status,
-        label: result.message,
-        action: result.action,
-        accountName: result.accountName,
-      });
+      if (!pendingActions[result.userId]) {
+        pendingActions[result.userId] = { actions: [], timer: null };
+      }
+      pendingActions[result.userId].actions.push(result);
+      clearTimeout(pendingActions[result.userId].timer);
+      pendingActions[result.userId].timer = setTimeout(() => {
+        flushMember(result.userId, get());
+      }, 1500);
     }
     get().addLog(result);
   });
 
   socket.on("batch:done", ({ totalMembers }) => {
+    Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
     set({ running: false });
     get().addLog({
       action: "system",
@@ -120,7 +154,6 @@ export const useStore = create((set, get) => {
       });
     },
 
-    // ✅ Giờ lưu object { status, label, action, accountName }
     updateMemberStatus: (userId, statusObj) => {
       set((s) => ({
         members: s.members.map((m) =>
@@ -146,13 +179,36 @@ export const useStore = create((set, get) => {
     setBatchConfig: (patch) =>
       set((s) => ({ batchConfig: { ...s.batchConfig, ...patch } })),
 
+    // ✅ Lưu config lên server theo Firebase UID
+    saveBatchConfig: async (uid, config) => {
+      if (!uid) throw new Error("Chưa đăng nhập");
+      const { data } = await axios.post(`${API}/users/${uid}/batch-config`, config);
+      if (!data.success) throw new Error(data.error || "Lưu thất bại");
+    },
+
+    // ✅ Load config từ server theo Firebase UID — gọi sau khi user đăng nhập
+    loadBatchConfig: async (uid) => {
+      if (!uid) return;
+      try {
+        const { data } = await axios.get(`${API}/users/${uid}/batch-config`);
+        if (data.success && data.config) {
+          // Merge với default để không mất field mới nếu có
+          set((s) => ({
+            batchConfig: { ...s.batchConfig, ...data.config },
+          }));
+          console.log("[loadBatchConfig] ✅ Đã load config cho uid:", uid);
+        }
+      } catch (err) {
+        console.error("[loadBatchConfig] Lỗi:", err.message);
+      }
+    },
+
     // ── Running ───────────────────────────────────────────────────────────────
     running: false,
 
     runBatch: async () => {
       const { selectedAccountIds, members, selectedMembers, batchConfig } = get();
 
-      // ✅ Chặn chạy nhiều lần
       if (get().running) {
         console.warn("[runBatch] Đang chạy rồi, bỏ qua...");
         return;
@@ -186,7 +242,7 @@ export const useStore = create((set, get) => {
     },
 
     stopBatch: () => {
-      // ✅ Báo backend dừng qua socket
+      Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
       socket.emit("batch:stop");
       set({ running: false });
       get().addLog({

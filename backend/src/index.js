@@ -4,6 +4,9 @@ import { Server } from "socket.io";
 import cors from "cors";
 import "express-async-errors";
 import dotenv from "dotenv";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
 import { accountRoutes } from "./routes/accountRoutes.js";
 import { groupRoutes } from "./routes/groupRoutes.js";
@@ -15,6 +18,10 @@ import { QrLoginService } from "./services/QrLoginService.js";
 import { SchedulerService } from "./services/SchedulerService.js";
 
 dotenv.config();
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const USER_CONFIGS_DIR = path.resolve(__dirname, "../../user_configs");
+if (!fs.existsSync(USER_CONFIGS_DIR)) fs.mkdirSync(USER_CONFIGS_DIR, { recursive: true });
 
 const app = express();
 const httpServer = createServer(app);
@@ -42,7 +49,7 @@ app.set("qrLoginService", qrLoginService);
 const schedulerService = new SchedulerService(io, zaloManager);
 app.set("schedulerService", schedulerService);
 
-// ✅ Health check — UptimeRobot ping vào đây để giữ server không ngủ
+// ✅ Health check
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
 app.use("/api/accounts", accountRoutes);
@@ -51,6 +58,37 @@ app.use("/api/messages", messageRoutes);
 app.use("/api/qr", qrRoutes);
 app.use("/api/scheduler", schedulerRoutes);
 
+// ── Lưu batch config theo Firebase UID ──────────────────────────────────────
+app.post("/api/users/:uid/batch-config", (req, res) => {
+  const { uid } = req.params;
+  const config  = req.body;
+  try {
+    const filePath = path.join(USER_CONFIGS_DIR, `${uid}.json`);
+    fs.writeFileSync(filePath, JSON.stringify(config, null, 2), "utf-8");
+    console.log(`[batch-config] ✅ Lưu config cho uid=${uid}`);
+    res.json({ success: true });
+  } catch (err) {
+    console.error(`[batch-config] ❌ Lỗi lưu uid=${uid}:`, err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ── Lấy batch config theo Firebase UID ──────────────────────────────────────
+app.get("/api/users/:uid/batch-config", (req, res) => {
+  const { uid } = req.params;
+  try {
+    const filePath = path.join(USER_CONFIGS_DIR, `${uid}.json`);
+    if (!fs.existsSync(filePath)) return res.json({ success: true, config: null });
+    const config = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    console.log(`[batch-config] ✅ Load config cho uid=${uid}`);
+    res.json({ success: true, config });
+  } catch (err) {
+    console.error(`[batch-config] ❌ Lỗi load uid=${uid}:`, err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ── Socket.io ────────────────────────────────────────────────────────────────
 io.on("connection", (socket) => {
   console.log("Client connected:", socket.id);
 
@@ -61,50 +99,77 @@ io.on("connection", (socket) => {
 
   // 2. GET FRIENDS
   socket.on("get:friends", async ({ accountIds }) => {
+    if (!accountIds?.length) return socket.emit("friends:list", []);
     const result = [];
     for (const accId of accountIds) {
       const api = zaloManager.getApi(accId);
       if (!api) continue;
-      const friends = await api.getAllFriends();
-      const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
-      friends.forEach(f => result.push({
-        userId:    f.userId,
-        name:      f.displayName,
-        phone:     f.phoneNumber,
-        avatar:    f.avatar,
-        ownerName: accInfo?.name,
-      }));
+      try {
+        const raw = await api.getAllFriends();
+        console.log(`[get:friends] accId=${accId} raw type:`, typeof raw, Array.isArray(raw) ? "array" : Object.keys(raw || {}));
+        const list = Array.isArray(raw)
+          ? raw
+          : (raw?.friends || raw?.data || raw?.items || []);
+        const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
+        list.forEach(f => result.push({
+          userId:         f.userId  || f.uid  || f.id,
+          name:           f.displayName || f.zaloName || f.name || "Unknown",
+          phone:          f.phoneNumber || f.phone || "",
+          avatar:         f.avatar || "",
+          ownerName:      accInfo?.name || "",
+          ownerAccountId: accId,
+        }));
+      } catch (err) {
+        console.error(`[get:friends] lỗi accId=${accId}:`, err.message);
+      }
     }
+    console.log(`[get:friends] Trả về ${result.length} bạn bè`);
     socket.emit("friends:list", result);
   });
 
   // 3. GET GROUPS
   socket.on("get:groups", async ({ accountIds }) => {
+    if (!accountIds?.length) return socket.emit("groups:list", []);
     const result = [];
     for (const accId of accountIds) {
       const api = zaloManager.getApi(accId);
       if (!api) continue;
       try {
         const raw = await api.getAllGroups();
+        console.log(`[get:groups] accId=${accId} raw keys:`, Object.keys(raw || {}));
         const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
-        const groupIds = Object.keys(raw?.gridVerMap || {});
-        const infoResult = await api.getGroupInfo(groupIds);
-        const gridInfoMap = infoResult?.gridInfoMap || {};
-        Object.values(gridInfoMap).forEach(g => {
-          result.push({
-            accountId:   accId,
-            ownerName:   accInfo?.name || "",
-            groupId:     g.groupId,
-            groupLink:   g.linkJoin   || "",
-            name:        g.name       || "Không tên",
-            avatar:      g.avt        || "",
-            totalMember: g.totalMem   || g.memVerList?.length || g.memberIds?.length || 0,
-          });
-        });
+        const gridVerMap = raw?.gridVerMap || raw?.data?.gridVerMap || {};
+        const groupIds = Object.keys(gridVerMap);
+        if (!groupIds.length) {
+          console.warn(`[get:groups] Không có groupIds cho accId=${accId}`);
+          continue;
+        }
+        const chunkSize = 50;
+        for (let i = 0; i < groupIds.length; i += chunkSize) {
+          const chunk = groupIds.slice(i, i + chunkSize);
+          try {
+            const infoResult = await api.getGroupInfo(chunk);
+            const gridInfoMap = infoResult?.gridInfoMap || {};
+            Object.values(gridInfoMap).forEach(g => {
+              result.push({
+                accountId:   accId,
+                ownerName:   accInfo?.name || "",
+                groupId:     g.groupId,
+                groupLink:   g.linkJoin || "",
+                name:        g.name || "Không tên",
+                avatar:      g.avt || "",
+                totalMember: g.totalMem || g.memVerList?.length || g.memberIds?.length || 0,
+              });
+            });
+          } catch (err) {
+            console.error(`[get:groups] getGroupInfo chunk lỗi:`, err.message);
+          }
+        }
       } catch (err) {
-        console.error("Lỗi get groups:", err.message);
+        console.error(`[get:groups] lỗi accId=${accId}:`, err.message);
       }
     }
+    console.log(`[get:groups] Trả về ${result.length} nhóm`);
     socket.emit("groups:list", result);
   });
 
@@ -117,7 +182,7 @@ io.on("connection", (socket) => {
       const group = res?.gridInfoMap?.[groupId];
       if (!group) return socket.emit("group-members:list", []);
       const creatorId = String(group.creatorId || "");
-      const adminIds = new Set((group.adminIds || []).map(String));
+      const adminIds  = new Set((group.adminIds || []).map(String));
       let members = group.memVerList.map((item, index) => {
         const userId = item.split("_")[0];
         let role = "Thành viên";
@@ -128,9 +193,9 @@ io.on("connection", (socket) => {
       const chunkSize = 50;
       for (let i = 0; i < members.length; i += chunkSize) {
         const chunk = members.slice(i, i + chunkSize);
-        const ids = chunk.map(m => m.userId);
+        const ids   = chunk.map(m => m.userId);
         try {
-          const resInfo = await api.getUserInfo(ids);
+          const resInfo  = await api.getUserInfo(ids);
           const profiles = resInfo.changed_profiles || {};
           chunk.forEach(m => {
             const info = profiles[m.userId];
@@ -228,13 +293,16 @@ io.on("connection", (socket) => {
     socket.emit("msg:done", { total, successCount, failCount });
   });
 
-  // 7. STOP
+  // 7. STOP MSG
   socket.on("msg:stop", () => { socket._stopMsg = true; });
+
+  // 8. BATCH STOP
+  socket.on("batch:stop", () => { zaloManager.stopBatch(); });
 
   socket.on("disconnect", () => console.log("Client disconnected:", socket.id));
 });
 
-// ── Helpers ──
+// ── Helpers ──────────────────────────────────────────────────────────────────
 const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const checkIsFriend = async (api, userId) => {
