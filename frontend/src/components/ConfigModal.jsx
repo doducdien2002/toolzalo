@@ -1,52 +1,68 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import styles from "./MessageByPhone.module.css";
+
+const BACKEND = import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com";
 
 /**
  * ConfigModal — dùng chung cho MessageByPhone, MessageByFriends, MessageByGroup
  *
  * Props:
- *  open          boolean           — hiện/ẩn modal
- *  onClose       () => void
- *  onSave        (form, image) => void  — callback khi nhấn Lưu
- *  form          object            — state form từ component cha
- *  setForm       fn                — setter form từ component cha
- *  image         { file, url }|null
- *  setImage      fn
- *  extraFields   ReactNode|null    — slot cho checkbox riêng mỗi component
- *                                    (vd: tuDongKetBan, chiaDeu, locTrung...)
+ *  open        boolean
+ *  onClose     () => void
+ *  onSave      (form) => void
+ *  form        object   — state từ component cha
+ *  setForm     fn       — setter từ component cha
+ *  extraFields ReactNode|null  — slot checkbox riêng (locTrung, chiaDeu, ...)
+ *
+ * form phải có các field:
+ *  doAddFriend, doSendMessage, doSendImage,
+ *  skipLeaders, friendMsg, messageText, imageSources,
+ *  delayMin, delayMax, maxLoops, interval2Loop
  */
-export function ConfigModal({
-  open,
-  onClose,
-  onSave,
-  form,
-  setForm,
-  image,
-  setImage,
-  extraFields = null,
-}) {
-  const fileInputRef = useRef(null);
+export function ConfigModal({ open, onClose, onSave, form, setForm, extraFields = null }) {
+  const fileInputRef                  = useRef(null);
+  const [uploading, setUploading]     = useState(false);
+  const [uploadError, setUploadError] = useState("");
+
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
-
-  const handleImageUpload = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    setImage({ file, url: URL.createObjectURL(file) });
-    e.target.value = "";
-  };
-
-  const handleSave = () => {
-    if (!form.tenYeuCau?.trim()) { alert("Vui lòng nhập tên yêu cầu!"); return; }
-    if (!form.noiDung?.trim())   { alert("Vui lòng nhập nội dung nhắn tin!"); return; }
-    onSave?.(form, image);
-    onClose();
-  };
+  const imageSources = form.imageSources || [];
 
   if (!open) return null;
 
+  // ── Upload ảnh ──────────────────────────────────────────────────────────────
+  const handleFileChange = async (e) => {
+    const files = Array.from(e.target.files);
+    if (!files.length) return;
+    setUploading(true); setUploadError("");
+    try {
+      const fd = new FormData();
+      files.forEach(f => fd.append("images", f));
+      const res  = await fetch(`${BACKEND}/api/messages/upload-images`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!data.success) throw new Error(data.error || "Upload thất bại");
+      set("imageSources", [...imageSources, ...data.files]);
+    } catch (err) {
+      setUploadError(err.message);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const removeImage = (idx) => set("imageSources", imageSources.filter((_, i) => i !== idx));
+
+  const noAction = !form.doAddFriend && !form.doSendMessage && !form.doSendImage;
+
+  const handleSave = () => {
+    if (noAction) { alert("Vui lòng chọn ít nhất một hành động!"); return; }
+    if (form.doSendImage && !imageSources.length) { alert("Vui lòng upload ảnh trước khi lưu!"); return; }
+    onSave?.(form);
+    onClose();
+  };
+
   return (
-    <div className={styles.modalOverlay} onClick={onClose}>
-      <div className={styles.modalBox} onClick={e => e.stopPropagation()}>
+    <div className={styles.modalOverlay} onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className={styles.modalBox} style={{ width: 780, maxWidth: "95vw" }}>
 
         {/* Header */}
         <div className={styles.modalHeader}>
@@ -54,124 +70,210 @@ export function ConfigModal({
           <button className={styles.modalClose} onClick={onClose}>✕</button>
         </div>
 
-        {/* Body */}
+        {/* Body — 2 cột */}
         <div className={styles.modalBody}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
 
-          {/* ── Lưu ý ── */}
-          <div className={styles.noteBox}>
-            <b>* Lưu ý:</b>
-            <div>- Không đặt khoảng cách giữa 2 lần hành động dưới 15 giây để tránh tài khoản bị khóa</div>
-            <div>- Khi phần mềm đang chạy vui lòng không chỉnh kích thước trình duyệt</div>
-          </div>
+            {/* ══ Cột trái: Chọn hành động ══ */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className={styles.modalSectionTitle}>🎯 Chọn hành động</div>
 
-          {/* ── Thông tin chung ── */}
-          <div className={styles.modalSection}>
-            <div className={styles.modalSectionTitle}>Thông tin chung</div>
-            <div className={styles.formGrid}>
-              <label className={styles.label}>*Tên yêu cầu:</label>
-              <input className={styles.input} value={form.tenYeuCau}
-                onChange={e => set("tenYeuCau", e.target.value)} />
-            </div>
-          </div>
+              {/* Bỏ qua Trưởng/Phó nhóm */}
+              <CheckRow>
+                <input type="checkbox" id="cfg_skip"
+                  checked={!!form.skipLeaders}
+                  onChange={e => set("skipLeaders", e.target.checked)} />
+                <label htmlFor="cfg_skip">🚫 Bỏ qua <b>Trưởng nhóm</b> &amp; <b>Phó nhóm</b> khi chạy</label>
+              </CheckRow>
 
-          {/* ── Giới hạn & tốc độ ── */}
-          <div className={styles.modalSection}>
-            <div className={styles.modalSectionTitle}>Giới hạn & tốc độ</div>
-            <div className={styles.formGrid}>
+              {/* Kết bạn */}
+              <ActionBlock
+                checked={!!form.doAddFriend}
+                onToggle={v => set("doAddFriend", v)}
+                label="🤝 Kết bạn"
+              >
+                <label style={labelStyle}>Lời nhắn kết bạn</label>
+                <textarea
+                  style={taStyle} rows={3}
+                  value={form.friendMsg || ""}
+                  onChange={e => set("friendMsg", e.target.value)}
+                  placeholder="Xin chào {name}, mình muốn kết bạn!"
+                />
+                <span style={hintStyle}>Dùng {"{name}"} để thay tên thành viên</span>
+              </ActionBlock>
 
-              <label className={styles.label}>Đổi tài khoản nếu lỗi:</label>
-              <div className={styles.inlineRow}>
-                <input className={styles.inputSmall} type="number" min={0}
-                  value={form.doiTaiKhoan} onChange={e => set("doiTaiKhoan", e.target.value)} />
-                <span className={styles.unit}>lần</span>
-              </div>
+              {/* Nhắn tin */}
+              <ActionBlock
+                checked={!!form.doSendMessage}
+                onToggle={v => set("doSendMessage", v)}
+                label="💬 Nhắn tin"
+              >
+                <label style={labelStyle}>Nội dung tin nhắn</label>
+                <textarea
+                  style={taStyle} rows={4}
+                  value={form.messageText || ""}
+                  onChange={e => set("messageText", e.target.value)}
+                  placeholder="Xin chào {name}..."
+                />
+                <span style={hintStyle}>Dùng {"{name}"} để thay tên thành viên</span>
+              </ActionBlock>
 
-              <label className={styles.label}>Thời gian tạm dừng từ:</label>
-              <div className={styles.inlineRow}>
-                <input className={styles.inputSmall} type="number" min={1}
-                  value={form.tgTamDungTu} onChange={e => set("tgTamDungTu", e.target.value)} />
-                <span className={styles.unit}>đến</span>
-                <input className={styles.inputSmall} type="number" min={1}
-                  value={form.tgTamDungDen} onChange={e => set("tgTamDungDen", e.target.value)} />
-                <span className={styles.unit}>giây</span>
-              </div>
-
-              <label className={styles.label}>Dừng nếu gửi thành công:</label>
-              <div className={styles.inlineRow}>
-                <input className={styles.inputSmall} type="number" min={1}
-                  value={form.dungLaiLan} onChange={e => set("dungLaiLan", e.target.value)} />
-                <span className={styles.unit}>lần, tạm dừng</span>
-                <input className={styles.inputSmall} type="number" min={1}
-                  value={form.dungLaiGiay} onChange={e => set("dungLaiGiay", e.target.value)} />
-                <span className={styles.unit}>giây</span>
-              </div>
-
-              <label className={styles.label}>*Giới hạn thực thi:</label>
-              <div className={styles.inlineRow}>
-                <input className={styles.inputSmall} type="number" min={1}
-                  value={form.gioiHanLan} onChange={e => set("gioiHanLan", e.target.value)} />
-                <span className={styles.unit}>lần/</span>
-                <input className={styles.inputSmall} type="number" min={1}
-                  value={form.gioiHanDonVi} onChange={e => set("gioiHanDonVi", e.target.value)} />
-                <select className={styles.select} value={form.gioiHanLoai}
-                  onChange={e => set("gioiHanLoai", e.target.value)}>
-                  <option>Phút</option>
-                  <option>Giờ</option>
-                  <option>Ngày</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* ── Extra fields (tuỳ component) ── */}
-          {extraFields && (
-            <div className={styles.modalSection}>
-              <div className={styles.modalSectionTitle}>Tuỳ chọn</div>
-              <div className={styles.checkRow}>{extraFields}</div>
-            </div>
-          )}
-
-          {/* ── Nội dung tin nhắn ── */}
-          <div className={styles.modalSection}>
-            <div className={styles.modalSectionTitle}>Nội dung tin nhắn</div>
-
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div className={styles.imageUploadBox}
-                onClick={() => fileInputRef.current?.click()}>
-                {image
-                  ? <img src={image.url} alt="preview" className={styles.imagePreview} />
-                  : (
-                    <>
-                      <span className={styles.imagePlus}>+</span>
-                      <span style={{ fontSize: 11, color: "var(--blue)" }}>Tải ảnh</span>
-                    </>
+              {/* Gửi ảnh */}
+              <ActionBlock
+                checked={!!form.doSendImage}
+                onToggle={v => set("doSendImage", v)}
+                label="🖼 Gửi ảnh"
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn btn-primary btn-sm"
+                    onClick={() => fileInputRef.current?.click()} disabled={uploading}>
+                    {uploading ? "⏳ Đang upload..." : "📁 Chọn ảnh"}
+                  </button>
+                  {imageSources.length > 0 && (
+                    <button className="btn btn-ghost btn-sm"
+                      onClick={() => set("imageSources", [])}>🗑 Xoá tất cả</button>
                   )}
-              </div>
-              {image && (
-                <button className={styles.btnCancel}
-                  style={{ fontSize: 11, padding: "4px 10px" }}
-                  onClick={() => setImage(null)}>
-                  Xoá ảnh
-                </button>
+                  <span style={hintStyle}>
+                    {imageSources.length > 0
+                      ? `${imageSources.length} ảnh — gửi lần lượt`
+                      : "Chọn 1 hoặc nhiều ảnh"}
+                  </span>
+                </div>
+                <input ref={fileInputRef} type="file" multiple
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  style={{ display: "none" }} onChange={handleFileChange} />
+                {uploadError && <div style={{ color: "#dc2626", fontSize: 11, marginTop: 4 }}>⚠️ {uploadError}</div>}
+                {imageSources.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8, maxHeight: 160, overflowY: "auto" }}>
+                    {imageSources.map((img, idx) => (
+                      <div key={idx} style={{ position: "relative" }}>
+                        <img src={`${BACKEND}${img.previewUrl}`} alt=""
+                          style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 6, border: "2px solid var(--border)" }} />
+                        <div style={{ position: "absolute", top: 2, left: 4, fontSize: 10, fontWeight: 700, color: "#fff", textShadow: "0 0 4px #000" }}>{idx + 1}</div>
+                        <button onClick={() => removeImage(idx)}
+                          style={{ position: "absolute", top: -6, right: -6, width: 18, height: 18, borderRadius: "50%", background: "#ef4444", color: "#fff", border: "none", cursor: "pointer", fontSize: 11, lineHeight: "18px", textAlign: "center", padding: 0 }}>✕</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {imageSources.length === 0 && !uploading && (
+                  <div style={{ color: "#d97706", fontSize: 11, marginTop: 4 }}>⚠️ Chưa có ảnh — hãy chọn ảnh trước khi chạy</div>
+                )}
+              </ActionBlock>
+
+              {/* Extra fields */}
+              {extraFields && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                  {extraFields}
+                </div>
+              )}
+
+              {noAction && (
+                <div style={{ color: "#d97706", fontSize: 12 }}>⚠️ Hãy chọn ít nhất một hành động</div>
               )}
             </div>
-            <input ref={fileInputRef} type="file" accept="image/*"
-              style={{ display: "none" }} onChange={handleImageUpload} />
 
-            <textarea className={styles.textarea}
-              placeholder="Nhập nội dung tin nhắn"
-              value={form.noiDung}
-              onChange={e => set("noiDung", e.target.value)} />
+            {/* ══ Cột phải: Thời gian & vòng lặp ══ */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div className={styles.modalSectionTitle}>⏱ Thời gian &amp; vòng lặp</div>
+
+              <Field label="Delay giữa các lượt (giây)">
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <NumInput value={form.delayMin} min={1} onChange={v => set("delayMin", v)} />
+                  <span style={{ color: "var(--text3)" }}>→</span>
+                  <NumInput value={form.delayMax} min={1} onChange={v => set("delayMax", v)} />
+                </div>
+                <span style={hintStyle}>Random trong khoảng này để tránh bị block</span>
+              </Field>
+
+              <Field label="Số vòng lặp">
+                <NumInput value={form.maxLoops} min={1} onChange={v => set("maxLoops", v)} />
+              </Field>
+
+              <Field label="Nghỉ giữa vòng lặp (phút)">
+                <NumInput value={form.interval2Loop} min={1} onChange={v => set("interval2Loop", v)} />
+              </Field>
+            </div>
+
           </div>
-
         </div>
 
         {/* Footer */}
         <div className={styles.modalFooter}>
-          <button className={styles.btnCancel} onClick={onClose}>Huỷ</button>
+          <button className={styles.btnCancel} onClick={onClose}>Đóng</button>
           <button className={styles.btnSaveConfig} onClick={handleSave}>✓ Lưu cấu hình</button>
         </div>
       </div>
     </div>
   );
 }
+
+/* ── Helpers ── */
+function ActionBlock({ checked, onToggle, label, children }) {
+  return (
+    <div style={{
+      border: "1px solid var(--border)",
+      borderRadius: 8,
+      overflow: "hidden",
+      background: checked ? "rgba(37,99,235,0.04)" : "var(--bg2)",
+    }}>
+      <label style={{
+        display: "flex", alignItems: "center", gap: 8,
+        padding: "8px 12px", cursor: "pointer", userSelect: "none",
+        background: checked ? "rgba(37,99,235,0.06)" : "transparent",
+      }}>
+        <input type="checkbox" checked={checked} onChange={e => onToggle(e.target.checked)}
+          style={{ width: 15, height: 15, cursor: "pointer", accentColor: "var(--blue)" }} />
+        <span style={{ fontSize: 13, fontWeight: 600 }}>{label}</span>
+      </label>
+      {checked && (
+        <div style={{ padding: "8px 12px 10px", display: "flex", flexDirection: "column", gap: 5 }}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CheckRow({ children }) {
+  return (
+    <div style={{
+      display: "flex", alignItems: "center", gap: 8,
+      background: "var(--bg2)", border: "1px solid var(--border)",
+      borderRadius: 8, padding: "8px 12px",
+    }}>
+      {children}
+    </div>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+      <label style={{ fontSize: 11.5, fontWeight: 600, color: "var(--text2)" }}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+function NumInput({ value, min = 0, onChange }) {
+  return (
+    <input
+      type="number" value={value} min={min}
+      onChange={e => onChange(+e.target.value)}
+      style={{
+        width: 72, padding: "5px 8px", borderRadius: 7,
+        border: "1px solid var(--border2)", background: "#fff",
+        color: "var(--text1)", fontSize: 13, textAlign: "center", outline: "none",
+      }}
+    />
+  );
+}
+
+const labelStyle  = { fontSize: 11.5, fontWeight: 600, color: "var(--text2)" };
+const hintStyle   = { fontSize: 11, color: "var(--text3)" };
+const taStyle     = {
+  padding: "8px 10px", borderRadius: 7, border: "1px solid var(--border2)",
+  background: "#fff", color: "var(--text1)", fontSize: 12,
+  resize: "vertical", outline: "none", fontFamily: "inherit", lineHeight: 1.6,
+};

@@ -172,7 +172,113 @@ io.on("connection", (socket) => {
     console.log(`[get:groups] Trả về ${result.length} nhóm`);
     socket.emit("groups:list", result);
   });
-
+socket.on("get:friends", async ({ accountIds }) => {
+  try {
+    const allFriends = [];
+    for (const accountId of accountIds) {
+      const api = zaloManager.getApi(accountId);
+      const acc = zaloManager.accounts.get(accountId);
+      if (!api) continue;
+      try {
+        // zca-js: api.getFriendList() hoặc api.getAllFriends()
+        const result = await api.getAllFriends();
+        const friends = result?.friends || result || [];
+        friends.forEach(f => {
+          allFriends.push({
+            userId:    String(f.userId || f.uid || f.id || ""),
+            name:      f.displayName || f.zaloName || f.name || "Unknown",
+            phone:     f.phoneNumber || f.phone || "",
+            avatar:    f.avatar ? (f.avatar.startsWith("//") ? `https:${f.avatar}` : f.avatar) : "",
+            ownerName: acc?.info?.name || "",
+            ownerId:   accountId,
+          });
+        });
+      } catch (err) {
+        console.error(`[get:friends] Account ${accountId}:`, err.message);
+      }
+    }
+    // Lọc trùng userId
+    const unique = [...new Map(allFriends.map(f => [f.userId, f])).values()];
+    socket.emit("friends:list", unique);
+  } catch (err) {
+    socket.emit("friends:error", { message: err.message });
+  }
+});
+ socket.on("msg:send-by-phone", async (payload) => {
+  const {
+    accountIds, phones,
+    doAddFriend, doSendMessage, doSendImage,
+    friendMsg, messageText, imageSources,
+    delayMin, delayMax, maxLoops, interval2Loop, chiaDeu,
+  } = payload;
+ 
+  // Chuyển danh sách SĐT thành members format
+  const members = phones.map((phone, i) => ({
+    userId: phone,        // Zalo lookup bằng phone
+    name:   phone,
+    phone:  phone,
+    stt:    i + 1,
+  }));
+ 
+  await zaloManager.runBatchAction({
+    accountIds, members,
+    doAddFriend:   !!doAddFriend,
+    doSendMessage: !!doSendMessage,
+    doSendImage:   !!doSendImage,
+    friendMsg, messageText,
+    imageSources:  imageSources || [],
+    delayMin:      delayMin || 3,
+    delayMax:      delayMax || 8,
+    interval2Loop: interval2Loop || 5,
+    maxLoops:      maxLoops || 1,
+  });
+});
+ 
+// ── MSG: SEND BY FRIENDS ──────────────────────────────────────────────────────
+socket.on("msg:send-by-friends", async (payload) => {
+  const {
+    accountIds, members,
+    doAddFriend, doSendMessage, doSendImage,
+    friendMsg, messageText, imageSources,
+    delayMin, delayMax, maxLoops, interval2Loop,
+  } = payload;
+ 
+  await zaloManager.runBatchAction({
+    accountIds, members,
+    doAddFriend:   !!doAddFriend,
+    doSendMessage: !!doSendMessage,
+    doSendImage:   !!doSendImage,
+    friendMsg, messageText,
+    imageSources:  imageSources || [],
+    delayMin:      delayMin || 3,
+    delayMax:      delayMax || 8,
+    interval2Loop: interval2Loop || 5,
+    maxLoops:      maxLoops || 1,
+  });
+});
+ 
+// ── MSG: SEND BY GROUP ────────────────────────────────────────────────────────
+socket.on("msg:send-by-group", async (payload) => {
+  const {
+    accountIds, members,
+    doAddFriend, doSendMessage, doSendImage,
+    friendMsg, messageText, imageSources,
+    delayMin, delayMax, maxLoops, interval2Loop,
+  } = payload;
+ 
+  await zaloManager.runBatchAction({
+    accountIds, members,
+    doAddFriend:   !!doAddFriend,
+    doSendMessage: !!doSendMessage,
+    doSendImage:   !!doSendImage,
+    friendMsg, messageText,
+    imageSources:  imageSources || [],
+    delayMin:      delayMin || 3,
+    delayMax:      delayMax || 8,
+    interval2Loop: interval2Loop || 5,
+    maxLoops:      maxLoops || 1,
+  });
+});
   // 3b. GET GROUP MEMBERS
   socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
     try {
