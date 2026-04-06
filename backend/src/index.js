@@ -49,7 +49,6 @@ app.set("qrLoginService", qrLoginService);
 const schedulerService = new SchedulerService(io, zaloManager);
 app.set("schedulerService", schedulerService);
 
-// ✅ Health check
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
 app.use("/api/accounts", accountRoutes);
@@ -73,7 +72,6 @@ app.post("/api/users/:uid/batch-config", (req, res) => {
   }
 });
 
-// ── Lấy batch config theo Firebase UID ──────────────────────────────────────
 app.get("/api/users/:uid/batch-config", (req, res) => {
   const { uid } = req.params;
   try {
@@ -87,6 +85,123 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
+const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+const checkIsFriend = async (api, userId) => {
+  try {
+    const info = await api.getUserInfo(userId);
+    return info?.isFr === 1;
+  } catch { return false; }
+};
+
+/**
+ * Hàm gửi chung cho cả 3 mode.
+ * FE gửi: accountIds, members/phones, doAddFriend, doSendMessage, doSendImage,
+ *         friendMsg, messageText, imageSources, delayMin, delayMax
+ */
+const runSendLoop = async (socket, {
+  label,
+  accountIds,
+  targets,
+  doAddFriend,
+  doSendMessage,
+  doSendImage,
+  friendMsg,
+  messageText,
+  imageSources,
+  delayMin,
+  delayMax,
+}) => {
+  const total     = targets.length;
+  const delay_min = delayMin ?? 3;
+  const delay_max = delayMax ?? 8;
+  let done = 0, successCount = 0, failCount = 0;
+  socket._stopMsg = false;
+
+  console.log(`[${label}] ▶ Bắt đầu ${total} targets | doAddFriend=${doAddFriend} doSendMessage=${doSendMessage} doSendImage=${doSendImage}`);
+  console.log(`[${label}] delay=${delay_min}-${delay_max}s | accountIds=`, accountIds);
+
+  for (const target of targets) {
+    if (socket._stopMsg) {
+      console.log(`[${label}] ⏹ Dừng tại ${done}/${total}`);
+      break;
+    }
+
+    const userId      = typeof target === "string" ? target : (target.userId || target.uid || target.phone || "");
+    const displayName = typeof target === "object"  ? (target.name || userId) : userId;
+    const accId       = accountIds[done % accountIds.length];
+    const api         = zaloManager.getApi(accId);
+
+    if (!api) {
+      console.error(`[${label}] ❌ Không có api accId=${accId}`);
+      socket.emit("msg:progress", { done: ++done, total, phone: displayName, success: false, error: "Không tìm thấy tài khoản" });
+      continue;
+    }
+
+    try {
+      let finalUid = userId;
+
+      // send-by-phone: lookup uid từ SĐT
+      if (label === "send-by-phone") {
+        console.log(`[${label}] 🔍 findUser phone=${userId}`);
+        const user = await api.findUser(userId);
+        if (!user?.uid) throw new Error(`Không tìm thấy UID cho SĐT ${userId}`);
+        finalUid = user.uid;
+        console.log(`[${label}] phone=${userId} => uid=${finalUid}`);
+      }
+
+      // 1. Kết bạn
+      if (doAddFriend) {
+        const isFriend = await checkIsFriend(api, finalUid);
+        console.log(`[${label}] 👥 uid=${finalUid} isFriend=${isFriend}`);
+        if (!isFriend) {
+          const msg = (friendMsg || "Xin chào, mình muốn kết bạn!").replace("{name}", displayName);
+          await api.sendFriendRequest(msg, finalUid);
+          console.log(`[${label}] ✅ Đã gửi kết bạn uid=${finalUid}`);
+        }
+      }
+
+      // 2. Gửi tin nhắn
+      if (doSendMessage && messageText) {
+        const text = messageText.replace("{name}", displayName);
+        await api.sendMessage(text, finalUid, ThreadType.User);
+        console.log(`[${label}] ✅ Đã gửi tin uid=${finalUid}`);
+      }
+
+      // 3. Gửi ảnh
+      if (doSendImage && imageSources?.length) {
+        for (const src of imageSources) {
+          if (src?.startsWith?.("data:")) {
+            const base64 = src.split(",")[1];
+            const buffer = Buffer.from(base64, "base64");
+            await api.sendImage(buffer, finalUid, ThreadType.User);
+          } else if (src) {
+            await api.sendImage(src, finalUid, ThreadType.User);
+          }
+        }
+        console.log(`[${label}] ✅ Đã gửi ${imageSources.length} ảnh uid=${finalUid}`);
+      }
+
+      successCount++;
+      socket.emit("msg:progress", { done: ++done, total, phone: displayName, success: true });
+
+    } catch (err) {
+      failCount++;
+      console.error(`[${label}] ❌ Lỗi uid=${userId}:`, err.message);
+      socket.emit("msg:progress", { done: ++done, total, phone: displayName, success: false, error: err.message });
+    }
+
+    const ms = random(delay_min, delay_max) * 1000;
+    console.log(`[${label}] ⏳ Delay ${ms}ms...`);
+    await sleep(ms);
+  }
+
+  console.log(`[${label}] 🏁 Xong: success=${successCount} fail=${failCount} total=${total}`);
+  socket.emit("msg:done", { total, successCount, failCount });
+};
 
 // ── Socket.io ────────────────────────────────────────────────────────────────
 io.on("connection", (socket) => {
@@ -209,108 +324,99 @@ io.on("connection", (socket) => {
       if (skipLeader) members = members.filter(m => m.role === "Thành viên");
       socket.emit("group-members:list", members);
     } catch (err) {
-      console.error("Lỗi:", err.message);
+      console.error("Lỗi get:group-members:", err.message);
       socket.emit("group-members:list", []);
     }
   });
 
   // 4. SEND BY PHONE
   socket.on("msg:send-by-phone", async (payload) => {
-    const { accountIds, phones, message, imageBase64, config } = payload;
-    let done = 0, successCount = 0, failCount = 0;
-    const total = phones.length;
-    socket._stopMsg = false;
-    for (const phone of phones) {
-      if (socket._stopMsg) break;
-      const accId = accountIds[done % accountIds.length];
-      const api   = zaloManager.getApi(accId);
-      try {
-        const user = await api.findUser(phone);
-        if (!user?.uid) throw new Error("Không tìm thấy người dùng");
-        if (config.tuDongKetBan) {
-          const isFriend = await checkIsFriend(api, user.uid);
-          if (!isFriend) await api.sendFriendRequest("", user.uid);
-        }
-        await api.sendMessage(message, user.uid, ThreadType.User);
-        successCount++;
-        socket.emit("msg:progress", { done: ++done, total, phone, success: true });
-      } catch (err) {
-        failCount++;
-        socket.emit("msg:progress", { done: ++done, total, phone, success: false, error: err.message });
-      }
-      await sleep(random(config.tgTamDungTu, config.tgTamDungDen) * 1000);
+    console.log("[msg:send-by-phone] payload keys:", Object.keys(payload || {}));
+    const {
+      accountIds, phones,
+      doAddFriend, doSendMessage, doSendImage,
+      friendMsg, messageText, imageSources,
+      delayMin, delayMax,
+    } = payload;
+    if (!phones?.length) {
+      console.error("[msg:send-by-phone] Không có phones");
+      return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     }
-    socket.emit("msg:done", { total, successCount, failCount });
+    await runSendLoop(socket, {
+      label: "send-by-phone",
+      accountIds,
+      targets:       phones,
+      doAddFriend:   !!doAddFriend,
+      doSendMessage: !!doSendMessage,
+      doSendImage:   !!doSendImage,
+      friendMsg, messageText, imageSources,
+      delayMin, delayMax,
+    });
   });
 
   // 5. SEND BY FRIENDS
   socket.on("msg:send-by-friends", async (payload) => {
-    const { accountIds, friendIds, message, imageBase64, config } = payload;
-    let done = 0, successCount = 0, failCount = 0;
-    const total = friendIds.length;
-    socket._stopMsg = false;
-    for (const userId of friendIds) {
-      if (socket._stopMsg) break;
-      const accId = accountIds[done % accountIds.length];
-      const api   = zaloManager.getApi(accId);
-      try {
-        await api.sendMessage(message, userId, ThreadType.User);
-        successCount++;
-        socket.emit("msg:progress", { done: ++done, total, phone: userId, success: true });
-      } catch (err) {
-        failCount++;
-        socket.emit("msg:progress", { done: ++done, total, phone: userId, success: false, error: err.message });
-      }
-      await sleep(random(config.tgTamDungTu, config.tgTamDungDen) * 1000);
+    console.log("[msg:send-by-friends] payload keys:", Object.keys(payload || {}));
+    const {
+      accountIds, members, friendIds,
+      doAddFriend, doSendMessage, doSendImage,
+      friendMsg, messageText, imageSources,
+      delayMin, delayMax,
+    } = payload;
+    const targets = members?.length ? members : (friendIds || []);
+    if (!targets.length) {
+      console.error("[msg:send-by-friends] Không có targets");
+      return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     }
-    socket.emit("msg:done", { total, successCount, failCount });
+    await runSendLoop(socket, {
+      label: "send-by-friends",
+      accountIds,
+      targets,
+      doAddFriend:   !!doAddFriend,
+      doSendMessage: !!doSendMessage,
+      doSendImage:   !!doSendImage,
+      friendMsg, messageText, imageSources,
+      delayMin, delayMax,
+    });
   });
 
   // 6. SEND BY GROUP MEMBERS
   socket.on("msg:send-by-group", async (payload) => {
-    const { accountIds, memberIds, message, imageBase64, config } = payload;
-    let done = 0, successCount = 0, failCount = 0;
-    const total = memberIds.length;
-    socket._stopMsg = false;
-    for (const userId of memberIds) {
-      if (socket._stopMsg) break;
-      const accId = accountIds[done % accountIds.length];
-      const api   = zaloManager.getApi(accId);
-      try {
-        if (config.tuDongKetBan) {
-          const isFriend = await checkIsFriend(api, userId);
-          if (!isFriend) await api.sendFriendRequest("", userId);
-        }
-        await api.sendMessage(message, userId, ThreadType.User);
-        successCount++;
-        socket.emit("msg:progress", { done: ++done, total, phone: userId, success: true });
-      } catch (err) {
-        failCount++;
-        socket.emit("msg:progress", { done: ++done, total, phone: userId, success: false, error: err.message });
-      }
-      await sleep(random(config.tgTamDungTu, config.tgTamDungDen) * 1000);
+    console.log("[msg:send-by-group] payload keys:", Object.keys(payload || {}));
+    const {
+      accountIds, members, memberIds,
+      doAddFriend, doSendMessage, doSendImage,
+      friendMsg, messageText, imageSources,
+      delayMin, delayMax,
+    } = payload;
+    const targets = members?.length ? members : (memberIds || []);
+    if (!targets.length) {
+      console.error("[msg:send-by-group] Không có targets");
+      return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     }
-    socket.emit("msg:done", { total, successCount, failCount });
+    await runSendLoop(socket, {
+      label: "send-by-group",
+      accountIds,
+      targets,
+      doAddFriend:   !!doAddFriend,
+      doSendMessage: !!doSendMessage,
+      doSendImage:   !!doSendImage,
+      friendMsg, messageText, imageSources,
+      delayMin, delayMax,
+    });
   });
 
-  // 7. STOP MSG
-  socket.on("msg:stop", () => { socket._stopMsg = true; });
+  // 7. STOP
+  socket.on("msg:stop", () => {
+    console.log("[msg:stop] ⏹ Dừng");
+    socket._stopMsg = true;
+  });
 
   // 8. BATCH STOP
   socket.on("batch:stop", () => { zaloManager.stopBatch(); });
 
   socket.on("disconnect", () => console.log("Client disconnected:", socket.id));
 });
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
-const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-const checkIsFriend = async (api, userId) => {
-  try {
-    const info = await api.getUserInfo(userId);
-    return info?.isFr === 1;
-  } catch { return false; }
-};
 
 app.use((err, req, res, next) => {
   console.error(err.stack);

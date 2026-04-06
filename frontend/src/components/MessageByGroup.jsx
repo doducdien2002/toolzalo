@@ -44,41 +44,56 @@ export function MessageByGroup({ socket }) {
     if (!socket) return;
     socket.emit("get:accounts");
 
-    socket.on("accounts", data => setAccounts(data || []));
+    const onAccounts = data => setAccounts(data || []);
 
-    socket.on("groups:list", data => {
-      setGroups(data || []); setLoadingGroups(false);
+    const onGroupsList = data => {
+      setGroups(data || []);
+      setLoadingGroups(false);
       if (!data?.length) addLog("⚠️ Không tìm thấy nhóm nào", "warn");
       else addLog(`📋 Đã tải ${data.length} nhóm`, "info");
-    });
+    };
 
-    socket.on("group-members:list", data => {
+    const onGroupMembers = data => {
       const list = data || [];
-      // Tự động bỏ trưởng/phó nếu skipLeaders đang bật
       setMembers(list);
       setSelMemberIds(list.map(m => m.userId));
       setLoadingMembers(false);
       if (!list.length) addLog("⚠️ Nhóm không có thành viên", "warn");
       else addLog(`✅ Đã tải ${list.length} thành viên`, "info");
-    });
+    };
 
-    socket.on("msg:progress", ({ done, total, phone, name, success, error }) => {
+    const onProgress = ({ done, total, phone, name, success, error }) => {
       setProgress({ done, total });
       const target = name || phone;
       if (success) addLog(`✅ [${done}/${total}] ${target} — thành công`, "success");
       else         addLog(`❌ [${done}/${total}] ${target} — thất bại: ${error}`, "error");
-    });
+    };
 
-    socket.on("msg:done", ({ total, successCount, failCount }) => {
-      setRunning(false); setProgress(null);
+    const onDone = ({ total, successCount, failCount }) => {
+      setRunning(false);
+      setProgress(null);
       addLog(`🏁 Hoàn tất: ${successCount}/${total} thành công, ${failCount} thất bại`, "done");
-    });
+    };
 
-    socket.on("msg:error", ({ message }) => { setRunning(false); addLog(`⛔ ${message}`, "error"); });
+    const onError = ({ message }) => {
+      setRunning(false);
+      addLog(`⛔ ${message}`, "error");
+    };
+
+    socket.on("accounts",            onAccounts);
+    socket.on("groups:list",         onGroupsList);
+    socket.on("group-members:list",  onGroupMembers);
+    socket.on("msg:progress",        onProgress);
+    socket.on("msg:done",            onDone);
+    socket.on("msg:error",           onError);
 
     return () => {
-      ["accounts","groups:list","group-members:list","msg:progress","msg:done","msg:error"]
-        .forEach(e => socket.off(e));
+      socket.off("accounts",           onAccounts);
+      socket.off("groups:list",        onGroupsList);
+      socket.off("group-members:list", onGroupMembers);
+      socket.off("msg:progress",       onProgress);
+      socket.off("msg:done",           onDone);
+      socket.off("msg:error",          onError);
     };
   }, [socket, addLog]);
 
@@ -86,7 +101,11 @@ export function MessageByGroup({ socket }) {
   const handleLoadGroups = () => {
     if (!socket)           { addLog("⛔ Chưa kết nối server", "error"); return; }
     if (!selAccIds.length) { addLog("⚠️ Chọn tài khoản trước", "warn"); return; }
-    setLoadingGroups(true); setGroups([]); setSelectedGroup(null); setMembers([]); setSelMemberIds([]);
+    setLoadingGroups(true);
+    setGroups([]);
+    setSelectedGroup(null);
+    setMembers([]);
+    setSelMemberIds([]);
     addLog("🔄 Đang tải danh sách nhóm...", "info");
     socket.emit("get:groups", { accountIds: selAccIds });
   };
@@ -94,7 +113,9 @@ export function MessageByGroup({ socket }) {
   /* ── Load members ── */
   const handleGetMembers = () => {
     if (!socket || !selectedGroup) return;
-    setMembers([]); setSelMemberIds([]); setLoadingMembers(true);
+    setMembers([]);
+    setSelMemberIds([]);
+    setLoadingMembers(true);
     addLog(`🔄 Đang tải thành viên nhóm "${selectedGroup.name}"...`, "info");
     socket.emit("get:group-members", {
       accountId:  selectedGroup.accountId,
@@ -105,15 +126,17 @@ export function MessageByGroup({ socket }) {
   };
 
   /* ── Toggles ── */
-  const toggleAcc        = id => setSelAccIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
-  const toggleAllAcc     = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
-  const toggleMember     = id => setSelMemberIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const toggleAcc    = id => setSelAccIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const toggleAllAcc = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
+  const toggleMember = id => setSelMemberIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
 
   const filteredMembers = members.filter(m => {
     const q = searchText.toLowerCase();
     return !q || m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
+
   const allFiltered = filteredMembers.length > 0 && filteredMembers.every(m => selMemberIds.includes(m.userId));
+
   const toggleAllMembers = () => {
     if (allFiltered) setSelMemberIds(p => p.filter(id => !filteredMembers.find(m => m.userId === id)));
     else setSelMemberIds(p => [...new Set([...p, ...filteredMembers.map(m => m.userId)])]);
@@ -129,7 +152,6 @@ export function MessageByGroup({ socket }) {
     }
 
     let targets = members.filter(m => selMemberIds.includes(m.userId));
-    // Bỏ trưởng/phó nếu bật
     if (form.skipLeaders) {
       targets = targets.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
     }
@@ -137,6 +159,7 @@ export function MessageByGroup({ socket }) {
 
     setRunning(true); setLogs([]); setProgress(null);
     addLog(`🚀 Bắt đầu xử lý ${targets.length} thành viên...`, "info");
+
     socket.emit("msg:send-by-group", {
       accountIds:    selAccIds,
       members:       targets,
