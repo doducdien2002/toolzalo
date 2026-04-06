@@ -19,11 +19,11 @@ import { SchedulerService } from "./services/SchedulerService.js";
 
 dotenv.config();
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __dirname        = path.dirname(fileURLToPath(import.meta.url));
 const USER_CONFIGS_DIR = path.resolve(__dirname, "../../user_configs");
 if (!fs.existsSync(USER_CONFIGS_DIR)) fs.mkdirSync(USER_CONFIGS_DIR, { recursive: true });
 
-const app = express();
+const app        = express();
 const httpServer = createServer(app);
 
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
@@ -40,34 +40,29 @@ app.use("/uploads", express.static("uploads"));
 
 app.set("io", io);
 
-const zaloManager = new ZaloManager(io);
-app.set("zaloManager", zaloManager);
-
-const qrLoginService = new QrLoginService(io, zaloManager);
-app.set("qrLoginService", qrLoginService);
-
+const zaloManager      = new ZaloManager(io);
+const qrLoginService   = new QrLoginService(io, zaloManager);
 const schedulerService = new SchedulerService(io, zaloManager);
+
+app.set("zaloManager",      zaloManager);
+app.set("qrLoginService",   qrLoginService);
 app.set("schedulerService", schedulerService);
 
 app.get("/health", (req, res) => res.json({ status: "ok" }));
 
-app.use("/api/accounts", accountRoutes);
-app.use("/api/groups", groupRoutes);
-app.use("/api/messages", messageRoutes);
-app.use("/api/qr", qrRoutes);
+app.use("/api/accounts",  accountRoutes);
+app.use("/api/groups",    groupRoutes);
+app.use("/api/messages",  messageRoutes);
+app.use("/api/qr",        qrRoutes);
 app.use("/api/scheduler", schedulerRoutes);
 
-// ── Lưu batch config theo Firebase UID ──────────────────────────────────────
+// ── Batch config ──────────────────────────────────────────────────────────────
 app.post("/api/users/:uid/batch-config", (req, res) => {
   const { uid } = req.params;
-  const config  = req.body;
   try {
-    const filePath = path.join(USER_CONFIGS_DIR, `${uid}.json`);
-    fs.writeFileSync(filePath, JSON.stringify(config, null, 2), "utf-8");
-    console.log(`[batch-config] ✅ Lưu config cho uid=${uid}`);
+    fs.writeFileSync(path.join(USER_CONFIGS_DIR, `${uid}.json`), JSON.stringify(req.body, null, 2), "utf-8");
     res.json({ success: true });
   } catch (err) {
-    console.error(`[batch-config] ❌ Lỗi lưu uid=${uid}:`, err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -77,16 +72,13 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
   try {
     const filePath = path.join(USER_CONFIGS_DIR, `${uid}.json`);
     if (!fs.existsSync(filePath)) return res.json({ success: true, config: null });
-    const config = JSON.parse(fs.readFileSync(filePath, "utf-8"));
-    console.log(`[batch-config] ✅ Load config cho uid=${uid}`);
-    res.json({ success: true, config });
+    res.json({ success: true, config: JSON.parse(fs.readFileSync(filePath, "utf-8")) });
   } catch (err) {
-    console.error(`[batch-config] ❌ Lỗi load uid=${uid}:`, err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
+// ── Helpers ───────────────────────────────────────────────────────────────────
 const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
@@ -99,8 +91,11 @@ const checkIsFriend = async (api, userId) => {
 
 /**
  * Hàm gửi chung cho cả 3 mode.
- * skipFriendError: true  → lỗi kết bạn chỉ warn, không fail target (dùng cho send-by-friends)
- * skipFriendError: false → lỗi kết bạn throw bình thường (send-by-phone, send-by-group)
+ *
+ * FIX 1: api.sendMessage({ msg: text }, ...) — đúng format zca-js
+ * FIX 2: zaloManager.sendImages() — tái dùng hàm đã hoạt động đúng trong batch
+ * FIX 3: skipFriendError = true → lỗi kết bạn chỉ warn, vẫn tiếp tục gửi tin/ảnh
+ *         Dùng cho send-by-friends và send-by-group (có thể đã là bạn rồi)
  */
 const runSendLoop = async (socket, {
   label,
@@ -122,8 +117,7 @@ const runSendLoop = async (socket, {
   let done = 0, successCount = 0, failCount = 0;
   socket._stopMsg = false;
 
-  console.log(`[${label}] ▶ Bắt đầu ${total} targets | doAddFriend=${doAddFriend} doSendMessage=${doSendMessage} doSendImage=${doSendImage} skipFriendError=${skipFriendError}`);
-  console.log(`[${label}] delay=${delay_min}-${delay_max}s | accountIds=`, accountIds);
+  console.log(`[${label}] ▶ START ${total} targets | doAddFriend=${doAddFriend} doSendMessage=${doSendMessage} doSendImage=${doSendImage} skipFriendError=${skipFriendError}`);
 
   for (const target of targets) {
     if (socket._stopMsg) {
@@ -145,56 +139,50 @@ const runSendLoop = async (socket, {
     try {
       let finalUid = userId;
 
-      // send-by-phone: lookup uid từ SĐT
+      // ── send-by-phone: lookup uid từ SĐT ───────────────────────────────────
       if (label === "send-by-phone") {
-        console.log(`[${label}] 🔍 findUser phone=${userId}`);
         const user = await api.findUser(userId);
         if (!user?.uid) throw new Error(`Không tìm thấy UID cho SĐT ${userId}`);
         finalUid = user.uid;
         console.log(`[${label}] phone=${userId} => uid=${finalUid}`);
       }
 
-      // 1. Kết bạn
+      // ── 1. Kết bạn ─────────────────────────────────────────────────────────
       if (doAddFriend) {
         const isFriend = await checkIsFriend(api, finalUid);
         console.log(`[${label}] 👥 uid=${finalUid} isFriend=${isFriend}`);
         if (!isFriend) {
           const msg = (friendMsg || "Xin chào, mình muốn kết bạn!").replace("{name}", displayName);
-          if (skipFriendError) {
-            // send-by-friends: đã là bạn hoặc lỗi khác → chỉ warn, vẫn tiếp tục gửi tin
-            try {
-              await api.sendFriendRequest(msg, finalUid);
-              console.log(`[${label}] ✅ Đã gửi kết bạn uid=${finalUid}`);
-            } catch (err) {
-              console.warn(`[${label}] ⚠️ Bỏ qua lỗi kết bạn uid=${finalUid}: ${err.message}`);
-            }
-          } else {
-            // send-by-phone / send-by-group: throw bình thường
+          try {
             await api.sendFriendRequest(msg, finalUid);
             console.log(`[${label}] ✅ Đã gửi kết bạn uid=${finalUid}`);
+          } catch (err) {
+            if (skipFriendError) {
+              // Đã là bạn hoặc lỗi khác → bỏ qua, vẫn tiếp tục gửi tin/ảnh
+              console.warn(`[${label}] ⚠️ Bỏ qua lỗi kết bạn uid=${finalUid}: ${err.message}`);
+            } else {
+              throw err;
+            }
           }
         } else {
           console.log(`[${label}] ℹ️ uid=${finalUid} đã là bạn, bỏ qua kết bạn`);
         }
       }
 
-      // 2. Gửi tin nhắn
+      // ── 2. Gửi tin nhắn ────────────────────────────────────────────────────
+      // ✅ FIX: { msg: text } thay vì truyền string trực tiếp
       if (doSendMessage && messageText) {
         const text = messageText.replace("{name}", displayName);
-        await api.sendMessage(text, finalUid, ThreadType.User);
+        await api.sendMessage({ msg: text }, finalUid, ThreadType.User);
         console.log(`[${label}] ✅ Đã gửi tin uid=${finalUid}`);
       }
 
-      // 3. Gửi ảnh
+      // ── 3. Gửi ảnh ─────────────────────────────────────────────────────────
+      // ✅ FIX: tái dùng zaloManager.sendImages() — đã hoạt động đúng trong batch
       if (doSendImage && imageSources?.length) {
-        for (const src of imageSources) {
-          if (src?.startsWith?.("data:")) {
-            const base64 = src.split(",")[1];
-            const buffer = Buffer.from(base64, "base64");
-            await api.sendImage(buffer, finalUid, ThreadType.User);
-          } else if (src) {
-            await api.sendImage(src, finalUid, ThreadType.User);
-          }
+        const result = await zaloManager.sendImages(accId, finalUid, displayName, imageSources);
+        if (!result.success && !result.skipped) {
+          throw new Error(result.result?.message || result.error || "Gửi ảnh thất bại");
         }
         console.log(`[${label}] ✅ Đã gửi ${imageSources.length} ảnh uid=${finalUid}`);
       }
@@ -217,7 +205,7 @@ const runSendLoop = async (socket, {
   socket.emit("msg:done", { total, successCount, failCount });
 };
 
-// ── Socket.io ────────────────────────────────────────────────────────────────
+// ── Socket.io ──────────────────────────────────────────────────────────────────
 io.on("connection", (socket) => {
   console.log("Client connected:", socket.id);
 
@@ -234,11 +222,8 @@ io.on("connection", (socket) => {
       const api = zaloManager.getApi(accId);
       if (!api) continue;
       try {
-        const raw = await api.getAllFriends();
-        console.log(`[get:friends] accId=${accId} raw type:`, typeof raw, Array.isArray(raw) ? "array" : Object.keys(raw || {}));
-        const list = Array.isArray(raw)
-          ? raw
-          : (raw?.friends || raw?.data || raw?.items || []);
+        const raw  = await api.getAllFriends();
+        const list = Array.isArray(raw) ? raw : (raw?.friends || raw?.data || raw?.items || []);
         const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
         list.forEach(f => result.push({
           userId:         f.userId  || f.uid  || f.id,
@@ -264,20 +249,14 @@ io.on("connection", (socket) => {
       const api = zaloManager.getApi(accId);
       if (!api) continue;
       try {
-        const raw = await api.getAllGroups();
-        console.log(`[get:groups] accId=${accId} raw keys:`, Object.keys(raw || {}));
-        const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
+        const raw        = await api.getAllGroups();
+        const accInfo    = zaloManager.getAccounts().find(a => a.accountId === accId);
         const gridVerMap = raw?.gridVerMap || raw?.data?.gridVerMap || {};
-        const groupIds = Object.keys(gridVerMap);
-        if (!groupIds.length) {
-          console.warn(`[get:groups] Không có groupIds cho accId=${accId}`);
-          continue;
-        }
-        const chunkSize = 50;
-        for (let i = 0; i < groupIds.length; i += chunkSize) {
-          const chunk = groupIds.slice(i, i + chunkSize);
+        const groupIds   = Object.keys(gridVerMap);
+        if (!groupIds.length) continue;
+        for (let i = 0; i < groupIds.length; i += 50) {
           try {
-            const infoResult = await api.getGroupInfo(chunk);
+            const infoResult  = await api.getGroupInfo(groupIds.slice(i, i + 50));
             const gridInfoMap = infoResult?.gridInfoMap || {};
             Object.values(gridInfoMap).forEach(g => {
               result.push({
@@ -291,7 +270,7 @@ io.on("connection", (socket) => {
               });
             });
           } catch (err) {
-            console.error(`[get:groups] getGroupInfo chunk lỗi:`, err.message);
+            console.error(`[get:groups] chunk lỗi:`, err.message);
           }
         }
       } catch (err) {
@@ -307,7 +286,7 @@ io.on("connection", (socket) => {
     try {
       const api = zaloManager.getApi(accountId);
       if (!api) return socket.emit("group-members:list", []);
-      const res = await api.getGroupInfo(groupId);
+      const res   = await api.getGroupInfo(groupId);
       const group = res?.gridInfoMap?.[groupId];
       if (!group) return socket.emit("group-members:list", []);
       const creatorId = String(group.creatorId || "");
@@ -315,16 +294,14 @@ io.on("connection", (socket) => {
       let members = group.memVerList.map((item, index) => {
         const userId = item.split("_")[0];
         let role = "Thành viên";
-        if (userId === creatorId) role = "Trưởng nhóm";
+        if (userId === creatorId)      role = "Trưởng nhóm";
         else if (adminIds.has(userId)) role = "Phó nhóm";
         return { stt: index + 1, userId, name: "Loading...", avatar: "", role };
       });
-      const chunkSize = 50;
-      for (let i = 0; i < members.length; i += chunkSize) {
-        const chunk = members.slice(i, i + chunkSize);
-        const ids   = chunk.map(m => m.userId);
+      for (let i = 0; i < members.length; i += 50) {
+        const chunk = members.slice(i, i + 50);
         try {
-          const resInfo  = await api.getUserInfo(ids);
+          const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
           const profiles = resInfo.changed_profiles || {};
           chunk.forEach(m => {
             const info = profiles[m.userId];
@@ -345,19 +322,12 @@ io.on("connection", (socket) => {
 
   // 4. SEND BY PHONE
   socket.on("msg:send-by-phone", async (payload) => {
-    console.log("[msg:send-by-phone] payload keys:", Object.keys(payload || {}));
-    const {
-      accountIds, phones,
-      doAddFriend, doSendMessage, doSendImage,
-      friendMsg, messageText, imageSources,
-      delayMin, delayMax,
-    } = payload;
-    if (!phones?.length) {
-      console.error("[msg:send-by-phone] Không có phones");
+    const { accountIds, phones, doAddFriend, doSendMessage, doSendImage,
+            friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
+    if (!phones?.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
-    }
     await runSendLoop(socket, {
-      label: "send-by-phone",
+      label:           "send-by-phone",
       accountIds,
       targets:         phones,
       doAddFriend:     !!doAddFriend,
@@ -365,53 +335,39 @@ io.on("connection", (socket) => {
       doSendImage:     !!doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
-      skipFriendError: false, // throw bình thường
+      skipFriendError: false,
     });
   });
 
-  // 5. SEND BY FRIENDS — không cần kết bạn, chỉ gửi tin/ảnh
+  // 5. SEND BY FRIENDS — đã là bạn, không kết bạn
   socket.on("msg:send-by-friends", async (payload) => {
-    console.log("[msg:send-by-friends] payload keys:", Object.keys(payload || {}));
-    const {
-      accountIds, members, friendIds,
-      doSendMessage, doSendImage,
-      friendMsg, messageText, imageSources,
-      delayMin, delayMax,
-    } = payload;
+    const { accountIds, members, friendIds, doSendMessage, doSendImage,
+            friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
     const targets = members?.length ? members : (friendIds || []);
-    if (!targets.length) {
-      console.error("[msg:send-by-friends] Không có targets");
+    if (!targets.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
-    }
     await runSendLoop(socket, {
-      label: "send-by-friends",
+      label:           "send-by-friends",
       accountIds,
       targets,
-      doAddFriend:     false,           // ← luôn false, đã là bạn rồi
+      doAddFriend:     false,   // ✅ luôn false, đã là bạn rồi
       doSendMessage:   !!doSendMessage,
       doSendImage:     !!doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
-      skipFriendError: false,           // không dùng đến vì doAddFriend=false
+      skipFriendError: false,
     });
   });
 
   // 6. SEND BY GROUP MEMBERS
   socket.on("msg:send-by-group", async (payload) => {
-    console.log("[msg:send-by-group] payload keys:", Object.keys(payload || {}));
-    const {
-      accountIds, members, memberIds,
-      doAddFriend, doSendMessage, doSendImage,
-      friendMsg, messageText, imageSources,
-      delayMin, delayMax,
-    } = payload;
+    const { accountIds, members, memberIds, doAddFriend, doSendMessage, doSendImage,
+            friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
     const targets = members?.length ? members : (memberIds || []);
-    if (!targets.length) {
-      console.error("[msg:send-by-group] Không có targets");
+    if (!targets.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
-    }
     await runSendLoop(socket, {
-      label: "send-by-group",
+      label:           "send-by-group",
       accountIds,
       targets,
       doAddFriend:     !!doAddFriend,
@@ -419,14 +375,14 @@ io.on("connection", (socket) => {
       doSendImage:     !!doSendImage,
       friendMsg, messageText, imageSources,
       delayMin, delayMax,
-      skipFriendError: false, // throw bình thường
+      skipFriendError: true,    // ✅ đã là bạn → bỏ qua lỗi kết bạn, vẫn gửi tin/ảnh
     });
   });
 
   // 7. STOP
   socket.on("msg:stop", () => {
-    console.log("[msg:stop] ⏹ Dừng");
     socket._stopMsg = true;
+    console.log("[msg:stop] ⏹ Dừng");
   });
 
   // 8. BATCH STOP
