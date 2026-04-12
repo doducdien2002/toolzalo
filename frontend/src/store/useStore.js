@@ -11,6 +11,7 @@ import { db } from "../firebase";
 const BACKEND_URL = "https://toolzalo.onrender.com";
 const API         = `${BACKEND_URL}/api`;
 const socket      = io(BACKEND_URL);
+axios.defaults.withCredentials = true; // ✅ thêm dòng này
 
 /* ─────────────────────────────────────────────
    PENDING ACTIONS (flush helper)
