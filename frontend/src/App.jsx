@@ -1,3 +1,4 @@
+// App.jsx
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { GroupInteraction } from "./components/GroupInteraction";
 import { useSocket } from "./hooks/useSocket";
@@ -10,10 +11,11 @@ import styles from "./App.module.css";
 import { MessageByPhone }   from "./components/MessageByPhone";
 import { MessageByFriends } from "./components/MessageByFriends";
 import { MessageByGroup }   from "./components/MessageByGroup";
-import { ToastContainer } from "./components/GroupInteraction";
+import { ToastContainer }   from "./components/GroupInteraction";
+
 /* ─────────────────────────────────────────────
    NAV STRUCTURE
-   ───<ToastContainer />────────────────────────────────────────── */
+   ───────────────────────────────────────────── */
 const NAV = [
   {
     id: "account",
@@ -70,11 +72,13 @@ const NAV = [
    ACCOUNT DROPDOWN
    ───────────────────────────────────────────── */
 function AccountDropdown({ socket, onAccountAdded }) {
+  const { user }            = useAuth(); // ✅ lấy uid
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
   const toggleSelectAccount = useStore((s) => s.toggleSelectAccount);
   const fetchAccounts       = useStore((s) => s.fetchAccounts);
   const removeAccount       = useStore((s) => s.removeAccount);
+  const addAccount          = useStore((s) => s.addAccount); // ✅
 
   const [open,      setOpen]      = useState(false);
   const [showLogin, setShowLogin] = useState(false);
@@ -174,8 +178,10 @@ function AccountDropdown({ socket, onAccountAdded }) {
         <LoginModal
           socket={socket}
           onClose={() => setShowLogin(false)}
-          onSuccess={() => {
-            fetchAccounts();
+          onSuccess={async (newAccount) => {
+            // ✅ lưu vào Firestore đúng uid
+            if (newAccount) await addAccount(user.uid, newAccount);
+            else await fetchAccounts(user.uid);
             onAccountAdded && onAccountAdded();
           }}
         />
@@ -186,7 +192,11 @@ function AccountDropdown({ socket, onAccountAdded }) {
           initialStep="qr"
           targetAccount={qrRelogin}
           onClose={() => setQrRelogin(null)}
-          onSuccess={() => { fetchAccounts(); setQrRelogin(null); }}
+          onSuccess={async (newAccount) => {
+            if (newAccount) await addAccount(user.uid, newAccount);
+            else await fetchAccounts(user.uid);
+            setQrRelogin(null);
+          }}
         />
       )}
       {ctxMenu && (
@@ -383,31 +393,32 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
    MAIN APP
    ───────────────────────────────────────────── */
 function MainApp() {
-  const socket           = useSocket();
-  const fetchAccounts    = useStore((s) => s.fetchAccounts);
-  const loadBatchConfig  = useStore((s) => s.loadBatchConfig);  // ✅
-  const running          = useStore((s) => s.running);
-  const { user }         = useAuth();                           // ✅
+  const socket          = useSocket();
+  const fetchAccounts   = useStore((s) => s.fetchAccounts);
+  const loadBatchConfig = useStore((s) => s.loadBatchConfig);
+  const running         = useStore((s) => s.running);
+  const { user }        = useAuth();
 
-  const [activeNav,   setActiveNav]   = useState("group");
-  const [activeSub,   setActiveSub]   = useState("group-interact");
-  const [collapsed,   setCollapsed]   = useState(false);
-  const [mobileOpen,  setMobileOpen]  = useState(false);
+  const [activeNav,  setActiveNav]  = useState("group");
+  const [activeSub,  setActiveSub]  = useState("group-interact");
+  const [collapsed,  setCollapsed]  = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
-  useEffect(() => { fetchAccounts(); }, [fetchAccounts]);
+  // ✅ fetchAccounts theo uid
+  useEffect(() => {
+    if (user?.uid) fetchAccounts(user.uid);
+  }, [user?.uid, fetchAccounts]);
 
-  // ✅ Load batch config sau khi user đăng nhập
-useEffect(() => {
+  // ✅ loadBatchConfig theo uid
+  useEffect(() => {
     if (user?.uid) loadBatchConfig(user.uid);
   }, [user?.uid, loadBatchConfig]);
+
   const isMobile = () => window.innerWidth < 640;
 
   const handleToggle = () => {
-    if (isMobile()) {
-      setMobileOpen(o => !o);
-    } else {
-      setCollapsed(c => !c);
-    }
+    if (isMobile()) setMobileOpen(o => !o);
+    else            setCollapsed(c => !c);
   };
 
   const handleNavClick = (navId) => {
@@ -462,13 +473,7 @@ useEffect(() => {
 
       <div className={styles.mainArea}>
         <div className={styles.topBar}>
-          <button
-            className={styles.topBarToggle}
-            onClick={handleToggle}
-            title="Menu"
-          >
-            ☰
-          </button>
+          <button className={styles.topBarToggle} onClick={handleToggle} title="Menu">☰</button>
           <div className={styles.breadcrumb}>
             <span className={styles.breadcrumbNav}>{currentNavObj?.icon} {currentNavObj?.label}</span>
             {currentSubObj && (
@@ -484,7 +489,8 @@ useEffect(() => {
           {renderContent()}
         </div>
       </div>
-     <ToastContainer />  
+
+      <ToastContainer /> {/* ✅ ngoài mainArea, dùng chung toàn app */}
     </div>
   );
 }
@@ -531,11 +537,13 @@ export default function App() {
    ACCOUNT LIST PANEL
    ───────────────────────────────────────────── */
 function AccountListPanel({ socket, onAccountAdded }) {
+  const { user }            = useAuth(); // ✅
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
   const toggleSelectAccount = useStore((s) => s.toggleSelectAccount);
   const fetchAccounts       = useStore((s) => s.fetchAccounts);
   const removeAccount       = useStore((s) => s.removeAccount);
+  const addAccount          = useStore((s) => s.addAccount); // ✅
 
   const [showLogin, setShowLogin] = useState(false);
   const [ctxMenu,   setCtxMenu]   = useState(null);
@@ -631,8 +639,10 @@ function AccountListPanel({ socket, onAccountAdded }) {
         <LoginModal
           socket={socket}
           onClose={() => setShowLogin(false)}
-          onSuccess={() => {
-            fetchAccounts();
+          onSuccess={async (newAccount) => {
+            // ✅ lưu Firestore đúng uid
+            if (newAccount) await addAccount(user.uid, newAccount);
+            else await fetchAccounts(user.uid);
             onAccountAdded && onAccountAdded();
           }}
         />
@@ -643,7 +653,11 @@ function AccountListPanel({ socket, onAccountAdded }) {
           initialStep="qr"
           targetAccount={qrRelogin}
           onClose={() => setQrRelogin(null)}
-          onSuccess={() => { fetchAccounts(); setQrRelogin(null); }}
+          onSuccess={async (newAccount) => {
+            if (newAccount) await addAccount(user.uid, newAccount);
+            else await fetchAccounts(user.uid);
+            setQrRelogin(null);
+          }}
         />
       )}
       {ctxMenu && (

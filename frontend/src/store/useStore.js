@@ -1,11 +1,20 @@
+// useStore.js
 import { create } from "zustand";
 import axios from "axios";
 import { io } from "socket.io-client";
+import {
+  collection, getDocs, doc,
+  setDoc, deleteDoc
+} from "firebase/firestore";
+import { db } from "../firebase";
 
 const BACKEND_URL = "https://toolzalo.onrender.com";
-const API = `${BACKEND_URL}/api`;
-const socket = io(BACKEND_URL);
+const API         = `${BACKEND_URL}/api`;
+const socket      = io(BACKEND_URL);
 
+/* ─────────────────────────────────────────────
+   PENDING ACTIONS (flush helper)
+   ───────────────────────────────────────────── */
 const pendingActions = {};
 
 function flushMember(userId, store) {
@@ -37,8 +46,12 @@ function flushMember(userId, store) {
   });
 }
 
+/* ─────────────────────────────────────────────
+   STORE
+   ───────────────────────────────────────────── */
 export const useStore = create((set, get) => {
 
+  /* ── Socket events ── */
   socket.on("account:added",   () => get().fetchAccounts());
   socket.on("account:removed", () => get().fetchAccounts());
 
@@ -46,9 +59,9 @@ export const useStore = create((set, get) => {
     get().updateAccount(accountId, { ...info, status: "Live" });
   });
 
-  socket.on("connect",         () => get().addToast({ type: "success", message: "✅ Đã kết nối server" }));
-  socket.on("disconnect",      () => get().addToast({ type: "error",   message: "❌ Mất kết nối server", duration: 6000 }));
-  socket.on("connect_error",   () => get().addToast({ type: "error",   message: "❌ Không thể kết nối server", duration: 6000 }));
+  socket.on("connect",       () => get().addToast({ type: "success", message: "✅ Đã kết nối server" }));
+  socket.on("disconnect",    () => get().addToast({ type: "error",   message: "❌ Mất kết nối server",       duration: 6000 }));
+  socket.on("connect_error", () => get().addToast({ type: "error",   message: "❌ Không thể kết nối server", duration: 6000 }));
 
   socket.on("action:result", (result) => {
     if (result.userId) {
@@ -69,15 +82,18 @@ export const useStore = create((set, get) => {
     set({ running: false });
     get().addToast({ type: "success", message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`, duration: 5000 });
     get().addLog({
-      action: "system",
-      status: "success",
-      message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`,
+      action:    "system",
+      status:    "success",
+      message:   `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`,
       timestamp: new Date().toISOString(),
     });
   });
 
   return {
-    // ── Toast ─────────────────────────────────────────────────────────────────
+
+    /* ══════════════════════════════════════════
+       TOAST
+    ══════════════════════════════════════════ */
     toasts: [],
 
     addToast: ({ type = "info", message, duration = 4000 }) => {
@@ -89,36 +105,61 @@ export const useStore = create((set, get) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
     },
 
-    // ── Accounts ──────────────────────────────────────────────────────────────
-    accounts: [],
+    /* ══════════════════════════════════════════
+       ACCOUNTS  →  Firestore: users/{uid}/accounts
+    ══════════════════════════════════════════ */
+    accounts:           [],
     selectedAccountIds: [],
+    _currentUid:        null, // lưu uid hiện tại để socket events dùng lại
 
-    fetchAccounts: async () => {
+    // ── Đọc từ Firestore ──────────────────────
+    fetchAccounts: async (uid) => {
+      // Cho phép gọi không tham số (socket events), dùng uid đã lưu
+      const resolvedUid = uid ?? get()._currentUid;
+      if (!resolvedUid) return;
+
+      // Ghi nhớ uid
+      if (uid) set({ _currentUid: uid });
+
       try {
-        const { data } = await axios.get(`${API}/accounts`);
-        if (data.success) set({ accounts: data.accounts });
+        const snap = await getDocs(
+          collection(db, "users", resolvedUid, "accounts")
+        );
+        const accounts = snap.docs.map(d => ({ accountId: d.id, ...d.data() }));
+        set({ accounts });
       } catch (err) {
-        get().addToast({ type: "error", message: `❌ Lấy danh sách tài khoản thất bại: ${err.message}` });
+        get().addToast({ type: "error", message: `❌ Lấy tài khoản thất bại: ${err.message}` });
       }
     },
 
-    updateAccount: (accountId, patch) => {
-      set((s) => ({
-        accounts: s.accounts.map((a) =>
-          a.accountId === accountId ? { ...a, ...patch } : a
-        ),
-      }));
-    },
-
-    addAccount: async (payload) => {
+    // ── Thêm: gọi backend rồi lưu Firestore ──
+    addAccount: async (uid, payload) => {
+      if (!uid) {
+        get().addToast({ type: "error", message: "❌ Chưa đăng nhập!" });
+        return { success: false };
+      }
       try {
+        // 1. Gọi backend tạo session Zalo
         const { data } = await axios.post(`${API}/accounts/add`, payload);
-        if (data.success) {
-          await get().fetchAccounts();
-          get().addToast({ type: "success", message: "✅ Thêm tài khoản thành công!" });
-        } else {
+        if (!data.success) {
           get().addToast({ type: "error", message: `❌ ${data.error || "Thêm tài khoản thất bại"}` });
+          return data;
         }
+
+        // 2. Lưu metadata vào Firestore
+        const account = data.account ?? payload;
+        await setDoc(
+          doc(db, "users", uid, "accounts", account.accountId),
+          {
+            name:   account.name   ?? "",
+            phone:  account.phone  ?? "",
+            avatar: account.avatar ?? "",
+            status: account.status ?? "Live",
+          }
+        );
+
+        await get().fetchAccounts(uid);
+        get().addToast({ type: "success", message: "✅ Thêm tài khoản thành công!" });
         return data;
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Lỗi kết nối: ${err.message}` });
@@ -126,27 +167,62 @@ export const useStore = create((set, get) => {
       }
     },
 
+    // ── Xóa: backend + Firestore ──────────────
     removeAccount: async (accountId) => {
+      const uid = get()._currentUid;
       try {
         await axios.delete(`${API}/accounts/${accountId}`);
-        await get().fetchAccounts();
+
+        if (uid) {
+          await deleteDoc(doc(db, "users", uid, "accounts", accountId));
+        }
+
+        set((s) => ({
+          accounts:           s.accounts.filter(a => a.accountId !== accountId),
+          selectedAccountIds: s.selectedAccountIds.filter(id => id !== accountId),
+        }));
         get().addToast({ type: "success", message: "✅ Đã xóa tài khoản" });
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Xóa tài khoản thất bại: ${err.message}` });
       }
     },
 
+    // ── Cập nhật local (socket upgrade) ───────
+    updateAccount: (accountId, patch) => {
+      set((s) => ({
+        accounts: s.accounts.map(a =>
+          a.accountId === accountId ? { ...a, ...patch } : a
+        ),
+      }));
+
+      // Đồng bộ lên Firestore
+      const uid = get()._currentUid;
+      if (uid) {
+        setDoc(
+          doc(db, "users", uid, "accounts", accountId),
+          patch,
+          { merge: true }
+        ).catch(console.error);
+      }
+    },
+
+    // ── Clear khi logout ──────────────────────
+    setAccounts:           (accounts)           => set({ accounts }),
+    setSelectedAccountIds: (selectedAccountIds) => set({ selectedAccountIds }),
+
     toggleSelectAccount: (accountId) => {
       set((s) => ({
         selectedAccountIds: s.selectedAccountIds.includes(accountId)
-          ? s.selectedAccountIds.filter((id) => id !== accountId)
+          ? s.selectedAccountIds.filter(id => id !== accountId)
           : [...s.selectedAccountIds, accountId],
       }));
     },
 
-    // ── Group Members ─────────────────────────────────────────────────────────
-    groupLink: "",
-    members: [],
+    /* ══════════════════════════════════════════
+       GROUP MEMBERS
+    ══════════════════════════════════════════ */
+    groupLink:      "",
+    members:        [],
     selectedMembers: [],
     loadingMembers: false,
 
@@ -184,14 +260,14 @@ export const useStore = create((set, get) => {
     toggleSelectMember: (userId) => {
       set((s) => ({
         selectedMembers: s.selectedMembers.includes(userId)
-          ? s.selectedMembers.filter((id) => id !== userId)
+          ? s.selectedMembers.filter(id => id !== userId)
           : [...s.selectedMembers, userId],
       }));
     },
 
     toggleSelectAllMembers: () => {
       const { members, selectedMembers } = get();
-      const allIds = members.map((m) => m.userId);
+      const allIds = members.map(m => m.userId);
       set({
         selectedMembers: selectedMembers.length === allIds.length ? [] : allIds,
       });
@@ -199,24 +275,26 @@ export const useStore = create((set, get) => {
 
     updateMemberStatus: (userId, statusObj) => {
       set((s) => ({
-        members: s.members.map((m) =>
+        members: s.members.map(m =>
           m.userId === userId ? { ...m, statusObj } : m
         ),
       }));
     },
 
-    // ── Batch config ──────────────────────────────────────────────────────────
+    /* ══════════════════════════════════════════
+       BATCH CONFIG
+    ══════════════════════════════════════════ */
     batchConfig: {
-      doAddFriend: true,
+      doAddFriend:   true,
       doSendMessage: false,
-      doSendImage: false,
-      skipLeaders: true,
-      friendMsg: "Xin chào {name}, mình muốn kết bạn!",
-      messageText: "Xin chào {name}, mình muốn kết nối với bạn!",
-      delayMin: 3,
-      delayMax: 8,
+      doSendImage:   false,
+      skipLeaders:   true,
+      friendMsg:     "Xin chào {name}, mình muốn kết bạn!",
+      messageText:   "Xin chào {name}, mình muốn kết nối với bạn!",
+      delayMin:      3,
+      delayMax:      8,
       interval2Loop: 5,
-      maxLoops: 1,
+      maxLoops:      1,
     },
 
     setBatchConfig: (patch) =>
@@ -249,7 +327,9 @@ export const useStore = create((set, get) => {
       }
     },
 
-    // ── Running ───────────────────────────────────────────────────────────────
+    /* ══════════════════════════════════════════
+       BATCH RUN / STOP
+    ══════════════════════════════════════════ */
     running: false,
 
     runBatch: async () => {
@@ -259,34 +339,29 @@ export const useStore = create((set, get) => {
         get().addToast({ type: "warning", message: "⚠️ Đang chạy rồi, vui lòng chờ!" });
         return;
       }
-
       if (!selectedAccountIds.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một tài khoản!" });
         return;
       }
-
       if (!selectedMembers.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một thành viên!" });
         return;
       }
-
       if (!batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một hành động!" });
         return;
       }
-
       if (batchConfig.doSendImage && !batchConfig.imageSources?.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng upload ảnh trước khi gửi!" });
         return;
       }
 
-      let targets = members.filter((m) => selectedMembers.includes(m.userId));
+      let targets = members.filter(m => selectedMembers.includes(m.userId));
       if (batchConfig.skipLeaders) {
         targets = targets.filter(
-          (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
+          m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
         );
       }
-
       if (!targets.length) {
         get().addToast({ type: "warning", message: "⚠️ Không có thành viên nào để xử lý!" });
         return;
@@ -298,16 +373,16 @@ export const useStore = create((set, get) => {
       try {
         await axios.post(`${API}/messages/batch`, {
           accountIds: selectedAccountIds,
-          members: targets,
+          members:    targets,
           ...batchConfig,
         });
       } catch (err) {
         set({ running: false });
         get().addToast({ type: "error", message: `❌ Lỗi: ${err.message}` });
         get().addLog({
-          action: "system",
-          status: "error",
-          message: `Lỗi: ${err.message}`,
+          action:    "system",
+          status:    "error",
+          message:   `Lỗi: ${err.message}`,
           timestamp: new Date().toISOString(),
         });
       }
@@ -319,14 +394,16 @@ export const useStore = create((set, get) => {
       set({ running: false });
       get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
       get().addLog({
-        action: "system",
-        status: "error",
-        message: "🛑 Người dùng đã dừng.",
+        action:    "system",
+        status:    "error",
+        message:   "🛑 Người dùng đã dừng.",
         timestamp: new Date().toISOString(),
       });
     },
 
-    // ── Logs ──────────────────────────────────────────────────────────────────
+    /* ══════════════════════════════════════════
+       LOGS
+    ══════════════════════════════════════════ */
     logs: [],
 
     addLog: (log) =>
