@@ -614,7 +614,7 @@ function Toast({ toast, onClose }) {
   useEffect(() => {
     const t = setTimeout(onClose, toast.duration || 4000);
     return () => clearTimeout(t);
-  }, []);
+  }, [onClose, toast.duration]);
 
   const cfg = {
     success: { bg: "#22c55e", border: "#16a34a" },
