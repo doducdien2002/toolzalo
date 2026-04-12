@@ -9,7 +9,6 @@ import { ThreadType } from "zca-js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir   = path.resolve(__dirname, "../../");
 
-// ── File lưu accounts ──────────────────────────────────────────────────────
 const ACCOUNTS_FILE = path.resolve(__dirname, "../../accounts_saved.json");
 
 function loadSavedAccounts() {
@@ -38,23 +37,18 @@ function persistAccounts(accounts) {
   }
 }
 
-// ── ZaloManager ────────────────────────────────────────────────────────────
 export class ZaloManager {
   constructor(io) {
     this.io            = io;
     this.accounts      = new Map();
     this._batchRunning = false;
     this._batchAbort   = false;
-
-    // ✅ Tự động restore accounts khi khởi động
     this._restoreAccounts();
   }
 
-  // ── RESTORE KHI KHỞI ĐỘNG ─────────────────────────────────────────────────
   async _restoreAccounts() {
     const saved = loadSavedAccounts();
     if (!saved.length) return;
-
     console.log(`[restore] 🔄 Đang restore ${saved.length} tài khoản...`);
     for (const item of saved) {
       try {
@@ -62,7 +56,7 @@ export class ZaloManager {
           cookie:    item.cookie,
           imei:      item.imei,
           userAgent: item.userAgent,
-          _forceId:  item.accountId, // giữ nguyên accountId cũ
+          _forceId:  item.accountId,
         });
         console.log(`[restore] ✅ Restored: ${item.info?.name || item.accountId}`);
       } catch (err) {
@@ -71,7 +65,6 @@ export class ZaloManager {
     }
   }
 
-  // ── HELPERS ───────────────────────────────────────────────────────────────
   emit(event, data) {
     this.io.emit(event, data);
   }
@@ -99,7 +92,7 @@ export class ZaloManager {
           this.accounts.set(accountId, newAcc);
           this.accounts.delete(newId);
           newAcc.info.id = accountId;
-          persistAccounts(this.accounts); // ✅ lưu lại
+          persistAccounts(this.accounts);
           this.emit("account:upgraded", { accountId, info: newAcc.info });
         }
       }
@@ -110,7 +103,6 @@ export class ZaloManager {
     }
   }
 
-  // ── THÊM TÀI KHOẢN ───────────────────────────────────────────────────────
   async addAccount({ cookie, imei, userAgent, _forceId }) {
     const accountId = _forceId || uuidv4();
     try {
@@ -168,10 +160,7 @@ export class ZaloManager {
       };
 
       this.accounts.set(accountId, { api, info, status: "Live", cookie, imei, userAgent });
-
-      // ✅ Lưu xuống file sau mỗi lần thêm tài khoản
       persistAccounts(this.accounts);
-
       this.emit("account:added", { accountId, info });
       console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id})`);
       return { success: true, accountId, info };
@@ -196,7 +185,7 @@ export class ZaloManager {
 
   removeAccount(accountId) {
     this.accounts.delete(accountId);
-    persistAccounts(this.accounts); // ✅ lưu lại sau khi xóa
+    persistAccounts(this.accounts);
     this.emit("account:removed", { accountId });
   }
 
@@ -213,8 +202,6 @@ export class ZaloManager {
   getZaloApi(accountId) {
     return this.getApi(accountId);
   }
-
-  // ── CÁC METHOD CÒN LẠI (giữ nguyên) ─────────────────────────────────────
 
   async getGroupMembers(accountId, groupLink) {
     const api = this.getApi(accountId);
@@ -248,6 +235,27 @@ export class ZaloManager {
           status: "", selected: false,
         };
       });
+
+      // ✅ FIX: Lấy avatar từ getUserInfo
+      for (let i = 0; i < formatted.length; i += 50) {
+        const chunk = formatted.slice(i, i + 50);
+        try {
+          const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
+          const profiles = resInfo?.changed_profiles || {};
+          chunk.forEach(m => {
+            const info = profiles[m.userId];
+            if (info) {
+              m.avatar = info.avatar || m.avatar || "";
+              if (!m.name || m.name === "Unknown") {
+                m.name = info.displayName || m.userId;
+              }
+            }
+          });
+        } catch (err) {
+          console.error("[getGroupMembers] getUserInfo lỗi:", err.message);
+        }
+      }
+
       return { success: true, members: formatted, groupLink, total: allMembers.length };
     } catch (err) {
       console.error("[getGroupMembers] ❌", err.message);
@@ -278,11 +286,15 @@ export class ZaloManager {
     const acc       = this.accounts.get(accountId);
     const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
     try {
+      console.log(`[sendMessage] 📤 uid=${userId} text="${finalText}"`);
       const result = await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
+      console.log(`[sendMessage] ✅ result=`, JSON.stringify(result, null, 2));
       const res = { accountId, accountName: acc.info.name, userId, memberName, action: "sendMessage", status: "success", message: "Nhắn tin thành công", timestamp: new Date().toISOString() };
       this.emit("action:result", res);
       return { success: true, result: res };
     } catch (err) {
+      console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
+      console.error(`[sendMessage] ❌ FULL:`, JSON.stringify(err, null, 2));
       const res = { accountId, accountName: acc.info.name, userId, memberName, action: "sendMessage", status: "error", message: err.message, timestamp: new Date().toISOString() };
       this.emit("action:result", res);
       return { success: false, error: err.message };
