@@ -10,10 +10,10 @@ import styles from "./App.module.css";
 import { MessageByPhone }   from "./components/MessageByPhone";
 import { MessageByFriends } from "./components/MessageByFriends";
 import { MessageByGroup }   from "./components/MessageByGroup";
-
+import { ToastContainer } from "./components/GroupInteraction";
 /* ─────────────────────────────────────────────
    NAV STRUCTURE
-   ───────────────────────────────────────────── */
+   ───<ToastContainer />────────────────────────────────────────── */
 const NAV = [
   {
     id: "account",
@@ -484,6 +484,7 @@ useEffect(() => {
           {renderContent()}
         </div>
       </div>
+     <ToastContainer />  
     </div>
   );
 }

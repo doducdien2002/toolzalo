@@ -4,6 +4,7 @@ import { useAuth } from "../AuthContext";
 import { SchedulerModal } from "./SchedulerModal";
 import styles from "./GroupInteraction.module.css";
 
+
 function roleLabel(role) {
   if (role === "Trưởng nhóm") return <span className="tag-role-0">👑 Trưởng nhóm</span>;
   if (role === "Phó nhóm")    return <span className="tag-role-1">⭐ Phó nhóm</span>;
@@ -117,7 +118,7 @@ export function GroupInteraction() {
           )}
         </div>
       </div>
-
+ <ToastContainer /> 
       {/* ── Tab Bar ── */}
       <div className={styles.tabs}>
         <button
@@ -604,5 +605,74 @@ function LogPanel({ logs }) {
         </tbody>
       </table>
     </div>
+  );
+}
+/* ══════════════════════════════════════════════════════════════════════════════
+   Toast
+══════════════════════════════════════════════════════════════════════════════ */
+function Toast({ toast, onClose }) {
+  useEffect(() => {
+    const t = setTimeout(onClose, toast.duration || 4000);
+    return () => clearTimeout(t);
+  }, []);
+
+  const cfg = {
+    success: { bg: "#22c55e", border: "#16a34a" },
+    error:   { bg: "#ef4444", border: "#dc2626" },
+    warning: { bg: "#f59e0b", border: "#d97706" },
+    info:    { bg: "#3b82f6", border: "#2563eb" },
+  }[toast.type] || { bg: "#3b82f6", border: "#2563eb" };
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        background: cfg.bg,
+        border: `1px solid ${cfg.border}`,
+        color: "#fff",
+        borderRadius: 8,
+        padding: "10px 16px",
+        fontSize: 13,
+        lineHeight: 1.5,
+        boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
+        cursor: "pointer",
+        userSelect: "none",
+        maxWidth: 340,
+        wordBreak: "break-word",
+        animation: "toastIn 0.2s ease",
+      }}
+    >
+      {toast.message}
+      <div style={{ fontSize: 10, opacity: 0.75, marginTop: 2 }}>
+        Nhấn để đóng
+      </div>
+    </div>
+  );
+}
+
+export function ToastContainer() {
+  const { toasts, removeToast } = useStore();
+  return (
+    <>
+      <style>{`
+        @keyframes toastIn {
+          from { opacity: 0; transform: translateX(40px); }
+          to   { opacity: 1; transform: translateX(0); }
+        }
+      `}</style>
+      <div style={{
+        position: "fixed",
+        top: 16,
+        right: 16,
+        zIndex: 9999,
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+      }}>
+        {toasts.map((t) => (
+          <Toast key={t.id} toast={t} onClose={() => removeToast(t.id)} />
+        ))}
+      </div>
+    </>
   );
 }

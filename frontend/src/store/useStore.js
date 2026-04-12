@@ -6,8 +6,7 @@ const BACKEND_URL = "https://toolzalo.onrender.com";
 const API = `${BACKEND_URL}/api`;
 const socket = io(BACKEND_URL);
 
-// Buffer gom action theo userId, xử lý ngoài store
-const pendingActions = {}; // { userId: { actions: [], timer } }
+const pendingActions = {};
 
 function flushMember(userId, store) {
   const entry = pendingActions[userId];
@@ -47,6 +46,10 @@ export const useStore = create((set, get) => {
     get().updateAccount(accountId, { ...info, status: "Live" });
   });
 
+  socket.on("connect",         () => get().addToast({ type: "success", message: "✅ Đã kết nối server" }));
+  socket.on("disconnect",      () => get().addToast({ type: "error",   message: "❌ Mất kết nối server", duration: 6000 }));
+  socket.on("connect_error",   () => get().addToast({ type: "error",   message: "❌ Không thể kết nối server", duration: 6000 }));
+
   socket.on("action:result", (result) => {
     if (result.userId) {
       if (!pendingActions[result.userId]) {
@@ -64,6 +67,7 @@ export const useStore = create((set, get) => {
   socket.on("batch:done", ({ totalMembers }) => {
     Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
     set({ running: false });
+    get().addToast({ type: "success", message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`, duration: 5000 });
     get().addLog({
       action: "system",
       status: "success",
@@ -73,6 +77,18 @@ export const useStore = create((set, get) => {
   });
 
   return {
+    // ── Toast ─────────────────────────────────────────────────────────────────
+    toasts: [],
+
+    addToast: ({ type = "info", message, duration = 4000 }) => {
+      const id = Date.now() + Math.random();
+      set((s) => ({ toasts: [...s.toasts, { id, type, message, duration }] }));
+    },
+
+    removeToast: (id) => {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+    },
+
     // ── Accounts ──────────────────────────────────────────────────────────────
     accounts: [],
     selectedAccountIds: [],
@@ -82,7 +98,7 @@ export const useStore = create((set, get) => {
         const { data } = await axios.get(`${API}/accounts`);
         if (data.success) set({ accounts: data.accounts });
       } catch (err) {
-        console.error("fetchAccounts error:", err.message);
+        get().addToast({ type: "error", message: `❌ Lấy danh sách tài khoản thất bại: ${err.message}` });
       }
     },
 
@@ -95,14 +111,29 @@ export const useStore = create((set, get) => {
     },
 
     addAccount: async (payload) => {
-      const { data } = await axios.post(`${API}/accounts/add`, payload);
-      if (data.success) await get().fetchAccounts();
-      return data;
+      try {
+        const { data } = await axios.post(`${API}/accounts/add`, payload);
+        if (data.success) {
+          await get().fetchAccounts();
+          get().addToast({ type: "success", message: "✅ Thêm tài khoản thành công!" });
+        } else {
+          get().addToast({ type: "error", message: `❌ ${data.error || "Thêm tài khoản thất bại"}` });
+        }
+        return data;
+      } catch (err) {
+        get().addToast({ type: "error", message: `❌ Lỗi kết nối: ${err.message}` });
+        return { success: false, error: err.message };
+      }
     },
 
     removeAccount: async (accountId) => {
-      await axios.delete(`${API}/accounts/${accountId}`);
-      await get().fetchAccounts();
+      try {
+        await axios.delete(`${API}/accounts/${accountId}`);
+        await get().fetchAccounts();
+        get().addToast({ type: "success", message: "✅ Đã xóa tài khoản" });
+      } catch (err) {
+        get().addToast({ type: "error", message: `❌ Xóa tài khoản thất bại: ${err.message}` });
+      }
     },
 
     toggleSelectAccount: (accountId) => {
@@ -123,16 +154,28 @@ export const useStore = create((set, get) => {
 
     fetchMembers: async () => {
       const { selectedAccountIds, groupLink } = get();
-      if (!selectedAccountIds.length || !groupLink) return;
+      if (!selectedAccountIds.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn tài khoản trước!" });
+        return;
+      }
+      if (!groupLink) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng nhập link nhóm!" });
+        return;
+      }
       set({ loadingMembers: true, members: [], selectedMembers: [] });
       try {
         const { data } = await axios.post(`${API}/groups/members`, {
           accountId: selectedAccountIds[0],
           groupLink,
         });
-        if (data.success) set({ members: data.members });
+        if (data.success) {
+          set({ members: data.members });
+          get().addToast({ type: "success", message: `✅ Quét được ${data.members.length} thành viên` });
+        } else {
+          get().addToast({ type: "error", message: `❌ ${data.error || "Quét thành viên thất bại"}` });
+        }
       } catch (err) {
-        console.error("fetchMembers error:", err.message);
+        get().addToast({ type: "error", message: `❌ Lỗi quét nhóm: ${err.message}` });
       } finally {
         set({ loadingMembers: false });
       }
@@ -179,24 +222,27 @@ export const useStore = create((set, get) => {
     setBatchConfig: (patch) =>
       set((s) => ({ batchConfig: { ...s.batchConfig, ...patch } })),
 
-    // ✅ Lưu config lên server theo Firebase UID
     saveBatchConfig: async (uid, config) => {
-      if (!uid) throw new Error("Chưa đăng nhập");
-      const { data } = await axios.post(`${API}/users/${uid}/batch-config`, config);
-      if (!data.success) throw new Error(data.error || "Lưu thất bại");
+      if (!uid) {
+        get().addToast({ type: "error", message: "❌ Chưa đăng nhập!" });
+        throw new Error("Chưa đăng nhập");
+      }
+      try {
+        const { data } = await axios.post(`${API}/users/${uid}/batch-config`, config);
+        if (!data.success) throw new Error(data.error || "Lưu thất bại");
+        get().addToast({ type: "success", message: "✅ Đã lưu cấu hình!" });
+      } catch (err) {
+        get().addToast({ type: "error", message: `❌ Lưu cấu hình thất bại: ${err.message}` });
+        throw err;
+      }
     },
 
-    // ✅ Load config từ server theo Firebase UID — gọi sau khi user đăng nhập
     loadBatchConfig: async (uid) => {
       if (!uid) return;
       try {
         const { data } = await axios.get(`${API}/users/${uid}/batch-config`);
         if (data.success && data.config) {
-          // Merge với default để không mất field mới nếu có
-          set((s) => ({
-            batchConfig: { ...s.batchConfig, ...data.config },
-          }));
-          console.log("[loadBatchConfig] ✅ Đã load config cho uid:", uid);
+          set((s) => ({ batchConfig: { ...s.batchConfig, ...data.config } }));
         }
       } catch (err) {
         console.error("[loadBatchConfig] Lỗi:", err.message);
@@ -210,7 +256,27 @@ export const useStore = create((set, get) => {
       const { selectedAccountIds, members, selectedMembers, batchConfig } = get();
 
       if (get().running) {
-        console.warn("[runBatch] Đang chạy rồi, bỏ qua...");
+        get().addToast({ type: "warning", message: "⚠️ Đang chạy rồi, vui lòng chờ!" });
+        return;
+      }
+
+      if (!selectedAccountIds.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một tài khoản!" });
+        return;
+      }
+
+      if (!selectedMembers.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một thành viên!" });
+        return;
+      }
+
+      if (!batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một hành động!" });
+        return;
+      }
+
+      if (batchConfig.doSendImage && !batchConfig.imageSources?.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng upload ảnh trước khi gửi!" });
         return;
       }
 
@@ -220,9 +286,14 @@ export const useStore = create((set, get) => {
           (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
         );
       }
-      if (!targets.length || !selectedAccountIds.length) return;
+
+      if (!targets.length) {
+        get().addToast({ type: "warning", message: "⚠️ Không có thành viên nào để xử lý!" });
+        return;
+      }
 
       set({ running: true });
+      get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
       try {
         await axios.post(`${API}/messages/batch`, {
@@ -232,6 +303,7 @@ export const useStore = create((set, get) => {
         });
       } catch (err) {
         set({ running: false });
+        get().addToast({ type: "error", message: `❌ Lỗi: ${err.message}` });
         get().addLog({
           action: "system",
           status: "error",
@@ -245,6 +317,7 @@ export const useStore = create((set, get) => {
       Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
       socket.emit("batch:stop");
       set({ running: false });
+      get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
       get().addLog({
         action: "system",
         status: "error",
