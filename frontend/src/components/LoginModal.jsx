@@ -96,6 +96,7 @@ export function LoginModal({
     };
 
     const onQrStatus = async ({ status, message, accountId, info }) => {
+      console.log("🔔 qr:status received:", { status, message, accountId, info });
       setQrPhase(status);
       setQrStatus(message);
       if (status === "success") {
