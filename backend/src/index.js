@@ -25,10 +25,10 @@ if (!fs.existsSync(USER_CONFIGS_DIR)) fs.mkdirSync(USER_CONFIGS_DIR, { recursive
 
 const app        = express();
 const httpServer = createServer(app);
-
+// ✅ Fallback về danh sách cụ thể
 const ALLOWED_ORIGINS = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(",").map((o) => o.trim())
-  : true;
+  : ["https://toolzalo.vercel.app", "http://localhost:5173"];
 
 const io = new Server(httpServer, {
   cors: {
