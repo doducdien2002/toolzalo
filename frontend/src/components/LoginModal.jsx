@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import axios from "axios";
 import { doc, setDoc } from "firebase/firestore";
 import { db } from "../firebase";
@@ -30,13 +30,13 @@ async function saveToFirestore(uid, accountId, data) {
   if (!uid || !accountId) return;
   try {
     await setDoc(
-      doc(db, "users", uid, "accounts", accountId), // ✅ đúng collection
+      doc(db, "users", uid, "accounts", accountId),
       {
-        name:      data.name      || "",
-        phone:     data.phone     || "",
-        avatar:    data.avatar    || "",
-        status:    data.status    || "Live",
-        addedAt:   new Date().toISOString(),
+        name:    data.name    || "",
+        phone:   data.phone   || "",
+        avatar:  data.avatar  || "",
+        status:  data.status  || "Live",
+        addedAt: new Date().toISOString(),
       }
     );
   } catch (err) {
@@ -48,7 +48,7 @@ export function LoginModal({
   onClose,
   onSuccess,
   socket,
-  initialStep  = "choose",
+  initialStep   = "choose",
   targetAccount = null,
   uid,
 }) {
@@ -57,16 +57,22 @@ export function LoginModal({
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState("");
 
-  const [qrData,     setQrData]     = useState(null);
-  const [qrStatus,   setQrStatus]   = useState("");
-  const [qrPhase,    setQrPhase]    = useState("idle");
-  const [sessionId,  setSessionId]  = useState(null);
+  const [qrData,    setQrData]    = useState(null);
+  const [qrStatus,  setQrStatus]  = useState("");
+  const [qrPhase,   setQrPhase]   = useState("idle");
+  const [sessionId, setSessionId] = useState(null);
 
   const [bulkRaw,     setBulkRaw]     = useState("");
   const [bulkColumns, setBulkColumns] = useState(DEFAULT_COLUMNS);
   const [bulkResults, setBulkResults] = useState([]);
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkDone,    setBulkDone]    = useState(false);
+
+  // ── Fix stale closure ─────────────────────────────────────────
+  const onSuccessRef = useRef(onSuccess);
+  const onCloseRef   = useRef(onClose);
+  useEffect(() => { onSuccessRef.current = onSuccess; }, [onSuccess]);
+  useEffect(() => { onCloseRef.current   = onClose;   }, [onClose]);
 
   const parsedAccounts = parseLines(bulkRaw, bulkColumns);
   const bulkCount      = parsedAccounts.length;
@@ -89,21 +95,26 @@ export function LoginModal({
       );
     };
 
-    const onQrStatus = async ({ status, message, accountId, info, cookie, imei, userAgent }) => {
+    const onQrStatus = async ({ status, message, accountId, info }) => {
       setQrPhase(status);
       setQrStatus(message);
       if (status === "success") {
-        // ✅ lưu Firestore đúng collection
-        await saveToFirestore(uid, accountId, {
-          name:      info?.name      || "",
-          phone:     info?.phone     || "",
-          avatar:    info?.avatar    || "",
-          status:    "Live",
-        });
-        setTimeout(() => {
-          onSuccess && onSuccess();
-          onClose();
-        }, 1200);
+        try {
+          await saveToFirestore(uid, accountId, {
+            name:   info?.name   || "",
+            phone:  info?.phone  || "",
+            avatar: info?.avatar || "",
+            status: "Live",
+          });
+        } catch (err) {
+          console.error("saveToFirestore failed:", err);
+        } finally {
+          // Dùng ref để tránh stale closure
+          setTimeout(() => {
+            onSuccessRef.current?.();
+            onCloseRef.current?.();
+          }, 1200);
+        }
       }
     };
 
@@ -113,7 +124,7 @@ export function LoginModal({
       socket.off("qr:image",  onQrImage);
       socket.off("qr:status", onQrStatus);
     };
-  }, [socket, step, uid, onClose, onSuccess]);
+  }, [socket, step, uid]); // ✅ bỏ onClose, onSuccess khỏi deps
 
   // ── Cookie login ──────────────────────────────────────────────
   const handleCookieLogin = async () => {
@@ -123,14 +134,13 @@ export function LoginModal({
     try {
       const { data } = await axios.post(`${API}/accounts/add`, form);
       if (data.success) {
-        // ✅ lưu Firestore đúng collection
         await saveToFirestore(uid, data.accountId, {
           name:   data.info?.name   || "",
           phone:  data.info?.phone  || "",
           avatar: data.info?.avatar || "",
           status: "Live",
         });
-        onSuccess && onSuccess();
+        onSuccess?.();
         onClose();
       } else {
         setError(data.error || "Đăng nhập thất bại");
@@ -204,7 +214,6 @@ export function LoginModal({
         };
 
         if (ok) {
-          // ✅ lưu Firestore đúng collection
           await saveToFirestore(uid, data.accountId, {
             name:   data.info?.name   || "",
             phone:  data.info?.phone  || phone,
@@ -230,7 +239,7 @@ export function LoginModal({
     setBulkDone(true);
 
     const successCount = results.filter((r) => r.status === "success").length;
-    if (successCount > 0) onSuccess && onSuccess();
+    if (successCount > 0) onSuccess?.();
   };
 
   const resetBulk = () => {
