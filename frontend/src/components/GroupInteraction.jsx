@@ -300,7 +300,13 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
                 <td className={styles.mono}>{m.stt}</td>
                 <td>
                   {m.avatar
-                    ? <img src={m.avatar} alt="" className={styles.memberAvatar} />
+                    ? <img 
+  src={m.avatar} 
+  alt="" 
+  className={styles.memberAvatar}
+  referrerPolicy="no-referrer"
+  onError={(e) => { e.target.style.display = "none"; }}
+/>
                     : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
                   }
                 </td>
