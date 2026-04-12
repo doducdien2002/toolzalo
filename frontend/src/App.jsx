@@ -22,9 +22,7 @@ const NAV = [
     icon: "👤",
     label: "Quản lý tài khoản",
     iconClass: "iconAccount",
-    subs: [
-      { id: "account-list", label: "Danh sách tài khoản" },
-    ],
+    subs: [{ id: "account-list", label: "Danh sách tài khoản" }],
   },
   {
     id: "group",
@@ -62,9 +60,7 @@ const NAV = [
     icon: "🧩",
     label: "Tiện ích",
     iconClass: "iconUtil",
-    subs: [
-      { id: "util-misc", label: "Tiện ích khác" },
-    ],
+    subs: [{ id: "util-misc", label: "Tiện ích khác" }],
   },
 ];
 
@@ -72,13 +68,12 @@ const NAV = [
    ACCOUNT DROPDOWN
    ───────────────────────────────────────────── */
 function AccountDropdown({ socket, onAccountAdded }) {
-  const { user }            = useAuth(); // ✅ lấy uid
+  const { user }            = useAuth();
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
   const toggleSelectAccount = useStore((s) => s.toggleSelectAccount);
   const fetchAccounts       = useStore((s) => s.fetchAccounts);
   const removeAccount       = useStore((s) => s.removeAccount);
-  const addAccount          = useStore((s) => s.addAccount); // ✅
 
   const [open,      setOpen]      = useState(false);
   const [showLogin, setShowLogin] = useState(false);
@@ -177,11 +172,10 @@ function AccountDropdown({ socket, onAccountAdded }) {
       {showLogin && (
         <LoginModal
           socket={socket}
+          uid={user?.uid}
           onClose={() => setShowLogin(false)}
-          onSuccess={async (newAccount) => {
-            // ✅ lưu vào Firestore đúng uid
-            if (newAccount) await addAccount(user.uid, newAccount);
-            else await fetchAccounts(user.uid);
+          onSuccess={async () => {
+            await fetchAccounts(user.uid);
             onAccountAdded && onAccountAdded();
           }}
         />
@@ -189,12 +183,12 @@ function AccountDropdown({ socket, onAccountAdded }) {
       {qrRelogin && (
         <LoginModal
           socket={socket}
+          uid={user?.uid}
           initialStep="qr"
           targetAccount={qrRelogin}
           onClose={() => setQrRelogin(null)}
-          onSuccess={async (newAccount) => {
-            if (newAccount) await addAccount(user.uid, newAccount);
-            else await fetchAccounts(user.uid);
+          onSuccess={async () => {
+            await fetchAccounts(user.uid);
             setQrRelogin(null);
           }}
         />
@@ -235,10 +229,7 @@ function UserBadge() {
       <div className={styles.userBadgeInfo}>
         <span className={styles.userBadgeName}>{displayName}</span>
         {daysLeft !== null && (
-          <span
-            className={styles.userBadgeDays}
-            style={{ color: daysLeft <= 3 ? "#ef4444" : undefined }}
-          >
+          <span className={styles.userBadgeDays} style={{ color: daysLeft <= 3 ? "#ef4444" : undefined }}>
             Còn {daysLeft} ngày
           </span>
         )}
@@ -281,9 +272,7 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
   });
 
   const handleNavClick = (nav) => {
-    if (nav.subs?.length > 0) {
-      setExpanded(prev => ({ ...prev, [nav.id]: !prev[nav.id] }));
-    }
+    if (nav.subs?.length > 0) setExpanded(prev => ({ ...prev, [nav.id]: !prev[nav.id] }));
     onNavClick(nav.id);
   };
 
@@ -298,9 +287,7 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
         className={`${styles.sidebarOverlay} ${mobileOpen ? "" : styles.sidebarOverlayHidden}`}
         onClick={onMobileClose}
       />
-
       <div className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ""} ${mobileOpen ? styles.sidebarMobileOpen : ""}`}>
-        {/* ── Logo + Toggle ── */}
         <div className={styles.sidebarLogo}>
           <div className={styles.sidebarLogoCircle}>Z</div>
           {!collapsed && (
@@ -309,16 +296,11 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
               <div className={styles.sidebarVersion}>Phần mềm tự động Zalo</div>
             </div>
           )}
-          <button
-            className={styles.sidebarToggleBtn}
-            onClick={onToggle}
-            title={collapsed ? "Mở rộng" : "Thu gọn"}
-          >
+          <button className={styles.sidebarToggleBtn} onClick={onToggle} title={collapsed ? "Mở rộng" : "Thu gọn"}>
             {collapsed ? "›" : "‹"}
           </button>
         </div>
 
-        {/* ── Nav ── */}
         <div className={styles.sidebarNav}>
           {NAV.map(nav => {
             const isOpen   = expanded[nav.id] && !collapsed;
@@ -330,21 +312,16 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
                   onClick={() => handleNavClick(nav)}
                   title={collapsed ? nav.label : undefined}
                 >
-                  <span className={`${styles.sidebarItemIcon} ${styles[nav.iconClass]}`}>
-                    {nav.icon}
-                  </span>
+                  <span className={`${styles.sidebarItemIcon} ${styles[nav.iconClass]}`}>{nav.icon}</span>
                   {!collapsed && (
                     <>
                       <span className={styles.sidebarItemLabel}>{nav.label}</span>
                       {nav.subs?.length > 0 && (
-                        <span className={`${styles.sidebarChevron} ${isOpen ? styles.sidebarChevronOpen : ""}`}>
-                          ›
-                        </span>
+                        <span className={`${styles.sidebarChevron} ${isOpen ? styles.sidebarChevronOpen : ""}`}>›</span>
                       )}
                     </>
                   )}
                 </button>
-
                 {isOpen && (
                   <div className={styles.sidebarSubGroup}>
                     {nav.subs.map(sub => (
@@ -364,7 +341,6 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
           })}
         </div>
 
-        {/* ── Footer ── */}
         <div className={styles.sidebarFooter}>
           {!collapsed && (
             <>
@@ -404,12 +380,10 @@ function MainApp() {
   const [collapsed,  setCollapsed]  = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // ✅ fetchAccounts theo uid
   useEffect(() => {
     if (user?.uid) fetchAccounts(user.uid);
   }, [user?.uid, fetchAccounts]);
 
-  // ✅ loadBatchConfig theo uid
   useEffect(() => {
     if (user?.uid) loadBatchConfig(user.uid);
   }, [user?.uid, loadBatchConfig]);
@@ -484,13 +458,12 @@ function MainApp() {
             )}
           </div>
         </div>
-
         <div className={styles.content}>
           {renderContent()}
         </div>
       </div>
 
-      <ToastContainer /> {/* ✅ ngoài mainArea, dùng chung toàn app */}
+      <ToastContainer />
     </div>
   );
 }
@@ -537,13 +510,12 @@ export default function App() {
    ACCOUNT LIST PANEL
    ───────────────────────────────────────────── */
 function AccountListPanel({ socket, onAccountAdded }) {
-  const { user }            = useAuth(); // ✅
+  const { user }            = useAuth();
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
   const toggleSelectAccount = useStore((s) => s.toggleSelectAccount);
   const fetchAccounts       = useStore((s) => s.fetchAccounts);
   const removeAccount       = useStore((s) => s.removeAccount);
-  const addAccount          = useStore((s) => s.addAccount); // ✅
 
   const [showLogin, setShowLogin] = useState(false);
   const [ctxMenu,   setCtxMenu]   = useState(null);
@@ -582,9 +554,7 @@ function AccountListPanel({ socket, onAccountAdded }) {
         <table className={styles.accTable}>
           <thead>
             <tr>
-              <th style={{ width: 32 }}>
-                <input type="checkbox" checked={allSelected} onChange={toggleAll} />
-              </th>
+              <th style={{ width: 32 }}><input type="checkbox" checked={allSelected} onChange={toggleAll} /></th>
               <th style={{ width: 36 }}>#</th>
               <th style={{ width: 40 }}>Ảnh</th>
               <th>Tên</th>
@@ -597,12 +567,8 @@ function AccountListPanel({ socket, onAccountAdded }) {
               <tr>
                 <td colSpan={6} className={styles.accTableEmpty}>
                   <div>👤</div>
-                  <div style={{ marginBottom: 12, color: "var(--text3)", fontSize: 13 }}>
-                    Chưa có tài khoản nào
-                  </div>
-                  <button className="btn btn-primary btn-sm" onClick={() => setShowLogin(true)}>
-                    + Thêm tài khoản
-                  </button>
+                  <div style={{ marginBottom: 12, color: "var(--text3)", fontSize: 13 }}>Chưa có tài khoản nào</div>
+                  <button className="btn btn-primary btn-sm" onClick={() => setShowLogin(true)}>+ Thêm tài khoản</button>
                 </td>
               </tr>
             )}
@@ -638,11 +604,10 @@ function AccountListPanel({ socket, onAccountAdded }) {
       {showLogin && (
         <LoginModal
           socket={socket}
+          uid={user?.uid}                   // ✅ truyền uid
           onClose={() => setShowLogin(false)}
-          onSuccess={async (newAccount) => {
-            // ✅ lưu Firestore đúng uid
-            if (newAccount) await addAccount(user.uid, newAccount);
-            else await fetchAccounts(user.uid);
+          onSuccess={async () => {           // ✅ chỉ fetch lại
+            await fetchAccounts(user.uid);
             onAccountAdded && onAccountAdded();
           }}
         />
@@ -650,12 +615,12 @@ function AccountListPanel({ socket, onAccountAdded }) {
       {qrRelogin && (
         <LoginModal
           socket={socket}
+          uid={user?.uid}                   // ✅ truyền uid
           initialStep="qr"
           targetAccount={qrRelogin}
           onClose={() => setQrRelogin(null)}
-          onSuccess={async (newAccount) => {
-            if (newAccount) await addAccount(user.uid, newAccount);
-            else await fetchAccounts(user.uid);
+          onSuccess={async () => {           // ✅ chỉ fetch lại
+            await fetchAccounts(user.uid);
             setQrRelogin(null);
           }}
         />
