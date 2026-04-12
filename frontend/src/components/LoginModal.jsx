@@ -25,7 +25,6 @@ function parseLines(raw, columns) {
     });
 }
 
-// ── Helper lưu Firestore ──────────────────────────────────────
 async function saveToFirestore(uid, accountId, data) {
   if (!uid || !accountId) return;
   try {
@@ -95,27 +94,16 @@ export function LoginModal({
       );
     };
 
-    const onQrStatus = async ({ status, message, accountId, info }) => {
-      console.log("🔔 qr:status received:", { status, message, accountId, info });
+    // ✅ Bỏ saveToFirestore khỏi QR flow — nguyên nhân gây treo
+    // fetchAccounts trong onSuccess sẽ tự lấy data từ backend
+    const onQrStatus = ({ status, message }) => {
       setQrPhase(status);
       setQrStatus(message);
       if (status === "success") {
-        try {
-          await saveToFirestore(uid, accountId, {
-            name:   info?.name   || "",
-            phone:  info?.phone  || "",
-            avatar: info?.avatar || "",
-            status: "Live",
-          });
-        } catch (err) {
-          console.error("saveToFirestore failed:", err);
-        } finally {
-          // Dùng ref để tránh stale closure
-          setTimeout(() => {
-            onSuccessRef.current?.();
-            onCloseRef.current?.();
-          }, 1200);
-        }
+        setTimeout(() => {
+          onSuccessRef.current?.();
+          onCloseRef.current?.();
+        }, 1200);
       }
     };
 
@@ -125,7 +113,7 @@ export function LoginModal({
       socket.off("qr:image",  onQrImage);
       socket.off("qr:status", onQrStatus);
     };
-  }, [socket, step, uid]); // ✅ bỏ onClose, onSuccess khỏi deps
+  }, [socket, step]);
 
   // ── Cookie login ──────────────────────────────────────────────
   const handleCookieLogin = async () => {
