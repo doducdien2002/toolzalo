@@ -5,7 +5,15 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
+process.on("uncaughtException", (err) => {
+  console.error("💥 uncaughtException:", err.message, err.stack);
+  process.exit(1);
+});
 
+process.on("unhandledRejection", (reason) => {
+  console.error("💥 unhandledRejection:", reason);
+  process.exit(1);
+});
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir   = path.resolve(__dirname, "../../");
 
