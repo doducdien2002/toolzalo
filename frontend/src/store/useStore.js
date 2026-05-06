@@ -23,6 +23,12 @@ setInterval(() => {
    ───────────────────────────────────────────── */
 const pendingActions = {};
 
+const AUTH_KEYWORDS = [
+  "session", "expired", "unauthorized", "cookie",
+  "login", "token", "authenticate", "forbidden", "401", "403",
+  "invalid", "hết hạn", "đăng nhập",
+];
+
 function flushMember(userId, store) {
   const entry = pendingActions[userId];
   if (!entry) return;
@@ -33,6 +39,21 @@ function flushMember(userId, store) {
   const hasError   = actions.some(a => a.status === "error");
   const hasPartial = actions.some(a => a.status === "partial");
   const overallStatus = hasError ? "error" : hasPartial ? "partial" : "success";
+
+  // ✅ Detect lỗi tài khoản cần đăng nhập lại
+  actions.forEach(a => {
+    if (a.status === "error") {
+      const msg = (a.message || "").toLowerCase();
+      const isAuthError = AUTH_KEYWORDS.some(k => msg.includes(k));
+      if (isAuthError) {
+        store.addToast({
+          type: "error",
+          message: `🔑 Tài khoản "${a.accountName}" hết phiên — vui lòng đăng nhập lại!`,
+          duration: 8000,
+        });
+      }
+    }
+  });
 
   const actionLabel = {
     addFriend:   "🤝 Kết bạn",
@@ -50,6 +71,9 @@ function flushMember(userId, store) {
     label,
     accountName: actions[0]?.accountName,
   });
+
+  // ✅ Bỏ tích member ngay sau khi xử lý xong
+  store.deselectMember(userId);
 }
 
 /* ─────────────────────────────────────────────
@@ -84,7 +108,6 @@ export const useStore = create((set, get) => {
   });
 
   socket.on("batch:done", ({ totalMembers }) => {
-    // Clear safety timeout nếu batch:done về đúng hạn
     const timer = get()._safetyTimer;
     if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
 
@@ -259,6 +282,13 @@ export const useStore = create((set, get) => {
       }));
     },
 
+    // ✅ Bỏ tích 1 member (dùng trong flushMember)
+    deselectMember: (userId) => {
+      set((s) => ({
+        selectedMembers: s.selectedMembers.filter(id => id !== userId),
+      }));
+    },
+
     toggleSelectAllMembers: () => {
       const { members, selectedMembers } = get();
       const allIds = members.map(m => m.userId);
@@ -391,8 +421,6 @@ export const useStore = create((set, get) => {
           members:    targets,
           ...batchConfig,
         });
-        // HTTP 200 chỉ có nghĩa backend đã nhận request
-        // running = true vẫn giữ, chờ socket "batch:done"
       } catch (err) {
         clearTimeout(safetyTimer);
         set({ running: false, _safetyTimer: null });
