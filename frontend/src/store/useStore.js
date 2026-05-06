@@ -23,6 +23,12 @@ setInterval(() => {
    ───────────────────────────────────────────── */
 const pendingActions = {};
 
+const AUTH_KEYWORDS = [
+  "session", "expired", "unauthorized", "cookie",
+  "login", "token", "authenticate", "forbidden", "401", "403",
+  "invalid", "hết hạn", "đăng nhập",
+];
+
 function flushMember(userId, store) {
   const entry = pendingActions[userId];
   if (!entry) return;
@@ -33,6 +39,21 @@ function flushMember(userId, store) {
   const hasError   = actions.some(a => a.status === "error");
   const hasPartial = actions.some(a => a.status === "partial");
   const overallStatus = hasError ? "error" : hasPartial ? "partial" : "success";
+
+  // ✅ Detect lỗi tài khoản cần đăng nhập lại
+  actions.forEach(a => {
+    if (a.status === "error") {
+      const msg = (a.message || "").toLowerCase();
+      const isAuthError = AUTH_KEYWORDS.some(k => msg.includes(k));
+      if (isAuthError) {
+        store.addToast({
+          type: "error",
+          message: `🔑 Tài khoản "${a.accountName}" hết phiên — vui lòng đăng nhập lại!`,
+          duration: 8000,
+        });
+      }
+    }
+  });
 
   const actionLabel = {
     addFriend:   "🤝 Kết bạn",
@@ -50,6 +71,12 @@ function flushMember(userId, store) {
     label,
     accountName: actions[0]?.accountName,
   });
+
+  // ✅ Bỏ tích member ngay sau khi xử lý xong
+  store.deselectMember(userId);
+
+  // ✅ Đếm số member đã xử lý ở frontend (không phụ thuộc vào backend)
+  store.incrementProcessed();
 }
 
 /* ─────────────────────────────────────────────
@@ -84,17 +111,26 @@ export const useStore = create((set, get) => {
   });
 
   socket.on("batch:done", ({ totalMembers }) => {
-    // Clear safety timeout nếu batch:done về đúng hạn
     const timer = get()._safetyTimer;
     if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
 
+    // Flush hết pending còn lại trước khi tính số
     Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
-    set({ running: false });
-    get().addToast({ type: "success", message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`, duration: 5000 });
+
+    // ✅ Dùng số đếm từ frontend, fallback về totalMembers từ backend
+    const processed = get()._processedCount || totalMembers;
+
+    set({ running: false, _processedCount: 0 });
+
+    get().addToast({
+      type: "success",
+      message: `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
+      duration: 5000,
+    });
     get().addLog({
       action:    "system",
       status:    "success",
-      message:   `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`,
+      message:   `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
       timestamp: new Date().toISOString(),
     });
   });
@@ -116,12 +152,13 @@ export const useStore = create((set, get) => {
     },
 
     /* ══════════════════════════════════════════
-       ACCOUNTS  →  Firestore: users/{uid}/accounts
+       ACCOUNTS
     ══════════════════════════════════════════ */
     accounts:           [],
     selectedAccountIds: [],
     _currentUid:        null,
     _safetyTimer:       null,
+    _processedCount:    0,
 
     fetchAccounts: async (uid) => {
       const resolvedUid = uid ?? get()._currentUid;
@@ -215,10 +252,10 @@ export const useStore = create((set, get) => {
     /* ══════════════════════════════════════════
        GROUP MEMBERS
     ══════════════════════════════════════════ */
-    groupLink:      "",
-    members:        [],
+    groupLink:       "",
+    members:         [],
     selectedMembers: [],
-    loadingMembers: false,
+    loadingMembers:  false,
 
     setGroupLink: (v) => set({ groupLink: v }),
 
@@ -257,6 +294,18 @@ export const useStore = create((set, get) => {
           ? s.selectedMembers.filter(id => id !== userId)
           : [...s.selectedMembers, userId],
       }));
+    },
+
+    // ✅ Bỏ tích 1 member
+    deselectMember: (userId) => {
+      set((s) => ({
+        selectedMembers: s.selectedMembers.filter(id => id !== userId),
+      }));
+    },
+
+    // ✅ Đếm số member đã xử lý xong ở frontend
+    incrementProcessed: () => {
+      set((s) => ({ _processedCount: s._processedCount + 1 }));
     },
 
     toggleSelectAllMembers: () => {
@@ -373,13 +422,13 @@ export const useStore = create((set, get) => {
         return;
       }
 
-      set({ running: true });
+      // ✅ Reset bộ đếm frontend trước khi chạy
+      set({ running: true, _processedCount: 0 });
       get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
-      // Safety timeout: tự tắt running sau 15 phút phòng socket chết / Render sleep
       const safetyTimer = setTimeout(() => {
         if (get().running) {
-          set({ running: false, _safetyTimer: null });
+          set({ running: false, _safetyTimer: null, _processedCount: 0 });
           get().addToast({ type: "warning", message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng." });
         }
       }, 15 * 60 * 1000);
@@ -391,11 +440,9 @@ export const useStore = create((set, get) => {
           members:    targets,
           ...batchConfig,
         });
-        // HTTP 200 chỉ có nghĩa backend đã nhận request
-        // running = true vẫn giữ, chờ socket "batch:done"
       } catch (err) {
         clearTimeout(safetyTimer);
-        set({ running: false, _safetyTimer: null });
+        set({ running: false, _safetyTimer: null, _processedCount: 0 });
         get().addToast({ type: "error", message: `❌ Lỗi: ${err.message}` });
         get().addLog({
           action:    "system",
@@ -412,7 +459,7 @@ export const useStore = create((set, get) => {
 
       Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
       socket.emit("batch:stop");
-      set({ running: false });
+      set({ running: false, _processedCount: 0 });
       get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
       get().addLog({
         action:    "system",
