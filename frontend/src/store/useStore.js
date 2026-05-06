@@ -13,14 +13,10 @@ const API         = `${BACKEND_URL}/api`;
 const socket      = io(BACKEND_URL);
 axios.defaults.withCredentials = true;
 
-// Keepalive: ping mỗi 20s để Render không sleep
 setInterval(() => {
   if (socket.connected) socket.emit("ping");
 }, 20000);
 
-/* ─────────────────────────────────────────────
-   PENDING ACTIONS (flush helper)
-   ───────────────────────────────────────────── */
 const pendingActions = {};
 
 const AUTH_KEYWORDS = [
@@ -40,7 +36,6 @@ function flushMember(userId, store) {
   const hasPartial = actions.some(a => a.status === "partial");
   const overallStatus = hasError ? "error" : hasPartial ? "partial" : "success";
 
-  // ✅ Detect lỗi tài khoản cần đăng nhập lại
   actions.forEach(a => {
     if (a.status === "error") {
       const msg = (a.message || "").toLowerCase();
@@ -72,19 +67,12 @@ function flushMember(userId, store) {
     accountName: actions[0]?.accountName,
   });
 
-  // ✅ Bỏ tích member ngay sau khi xử lý xong
   store.deselectMember(userId);
-
-  // ✅ Đếm số member đã xử lý ở frontend (không phụ thuộc vào backend)
   store.incrementProcessed();
 }
 
-/* ─────────────────────────────────────────────
-   STORE
-   ───────────────────────────────────────────── */
 export const useStore = create((set, get) => {
 
-  /* ── Socket events ── */
   socket.on("account:added",   () => get().fetchAccounts());
   socket.on("account:removed", () => get().fetchAccounts());
 
@@ -103,9 +91,11 @@ export const useStore = create((set, get) => {
       }
       pendingActions[result.userId].actions.push(result);
       clearTimeout(pendingActions[result.userId].timer);
+
+      // ✅ FIX 1: Tăng debounce 1500 → 3000ms
       pendingActions[result.userId].timer = setTimeout(() => {
         flushMember(result.userId, get());
-      }, 1500);
+      }, 3000);
     }
     get().addLog(result);
   });
@@ -114,32 +104,29 @@ export const useStore = create((set, get) => {
     const timer = get()._safetyTimer;
     if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
 
-    // Flush hết pending còn lại trước khi tính số
-    Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
+    // ✅ FIX 2: Delay 2s trước khi kết thúc, chờ action:result còn trên đường về
+    setTimeout(() => {
+      Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
 
-    // ✅ Dùng số đếm từ frontend, fallback về totalMembers từ backend
-    const processed = get()._processedCount || totalMembers;
+      const processed = get()._processedCount || totalMembers;
+      set({ running: false, _processedCount: 0 });
 
-    set({ running: false, _processedCount: 0 });
-
-    get().addToast({
-      type: "success",
-      message: `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
-      duration: 5000,
-    });
-    get().addLog({
-      action:    "system",
-      status:    "success",
-      message:   `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
-      timestamp: new Date().toISOString(),
-    });
+      get().addToast({
+        type: "success",
+        message: `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
+        duration: 5000,
+      });
+      get().addLog({
+        action:    "system",
+        status:    "success",
+        message:   `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
+        timestamp: new Date().toISOString(),
+      });
+    }, 2000);
   });
 
   return {
 
-    /* ══════════════════════════════════════════
-       TOAST
-    ══════════════════════════════════════════ */
     toasts: [],
 
     addToast: ({ type = "info", message, duration = 4000 }) => {
@@ -151,9 +138,6 @@ export const useStore = create((set, get) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
     },
 
-    /* ══════════════════════════════════════════
-       ACCOUNTS
-    ══════════════════════════════════════════ */
     accounts:           [],
     selectedAccountIds: [],
     _currentUid:        null,
@@ -249,9 +233,6 @@ export const useStore = create((set, get) => {
       }));
     },
 
-    /* ══════════════════════════════════════════
-       GROUP MEMBERS
-    ══════════════════════════════════════════ */
     groupLink:       "",
     members:         [],
     selectedMembers: [],
@@ -296,14 +277,12 @@ export const useStore = create((set, get) => {
       }));
     },
 
-    // ✅ Bỏ tích 1 member
     deselectMember: (userId) => {
       set((s) => ({
         selectedMembers: s.selectedMembers.filter(id => id !== userId),
       }));
     },
 
-    // ✅ Đếm số member đã xử lý xong ở frontend
     incrementProcessed: () => {
       set((s) => ({ _processedCount: s._processedCount + 1 }));
     },
@@ -336,9 +315,6 @@ export const useStore = create((set, get) => {
       }));
     },
 
-    /* ══════════════════════════════════════════
-       BATCH CONFIG
-    ══════════════════════════════════════════ */
     batchConfig: {
       doAddFriend:   true,
       doSendMessage: false,
@@ -382,9 +358,6 @@ export const useStore = create((set, get) => {
       }
     },
 
-    /* ══════════════════════════════════════════
-       BATCH RUN / STOP
-    ══════════════════════════════════════════ */
     running: false,
 
     runBatch: async () => {
@@ -422,7 +395,6 @@ export const useStore = create((set, get) => {
         return;
       }
 
-      // ✅ Reset bộ đếm frontend trước khi chạy
       set({ running: true, _processedCount: 0 });
       get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
@@ -469,9 +441,6 @@ export const useStore = create((set, get) => {
       });
     },
 
-    /* ══════════════════════════════════════════
-       LOGS
-    ══════════════════════════════════════════ */
     logs: [],
 
     addLog: (log) =>
