@@ -89,7 +89,7 @@ export const useStore = create((set, get) => {
     if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
 
     Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
-    set({ running: false, selectedMembers: [] });
+    set({ running: false });
     get().addToast({ type: "success", message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`, duration: 5000 });
     get().addLog({
       action:    "system",
@@ -265,6 +265,18 @@ export const useStore = create((set, get) => {
       set({
         selectedMembers: selectedMembers.length === allIds.length ? [] : allIds,
       });
+    },
+
+    selectMemberRange: (userIds) => {
+      set((s) => ({
+        selectedMembers: [...new Set([...s.selectedMembers, ...userIds])],
+      }));
+    },
+
+    clearMemberRange: (userIds) => {
+      set((s) => ({
+        selectedMembers: s.selectedMembers.filter(id => !userIds.includes(id)),
+      }));
     },
 
     updateMemberStatus: (userId, statusObj) => {

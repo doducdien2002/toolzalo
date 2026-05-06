@@ -41,6 +41,7 @@ export function GroupInteraction() {
     batchConfig, setBatchConfig, saveBatchConfig,
     running, runBatch, stopBatch,
     logs, selectedAccountIds,
+    selectMemberRange, clearMemberRange,
   } = useStore();
 
   const [activeTab, setActiveTab]           = useState("members");
@@ -165,6 +166,8 @@ export function GroupInteraction() {
             selectedMembers={selectedMembers}
             onToggle={toggleSelectMember}
             onToggleAll={toggleSelectAllMembers}
+            onSelectRange={selectMemberRange}
+            onClearRange={clearMemberRange}
             loading={loadingMembers}
             searchText={searchText}
             setSearchText={setSearchText}
@@ -207,7 +210,7 @@ export function GroupInteraction() {
 /* ══════════════════════════════════════════════════════════════════════════════
    MemberTable
 ══════════════════════════════════════════════════════════════════════════════ */
-function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading, searchText, setSearchText }) {
+function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelectRange, onClearRange, loading, searchText, setSearchText }) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
   const [toStt, setToStt]     = useState("");
@@ -236,13 +239,15 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
   const handleSelectRange = () => {
     const from = parseInt(fromStt), to = parseInt(toStt);
     if (isNaN(from) || isNaN(to) || from > to) return;
-    filtered.forEach(m => { if (m.stt >= from && m.stt <= to && !selectedMembers.includes(m.userId)) onToggle(m.userId); });
+    const ids = filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId);
+    onSelectRange(ids);
   };
 
   const handleClearRange = () => {
     const from = parseInt(fromStt), to = parseInt(toStt);
     if (isNaN(from) || isNaN(to) || from > to) return;
-    filtered.forEach(m => { if (m.stt >= from && m.stt <= to && selectedMembers.includes(m.userId)) onToggle(m.userId); });
+    const ids = filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId);
+    onClearRange(ids);
   };
 
   // Xử lý click hàng: shift+click để chọn range
