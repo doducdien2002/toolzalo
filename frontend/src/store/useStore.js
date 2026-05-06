@@ -11,7 +11,12 @@ import { db } from "../firebase";
 const BACKEND_URL = "https://toolzalo.onrender.com";
 const API         = `${BACKEND_URL}/api`;
 const socket      = io(BACKEND_URL);
-axios.defaults.withCredentials = true; // ✅ thêm dòng này
+axios.defaults.withCredentials = true;
+
+// Keepalive: ping mỗi 20s để Render không sleep
+setInterval(() => {
+  if (socket.connected) socket.emit("ping");
+}, 20000);
 
 /* ─────────────────────────────────────────────
    PENDING ACTIONS (flush helper)
@@ -79,6 +84,10 @@ export const useStore = create((set, get) => {
   });
 
   socket.on("batch:done", ({ totalMembers }) => {
+    // Clear safety timeout nếu batch:done về đúng hạn
+    const timer = get()._safetyTimer;
+    if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
+
     Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
     set({ running: false });
     get().addToast({ type: "success", message: `✅ Hoàn thành! Đã xử lý ${totalMembers} thành viên.`, duration: 5000 });
@@ -111,17 +120,13 @@ export const useStore = create((set, get) => {
     ══════════════════════════════════════════ */
     accounts:           [],
     selectedAccountIds: [],
-    _currentUid:        null, // lưu uid hiện tại để socket events dùng lại
+    _currentUid:        null,
+    _safetyTimer:       null,
 
-    // ── Đọc từ Firestore ──────────────────────
     fetchAccounts: async (uid) => {
-      // Cho phép gọi không tham số (socket events), dùng uid đã lưu
       const resolvedUid = uid ?? get()._currentUid;
       if (!resolvedUid) return;
-
-      // Ghi nhớ uid
       if (uid) set({ _currentUid: uid });
-
       try {
         const snap = await getDocs(
           collection(db, "users", resolvedUid, "accounts")
@@ -133,21 +138,17 @@ export const useStore = create((set, get) => {
       }
     },
 
-    // ── Thêm: gọi backend rồi lưu Firestore ──
     addAccount: async (uid, payload) => {
       if (!uid) {
         get().addToast({ type: "error", message: "❌ Chưa đăng nhập!" });
         return { success: false };
       }
       try {
-        // 1. Gọi backend tạo session Zalo
         const { data } = await axios.post(`${API}/accounts/add`, payload);
         if (!data.success) {
           get().addToast({ type: "error", message: `❌ ${data.error || "Thêm tài khoản thất bại"}` });
           return data;
         }
-
-        // 2. Lưu metadata vào Firestore
         const account = data.account ?? payload;
         await setDoc(
           doc(db, "users", uid, "accounts", account.accountId),
@@ -158,7 +159,6 @@ export const useStore = create((set, get) => {
             status: account.status ?? "Live",
           }
         );
-
         await get().fetchAccounts(uid);
         get().addToast({ type: "success", message: "✅ Thêm tài khoản thành công!" });
         return data;
@@ -168,16 +168,13 @@ export const useStore = create((set, get) => {
       }
     },
 
-    // ── Xóa: backend + Firestore ──────────────
     removeAccount: async (accountId) => {
       const uid = get()._currentUid;
       try {
         await axios.delete(`${API}/accounts/${accountId}`);
-
         if (uid) {
           await deleteDoc(doc(db, "users", uid, "accounts", accountId));
         }
-
         set((s) => ({
           accounts:           s.accounts.filter(a => a.accountId !== accountId),
           selectedAccountIds: s.selectedAccountIds.filter(id => id !== accountId),
@@ -188,15 +185,12 @@ export const useStore = create((set, get) => {
       }
     },
 
-    // ── Cập nhật local (socket upgrade) ───────
     updateAccount: (accountId, patch) => {
       set((s) => ({
         accounts: s.accounts.map(a =>
           a.accountId === accountId ? { ...a, ...patch } : a
         ),
       }));
-
-      // Đồng bộ lên Firestore
       const uid = get()._currentUid;
       if (uid) {
         setDoc(
@@ -207,7 +201,6 @@ export const useStore = create((set, get) => {
       }
     },
 
-    // ── Clear khi logout ──────────────────────
     setAccounts:           (accounts)           => set({ accounts }),
     setSelectedAccountIds: (selectedAccountIds) => set({ selectedAccountIds }),
 
@@ -371,14 +364,26 @@ export const useStore = create((set, get) => {
       set({ running: true });
       get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
+      // Safety timeout: tự tắt running sau 15 phút phòng socket chết / Render sleep
+      const safetyTimer = setTimeout(() => {
+        if (get().running) {
+          set({ running: false, _safetyTimer: null });
+          get().addToast({ type: "warning", message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng." });
+        }
+      }, 15 * 60 * 1000);
+      set({ _safetyTimer: safetyTimer });
+
       try {
         await axios.post(`${API}/messages/batch`, {
           accountIds: selectedAccountIds,
           members:    targets,
           ...batchConfig,
         });
+        // HTTP 200 chỉ có nghĩa backend đã nhận request
+        // running = true vẫn giữ, chờ socket "batch:done"
       } catch (err) {
-        set({ running: false });
+        clearTimeout(safetyTimer);
+        set({ running: false, _safetyTimer: null });
         get().addToast({ type: "error", message: `❌ Lỗi: ${err.message}` });
         get().addLog({
           action:    "system",
@@ -390,6 +395,9 @@ export const useStore = create((set, get) => {
     },
 
     stopBatch: () => {
+      const timer = get()._safetyTimer;
+      if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
+
       Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
       socket.emit("batch:stop");
       set({ running: false });

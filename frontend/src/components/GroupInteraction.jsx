@@ -118,7 +118,8 @@ export function GroupInteraction() {
           )}
         </div>
       </div>
- <ToastContainer /> 
+      <ToastContainer />
+
       {/* ── Tab Bar ── */}
       <div className={styles.tabs}>
         <button
@@ -205,6 +206,9 @@ export function GroupInteraction() {
    MemberTable
 ══════════════════════════════════════════════════════════════════════════════ */
 function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading, searchText, setSearchText }) {
+  // ── Shift+click range select ──
+  const lastClickedIndexRef = useRef(null);
+
   if (loading) return (
     <div className={styles.loadingWrap}>
       <div className={styles.spinner} />
@@ -237,6 +241,27 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
     } else {
       filteredIds.forEach((id) => { if (!selectedMembers.includes(id)) onToggle(id); });
     }
+    lastClickedIndexRef.current = null;
+  };
+
+  // Xử lý click hàng: shift+click để chọn range
+  const handleRowClick = (userId, index, e) => {
+    if (e.shiftKey && lastClickedIndexRef.current !== null) {
+      // Chọn tất cả từ lastClicked đến index hiện tại
+      const from = Math.min(lastClickedIndexRef.current, index);
+      const to   = Math.max(lastClickedIndexRef.current, index);
+      const rangeIds = filtered.slice(from, to + 1).map(m => m.userId);
+      // Xác định nên tick hay untick dựa vào trạng thái của ô đầu tiên trong range
+      const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
+      rangeIds.forEach(id => {
+        const isSelected = selectedMembers.includes(id);
+        if (shouldSelect && !isSelected) onToggle(id);
+        else if (!shouldSelect && isSelected) onToggle(id);
+      });
+    } else {
+      onToggle(userId);
+      lastClickedIndexRef.current = index;
+    }
   };
 
   return (
@@ -268,6 +293,12 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
             Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
           </div>
         )}
+        {/* Gợi ý shift+click */}
+        {filtered.length > 1 && (
+          <div style={{ fontSize: 11, color: "var(--text2)", marginTop: 4, opacity: 0.7 }}>
+            💡 Giữ <b>Shift</b> + click để chọn nhiều hàng liên tiếp
+          </div>
+        )}
       </div>
 
       <table className={styles.table}>
@@ -287,27 +318,31 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
           </tr>
         </thead>
         <tbody>
-          {filtered.map((m) => {
+          {filtered.map((m, idx) => {
             const sel = selectedMembers.includes(m.userId);
             return (
               <tr
                 key={m.userId || m.stt}
                 className={`${sel ? styles.rowSelected : ""} ${m.statusObj ? styles.rowDone : ""}`}
-                onClick={() => onToggle(m.userId)}
+                onClick={(e) => handleRowClick(m.userId, idx, e)}
+                style={{ userSelect: "none" }}
               >
                 <td onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" checked={sel} onChange={() => onToggle(m.userId)} />
+                  <input type="checkbox" checked={sel} onChange={() => {
+                    onToggle(m.userId);
+                    lastClickedIndexRef.current = idx;
+                  }} />
                 </td>
                 <td className={styles.mono}>{m.stt}</td>
                 <td>
                   {m.avatar
-                    ? <img 
-  src={m.avatar} 
-  alt="" 
-  className={styles.memberAvatar}
-  referrerPolicy="no-referrer"
-  onError={(e) => { e.target.style.display = "none"; }}
-/>
+                    ? <img
+                        src={m.avatar}
+                        alt=""
+                        className={styles.memberAvatar}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => { e.target.style.display = "none"; }}
+                      />
                     : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
                   }
                 </td>
@@ -317,7 +352,6 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
                 <td className={styles.mono}>{m.phone || "—"}</td>
                 <td>{roleLabel(m.role)}</td>
 
-                {/* ── Trạng thái: chỉ hiện sau khi xong hết tất cả hành động ── */}
                 <td className={styles.statusCell}>
                   {m.statusObj ? (
                     <span className={
@@ -607,6 +641,7 @@ function LogPanel({ logs }) {
     </div>
   );
 }
+
 /* ══════════════════════════════════════════════════════════════════════════════
    Toast
 ══════════════════════════════════════════════════════════════════════════════ */
