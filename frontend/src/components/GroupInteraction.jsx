@@ -325,6 +325,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
                 key={m.userId || m.stt}
                 className={`${sel ? styles.rowSelected : ""} ${m.statusObj ? styles.rowDone : ""}`}
                 onClick={(e) => handleRowClick(m.userId, idx, e)}
+                onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
                 style={{ userSelect: "none" }}
               >
                 <td onClick={(e) => e.stopPropagation()}>
