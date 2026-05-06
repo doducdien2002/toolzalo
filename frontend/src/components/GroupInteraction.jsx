@@ -202,46 +202,47 @@ export function GroupInteraction() {
   );
 }
 
+
+
 /* ══════════════════════════════════════════════════════════════════════════════
    MemberTable
 ══════════════════════════════════════════════════════════════════════════════ */
 function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading, searchText, setSearchText }) {
-  // ── Shift+click range select ──
   const lastClickedIndexRef = useRef(null);
+  const [fromStt, setFromStt] = useState("");
+  const [toStt, setToStt]     = useState("");
 
   if (loading) return (
-    <div className={styles.loadingWrap}>
-      <div className={styles.spinner} />
-      <span>Đang quét thành viên nhóm...</span>
-    </div>
+    <div className={styles.loadingWrap}><div className={styles.spinner} /><span>Đang quét thành viên nhóm...</span></div>
   );
-
   if (!members.length) return (
-    <div className={styles.emptyState}>
-      <div className={styles.emptyIcon}>👥</div>
-      <div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div>
-    </div>
+    <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div></div>
   );
 
   const filtered = members.filter((m) => {
     const q = (searchText || "").toLowerCase();
-    return (
-      m.name?.toLowerCase().includes(q) ||
-      m.phone?.includes(q)
-    );
+    return m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
 
-  const allFilteredSelected =
-    filtered.length > 0 && filtered.every((m) => selectedMembers.includes(m.userId));
+  const allFilteredSelected = filtered.length > 0 && filtered.every(m => selectedMembers.includes(m.userId));
 
   const handleToggleAll = () => {
-    const filteredIds = filtered.map((m) => m.userId);
-    if (allFilteredSelected) {
-      filteredIds.forEach((id) => { if (selectedMembers.includes(id)) onToggle(id); });
-    } else {
-      filteredIds.forEach((id) => { if (!selectedMembers.includes(id)) onToggle(id); });
-    }
+    const ids = filtered.map(m => m.userId);
+    if (allFilteredSelected) ids.forEach(id => { if (selectedMembers.includes(id)) onToggle(id); });
+    else ids.forEach(id => { if (!selectedMembers.includes(id)) onToggle(id); });
     lastClickedIndexRef.current = null;
+  };
+
+  const handleSelectRange = () => {
+    const from = parseInt(fromStt), to = parseInt(toStt);
+    if (isNaN(from) || isNaN(to) || from > to) return;
+    filtered.forEach(m => { if (m.stt >= from && m.stt <= to && !selectedMembers.includes(m.userId)) onToggle(m.userId); });
+  };
+
+  const handleClearRange = () => {
+    const from = parseInt(fromStt), to = parseInt(toStt);
+    if (isNaN(from) || isNaN(to) || from > to) return;
+    filtered.forEach(m => { if (m.stt >= from && m.stt <= to && selectedMembers.includes(m.userId)) onToggle(m.userId); });
   };
 
   // Xử lý click hàng: shift+click để chọn range
@@ -293,10 +294,25 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
             Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
           </div>
         )}
-        {/* Gợi ý shift+click */}
-        {filtered.length > 1 && (
-          <div style={{ fontSize: 11, color: "var(--text2)", marginTop: 4, opacity: 0.7 }}>
-            💡 Giữ <b>Shift</b> + click để chọn nhiều hàng liên tiếp
+        {/* Chọn theo STT */}
+        {members.length > 0 && (
+          <div style={{ display:"flex", alignItems:"center", gap:6, marginTop:8, flexWrap:"wrap" }}>
+            <span style={{ fontSize:12, color:"var(--text2)" }}>Chọn STT từ</span>
+            <input
+              type="number" min={1} value={fromStt}
+              onChange={e => setFromStt(e.target.value)}
+              placeholder="1"
+              style={{ width:60, padding:"3px 6px", borderRadius:4, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:12, outline:"none" }}
+            />
+            <span style={{ fontSize:12, color:"var(--text2)" }}>đến</span>
+            <input
+              type="number" min={1} value={toStt}
+              onChange={e => setToStt(e.target.value)}
+              placeholder="30"
+              style={{ width:60, padding:"3px 6px", borderRadius:4, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:12, outline:"none" }}
+            />
+            <button className="btn btn-primary btn-sm" onClick={handleSelectRange}>✓ Chọn</button>
+            <button className="btn btn-ghost btn-sm" onClick={handleClearRange}>✕ Bỏ</button>
           </div>
         )}
       </div>
@@ -325,7 +341,6 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, loading,
                 key={m.userId || m.stt}
                 className={`${sel ? styles.rowSelected : ""} ${m.statusObj ? styles.rowDone : ""}`}
                 onClick={(e) => handleRowClick(m.userId, idx, e)}
-                onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
                 style={{ userSelect: "none" }}
               >
                 <td onClick={(e) => e.stopPropagation()}>
