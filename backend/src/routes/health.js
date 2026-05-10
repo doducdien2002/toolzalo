@@ -1,12 +1,15 @@
-// Thêm route này vào app.js / server.js của backend
-// Đảm bảo zaloManager đã được khởi tạo trước khi dùng
+// routes/health.js
+import express from "express";
 
-// ✅ FIX 1: /api/health trả trạng thái restore thực tế
-// Frontend sẽ poll route này cho đến khi ready: true && accounts > 0
-app.get("/api/health", (req, res) => {
+const router = express.Router();
+
+router.get("/health", (req, res) => {
+  const zaloManager = req.app.get("zaloManager");
   res.json({
     ok:       true,
-    ready:    zaloManager._restoreDone,      // true khi _restoreAccounts() đã chạy xong
-    accounts: zaloManager.accounts.size,     // số tài khoản đã restore được
+    ready:    zaloManager?._restoreDone ?? false,
+    accounts: zaloManager?.accounts?.size ?? 0,
   });
 });
+
+export default router;
