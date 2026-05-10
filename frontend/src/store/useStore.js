@@ -4,7 +4,7 @@ import axios from "axios";
 import { io } from "socket.io-client";
 import {
   collection, getDocs, doc,
-  setDoc, deleteDoc
+  setDoc, deleteDoc, getDoc, arrayUnion,
 } from "firebase/firestore";
 import { db } from "../firebase";
 
@@ -29,27 +29,70 @@ const ACTION_LABEL = {
   sendImage:   "🖼 Gửi ảnh",
 };
 
-// ─── Xử lý 1 event action:result mới (backend gửi actions[] đầy đủ) ──────────
+// ── Helper: groupLink → Firestore-safe key ────────────────────────────────────
+function groupLinkToKey(link) {
+  return (link || "unknown").replace(/https?:\/\//g, "").replace(/[^a-zA-Z0-9]/g, "_");
+}
+
+// ── Lưu sentLog (userId + badges chi tiết) vào Firestore ─────────────────────
+async function saveSentToFirestore(uid, groupLink, userId, badges, accountName) {
+  if (!uid || !groupLink || !userId) return;
+  try {
+    const key = groupLinkToKey(groupLink);
+    const ref = doc(db, "users", uid, "sentLog", key);
+    await setDoc(ref, {
+      groupLink,
+      updatedAt: new Date().toISOString(),
+      userIds: arrayUnion(userId),
+      [`users.${userId}`]: {
+        badges:      badges || [],
+        accountName: accountName || "",
+        sentAt:      new Date().toISOString(),
+      },
+    }, { merge: true });
+  } catch (err) {
+    console.error("[saveSentToFirestore] lỗi:", err.message);
+  }
+}
+
+// ── Load sentLog từ Firestore → { ids: Set, details: { [userId]: {...} } } ────
+async function loadSentFromFirestore(uid, groupLink) {
+  if (!uid || !groupLink) return { ids: new Set(), details: {} };
+  try {
+    const key  = groupLinkToKey(groupLink);
+    const ref  = doc(db, "users", uid, "sentLog", key);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const data    = snap.data();
+      const ids     = new Set(data.userIds || []);
+      const details = data.users || {};
+      return { ids, details };
+    }
+  } catch (err) {
+    console.error("[loadSentFromFirestore] lỗi:", err.message);
+  }
+  return { ids: new Set(), details: {} };
+}
+
+// ─── Xử lý 1 event action:result ─────────────────────────────────────────────
 function handleActionResult(result, store) {
   const { userId, accountName, status, actions = [] } = result;
   if (!userId) return;
 
-  // Kiểm tra lỗi auth trong bất kỳ hành động nào
   actions.forEach(a => {
     if (!a.success) {
       const msg = (a.message || "").toLowerCase();
       const isAuthError = AUTH_KEYWORDS.some(k => msg.includes(k));
       if (isAuthError) {
         store.addToast({
-          type: "error",
-          message: `🔑 Tài khoản "${accountName}" hết phiên — vui lòng đăng nhập lại!`,
+          type:     "error",
+          message:  `🔑 Tài khoản "${accountName}" hết phiên — vui lòng đăng nhập lại!`,
           duration: 8000,
         });
       }
     }
   });
 
-  // Tạo label hiển thị từng badge cho cột TRẠNG THÁI
   const badges = actions.map(a => ({
     action:  a.action,
     label:   ACTION_LABEL[a.action] || a.action,
@@ -58,14 +101,19 @@ function handleActionResult(result, store) {
     icon:    a.success ? "✓" : "✗",
   }));
 
-  store.updateMemberStatus(userId, {
-    status,
-    badges,
-    accountName,
-  });
-
+  store.updateMemberStatus(userId, { status, badges, accountName });
   store.deselectMember(userId);
   store.incrementProcessed();
+
+  // ✅ Lưu ngay vào Firestore nếu có ít nhất 1 action thành công
+  const hasSuccess = actions.some(a => a.success);
+  if (hasSuccess) {
+    const { _currentUid, groupLink } = store;
+    const successBadges = badges.filter(b => b.success);
+    store.addSentUserIds([userId]);
+    store.setSentDetails(userId, { badges: successBadges, accountName });
+    saveSentToFirestore(_currentUid, groupLink, userId, successBadges, accountName);
+  }
 }
 
 export const useStore = create((set, get) => {
@@ -98,22 +146,38 @@ export const useStore = create((set, get) => {
     get().addLog(result);
   });
 
-  // ✅ FIX 3: Capture _processedCount NGAY trước setTimeout, tránh race condition
+  // ✅ Scheduler done → chỉ cập nhật store (Firestore đã lưu từng người qua action:result)
+  socket.on("scheduler:done", (data) => {
+    if (data.sentUserIds?.length) {
+      set(s => ({ sentUserIds: new Set([...s.sentUserIds, ...data.sentUserIds]) }));
+    }
+    get().addToast({
+      type:    "success",
+      message: `✅ Lịch "${data.name}" chạy xong: ${data.successCount || 0} thành công`,
+      duration: 5000,
+    });
+  });
+
+  socket.on("scheduler:error", (data) => {
+    get().addToast({
+      type:    "error",
+      message: `❌ Lịch "${data.name}" lỗi: ${data.error}`,
+      duration: 6000,
+    });
+  });
+
   socket.on("batch:done", ({ totalMembers }) => {
-    // Dừng keep-alive
     const keepAlive = get()._keepAlive;
     if (keepAlive) { clearInterval(keepAlive); set({ _keepAlive: null }); }
 
     const timer = get()._safetyTimer;
     if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
 
-    // ✅ Capture processed COUNT NGAY TẠI ĐÂY trước khi setTimeout chạy
     const processed = get()._processedCount;
 
     setTimeout(() => {
       set({ running: false, _processedCount: 0 });
 
-      // ✅ Cảnh báo nếu xử lý ít hơn dự kiến (server bị gián đoạn)
       const isIncomplete = totalMembers > 0 && processed < totalMembers;
 
       get().addToast({
@@ -132,6 +196,8 @@ export const useStore = create((set, get) => {
           : `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
         timestamp: new Date().toISOString(),
       });
+
+      // ✅ KHÔNG lưu Firestore ở đây — đã lưu từng người ngay trong action:result rồi
     }, 500);
   });
 
@@ -147,6 +213,23 @@ export const useStore = create((set, get) => {
     removeToast: (id) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
     },
+
+    // ── Sent tracking ─────────────────────────────────────────────────────────
+    sentUserIds: new Set(),
+    // Chi tiết badges cho từng userId đã gửi (để hiển thị khi quét lại)
+    sentDetails: {},
+
+    addSentUserIds: (ids) => {
+      set(s => ({ sentUserIds: new Set([...s.sentUserIds, ...ids]) }));
+    },
+
+    setSentDetails: (userId, detail) => {
+      set(s => ({
+        sentDetails: { ...s.sentDetails, [userId]: detail },
+      }));
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
 
     accounts:           [],
     selectedAccountIds: [],
@@ -252,7 +335,7 @@ export const useStore = create((set, get) => {
     setGroupLink: (v) => set({ groupLink: v }),
 
     fetchMembers: async () => {
-      const { selectedAccountIds, groupLink } = get();
+      const { selectedAccountIds, groupLink, _currentUid } = get();
       if (!selectedAccountIds.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn tài khoản trước!" });
         return;
@@ -261,7 +344,7 @@ export const useStore = create((set, get) => {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng nhập link nhóm!" });
         return;
       }
-      set({ loadingMembers: true, members: [], selectedMembers: [] });
+      set({ loadingMembers: true, members: [], selectedMembers: [], sentUserIds: new Set(), sentDetails: {} });
       try {
         const { data } = await axios.post(`${API}/groups/members`, {
           accountId: selectedAccountIds[0],
@@ -270,6 +353,17 @@ export const useStore = create((set, get) => {
         if (data.success) {
           set({ members: data.members });
           get().addToast({ type: "success", message: `✅ Quét được ${data.members.length} thành viên` });
+
+          // ✅ Load sentLog từ Firestore — có cả chi tiết badges
+          const { ids: sentSet, details: sentDetails } = await loadSentFromFirestore(_currentUid, groupLink);
+          if (sentSet.size > 0) {
+            set({ sentUserIds: sentSet, sentDetails });
+            get().addToast({
+              type:    "info",
+              message: `📬 ${sentSet.size} thành viên đã được nhắn tin trước đó`,
+              duration: 4000,
+            });
+          }
         } else {
           get().addToast({ type: "error", message: `❌ ${data.error || "Quét thành viên thất bại"}` });
         }
@@ -406,19 +500,13 @@ export const useStore = create((set, get) => {
         return;
       }
 
-      // ✅ FIX 1+2: Poll /health thực sự cho đến khi ready: true + accounts > 0
-      // Render free tier: process mới → _restoreAccounts() chạy lại → cần chờ thực sự
       get().addToast({ type: "info", message: "⏳ Đang chờ server khởi động & restore tài khoản...", duration: 10000 });
 
       let serverReady = false;
-      for (let i = 0; i < 40; i++) {          // tối đa 40 × 2s = 80s
+      for (let i = 0; i < 40; i++) {
         try {
           const { data } = await axios.get(`${API}/health`, { timeout: 5000 });
-          console.log(`[runBatch] Poll ${i + 1}/40 — ready=${data.ready}, accounts=${data.accounts}`);
-          if (data.ready && data.accounts > 0) {
-            serverReady = true;
-            break;
-          }
+          if (data.ready && data.accounts > 0) { serverReady = true; break; }
         } catch (err) {
           console.warn(`[runBatch] Poll ${i + 1}/40 lỗi:`, err.message);
         }
@@ -439,14 +527,12 @@ export const useStore = create((set, get) => {
       set({ running: true, _processedCount: 0 });
       get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
-      // ✅ Keep-alive ping mỗi 25s để Render không sleep giữa chừng
       const keepAlive = setInterval(async () => {
         if (!get().running) { clearInterval(keepAlive); return; }
         try { await axios.get(`${API}/health`, { timeout: 5000 }); } catch (_) {}
       }, 25000);
       set({ _keepAlive: keepAlive });
 
-      // ✅ Safety timer 15 phút
       const safetyTimer = setTimeout(() => {
         if (get().running) {
           const keepAlive = get()._keepAlive;
@@ -463,8 +549,6 @@ export const useStore = create((set, get) => {
           members:    targets,
           ...batchConfig,
         });
-        // HTTP 200 trả về ngay — batch vẫn đang chạy async ở backend
-        // Kết quả thực sự đến qua socket events: action:result + batch:done
       } catch (err) {
         clearTimeout(safetyTimer);
         clearInterval(get()._keepAlive);

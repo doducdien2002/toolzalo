@@ -11,39 +11,70 @@ function roleLabel(role) {
   return <span className="tag-role-2">Thành viên</span>;
 }
 
-// ✅ Render cột TRẠNG THÁI — mỗi hành động 1 badge riêng, hover hiện chi tiết lỗi
-function StatusCell({ statusObj }) {
-  if (!statusObj) return <span className={styles.pending}>—</span>;
+// ✅ sentDetail = { badges, accountName } từ Firestore (load khi quét lại)
+function StatusCell({ statusObj, isSent, sentDetail }) {
+  // 1. Ưu tiên trạng thái realtime trong phiên hiện tại
+  if (statusObj) {
+    const { badges = [], status } = statusObj;
+    if (badges.length > 0) {
+      return (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
+          {badges.map((b, i) => (
+            <span
+              key={i}
+              className={b.success ? "badge badge-green" : "badge badge-red"}
+              title={b.message}
+              style={{ cursor: "default", whiteSpace: "nowrap" }}
+            >
+              {b.label} {b.icon}
+            </span>
+          ))}
+        </div>
+      );
+    }
+    return (
+      <span className={
+        status === "success" ? "badge badge-green" :
+        status === "error"   ? "badge badge-red"   :
+        "badge badge-yellow"
+      }>
+        {statusObj.label}
+      </span>
+    );
+  }
 
-  const { badges = [], status } = statusObj;
-
-  if (badges.length > 0) {
+  // 2. Hiển thị badges chi tiết từ Firestore nếu có (khi quét lại)
+  if (isSent && sentDetail?.badges?.length > 0) {
     return (
       <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
-        {badges.map((b, i) => (
+        {sentDetail.badges.map((b, i) => (
           <span
             key={i}
-            className={b.success ? "badge badge-green" : "badge badge-red"}
-            title={b.message}
-            style={{ cursor: "default", whiteSpace: "nowrap" }}
+            className="badge badge-green"
+            title={`${b.message || "Thành công"}${sentDetail.accountName ? ` — ${sentDetail.accountName}` : ""}`}
+            style={{ cursor: "default", whiteSpace: "nowrap", opacity: 0.85 }}
           >
-            {b.label} {b.icon}
+            {b.label} ✓
           </span>
         ))}
       </div>
     );
   }
 
-  // Fallback format cũ
-  return (
-    <span className={
-      status === "success" ? "badge badge-green" :
-      status === "error"   ? "badge badge-red"   :
-      "badge badge-yellow"
-    }>
-      {statusObj.label}
-    </span>
-  );
+  // 3. Fallback: chỉ biết đã gửi nhưng không có chi tiết
+  if (isSent) {
+    return (
+      <span
+        className="badge badge-green"
+        style={{ opacity: 0.75, fontSize: 11 }}
+        title="Đã được nhắn tin trước đó"
+      >
+        📬 Đã nhắn tin
+      </span>
+    );
+  }
+
+  return <span className={styles.pending}>—</span>;
 }
 
 function useCountdown(running, delayMin, delayMax) {
@@ -77,6 +108,7 @@ export function GroupInteraction() {
     running, runBatch, stopBatch,
     logs, selectedAccountIds,
     selectMemberRange, clearMemberRange,
+    sentUserIds, sentDetails,
   } = useStore();
 
   const [activeTab, setActiveTab]         = useState("members");
@@ -131,6 +163,11 @@ export function GroupInteraction() {
         <div className={styles.stats}>
           <div className={styles.statChip}>🔵 Bôi đen: <b>{selectedMembers.length}</b></div>
           <div className={styles.statChip}>👥 Tổng: <b>{members.length}</b></div>
+          {sentUserIds.size > 0 && (
+            <div className={styles.statChip} style={{color:"#10b981"}}>
+              📬 Đã nhắn: <b>{sentUserIds.size}</b>
+            </div>
+          )}
           {running && countdown > 0 && (
             <div className={styles.countdown}>⏱ <b>{countdown}s</b></div>
           )}
@@ -206,6 +243,8 @@ export function GroupInteraction() {
             loading={loadingMembers}
             searchText={searchText}
             setSearchText={setSearchText}
+            sentUserIds={sentUserIds}
+            sentDetails={sentDetails}
           />
         )}
         {activeTab === "logs" && <LogPanel logs={logs} />}
@@ -242,7 +281,7 @@ export function GroupInteraction() {
 /* ══════════════════════════════════════════════════════════════════════════════
    MemberTable
 ══════════════════════════════════════════════════════════════════════════════ */
-function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelectRange, onClearRange, loading, searchText, setSearchText }) {
+function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelectRange, onClearRange, loading, searchText, setSearchText, sentUserIds, sentDetails }) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
   const [toStt, setToStt]     = useState("");
@@ -297,6 +336,8 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
     }
   };
 
+  const sentCount = filtered.filter(m => sentUserIds?.has(m.userId)).length;
+
   return (
     <div className={styles.tableWrap}>
       <div style={{ padding:"8px 12px", borderBottom:"1px solid var(--border)", background:"var(--bg)" }}>
@@ -307,11 +348,18 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
           onChange={(e) => setSearchText(e.target.value)}
           style={{ width:"100%", padding:"6px 10px", borderRadius:6, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:13, outline:"none", boxSizing:"border-box" }}
         />
-        {searchText && (
-          <div style={{ fontSize:11, color:"var(--text2)", marginTop:4 }}>
-            Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
-          </div>
-        )}
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginTop:4, flexWrap:"wrap", gap:4 }}>
+          {searchText && (
+            <div style={{ fontSize:11, color:"var(--text2)" }}>
+              Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
+            </div>
+          )}
+          {sentCount > 0 && (
+            <div style={{ fontSize:11, color:"#10b981" }}>
+              📬 <b>{sentCount}</b> người đã được nhắn tin
+            </div>
+          )}
+        </div>
         {members.length > 0 && (
           <div style={{ display:"flex", alignItems:"center", gap:6, marginTop:8, flexWrap:"wrap" }}>
             <span style={{ fontSize:12, color:"var(--text2)" }}>Chọn STT từ</span>
@@ -342,11 +390,13 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
         </thead>
         <tbody>
           {filtered.map((m, idx) => {
-            const sel = selectedMembers.includes(m.userId);
+            const sel        = selectedMembers.includes(m.userId);
+            const isSent     = sentUserIds?.has(m.userId);
+            const sentDetail = sentDetails?.[m.userId] || null;
             return (
               <tr
                 key={m.userId || m.stt}
-                className={`${sel ? styles.rowSelected : ""} ${m.statusObj ? styles.rowDone : ""}`}
+                className={`${sel ? styles.rowSelected : ""} ${(m.statusObj || isSent) ? styles.rowDone : ""}`}
                 onClick={(e) => handleRowClick(m.userId, idx, e)}
                 style={{ userSelect:"none" }}
               >
@@ -368,9 +418,9 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
                 <td className={styles.mono}>{m.dob || "—"}</td>
                 <td className={styles.mono}>{m.phone || "—"}</td>
                 <td>{roleLabel(m.role)}</td>
-                {/* ✅ Mỗi hành động 1 badge — hover để xem chi tiết lỗi */}
                 <td className={styles.statusCell}>
-                  <StatusCell statusObj={m.statusObj} />
+                  {/* ✅ Truyền thêm sentDetail để hiển thị badges chi tiết khi quét lại */}
+                  <StatusCell statusObj={m.statusObj} isSent={isSent} sentDetail={sentDetail} />
                 </td>
               </tr>
             );
@@ -522,7 +572,7 @@ function ConfigPanel({ config, onChange }) {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
-   LogPanel — hỗ trợ cả format mới (actions[]) và format cũ
+   LogPanel
 ══════════════════════════════════════════════════════════════════════════════ */
 const ACTION_BADGE = {
   addFriend:   <span className="badge badge-blue">🤝 Kết bạn</span>,
@@ -532,7 +582,6 @@ const ACTION_BADGE = {
 };
 
 function LogRow({ log, i }) {
-  // ✅ Format mới: 1 log/member, có actions[]
   if (Array.isArray(log.actions) && log.actions.length > 0) {
     return (
       <tr key={i}>
@@ -570,7 +619,6 @@ function LogRow({ log, i }) {
     );
   }
 
-  // Format cũ: 1 log/hành động đơn lẻ
   return (
     <tr key={i}>
       <td className={styles.mono} style={{fontSize:10}}>

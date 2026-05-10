@@ -5,7 +5,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
-
+// Thêm vào đầu file, sau các import khác
+import { adminDb } from "../firebaseAdmin.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir   = path.resolve(__dirname, "../../");
 
@@ -211,7 +212,7 @@ export class ZaloManager {
 
   async getGroupMembers(accountId, groupLink) {
     const api = this.getApi(accountId);
-    if (!api) return { success: false, error: "Account not found" };
+    if (!api) return { success: false, error: "Vui Lòng Đăng Nhập Lại" };
     try {
       const firstPage   = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
       let allMembers    = firstPage?.currentMems || [];
@@ -306,7 +307,7 @@ export class ZaloManager {
 
   async sendImages(accountId, userId, memberName, imageSources = []) {
     const api = this.getApi(accountId);
-    if (!api) return { success: false, action: "sendImage", error: "Account not found" };
+    if (!api) return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
     if (!imageSources.length) return { success: true, action: "sendImage", skipped: true };
 
     const delay    = (ms) => new Promise(r => setTimeout(r, ms));

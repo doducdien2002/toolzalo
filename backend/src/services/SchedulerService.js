@@ -1,3 +1,5 @@
+process.env.TZ = "Asia/Ho_Chi_Minh";
+
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -5,7 +7,6 @@ import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const JOBS_FILE = path.resolve(__dirname, "../../scheduler_jobs.json");
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
 const sleep  = (ms) => new Promise((r) => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
@@ -58,17 +59,24 @@ function unitToMs(unit) {
   }
 }
 
-// ── SchedulerService ─────────────────────────────────────────────────────────
 export class SchedulerService {
   constructor(io, zaloManager) {
     this.io          = io;
     this.zaloManager = zaloManager;
     this.timers      = new Map();
     this.jobs        = loadJobs();
-    this._rescheduleAll();
-  }
 
-  // ── PUBLIC API ──────────────────────────────────────────────────────────────
+    console.log(`[Scheduler] 🕐 Server time: ${new Date().toLocaleString("vi-VN")}`);
+
+    (async () => {
+      if (!this.zaloManager._restoreDone && this.zaloManager._restorePromise) {
+        console.log("[Scheduler] ⏳ Chờ ZaloManager restore...");
+        await this.zaloManager._restorePromise;
+        console.log(`[Scheduler] ✅ Restore xong, bắt đầu schedule ${this.jobs.length} jobs`);
+      }
+      this._rescheduleAll();
+    })();
+  }
 
   getJobs(uid) {
     return this.jobs.filter((j) => j.uid === uid);
@@ -76,29 +84,39 @@ export class SchedulerService {
 
   createJob(uid, jobData) {
     const job = {
-      id:            crypto.randomUUID(),
+      id:                crypto.randomUUID(),
       uid,
-      name:          jobData.name || "Lịch không tên",
-      scheduleType:  jobData.scheduleType,
-      runAt:         jobData.runAt        || null,
-      intervalValue: jobData.intervalValue || 24,
-      intervalUnit:  jobData.intervalUnit  || "hours",
-      dailyTime:     jobData.dailyTime     || "08:00",
-      accountIds:    jobData.accountIds,
-      members:       jobData.members,
-      batchConfig:   jobData.batchConfig,
-      status:        "active",
-      createdAt:     new Date().toISOString(),
-      lastRunAt:     null,
-      nextRunAt:     null,
-      runCount:      0,
-      lastResult:    null, // ✅ lưu kết quả lần chạy gần nhất
+      name:              jobData.name || "Lịch không tên",
+      scheduleType:      jobData.scheduleType,
+      runAt:             jobData.runAt         || null,
+      intervalValue:     jobData.intervalValue || 24,
+      intervalUnit:      jobData.intervalUnit  || "hours",
+      dailyTime:         jobData.dailyTime     || "08:00",
+      accountIds:        jobData.accountIds,
+      members:           jobData.members,
+      batchConfig:       jobData.batchConfig,
+      perAccountPerDay:  jobData.perAccountPerDay || 40, // ✅ số tin mỗi acc mỗi ngày
+      memberOffset:      0,                              // ✅ đã gửi tới đâu
+      status:            "active",
+      createdAt:         new Date().toISOString(),
+      lastRunAt:         null,
+      nextRunAt:         null,
+      runCount:          0,
+      lastResult:        null,
+      history:           [],
     };
 
-    job.nextRunAt = new Date(nextRunTime(job) || Date.now()).toISOString();
+    const next = nextRunTime(job);
+    if (job.scheduleType === "once" && !next) {
+      throw new Error("Thời gian lên lịch đã qua, vui lòng chọn thời gian trong tương lai.");
+    }
+
+    job.nextRunAt = new Date(next || Date.now()).toISOString();
     this.jobs.push(job);
     saveJobs(this.jobs);
     this._schedule(job);
+
+    console.log(`[Scheduler] ✅ Tạo job "${job.name}" — chạy lúc ${new Date(job.nextRunAt).toLocaleString("vi-VN")}`);
     return job;
   }
 
@@ -130,8 +148,6 @@ export class SchedulerService {
     return true;
   }
 
-  // ── INTERNAL ────────────────────────────────────────────────────────────────
-
   _rescheduleAll() {
     for (const job of this.jobs) {
       if (job.status === "active") this._schedule(job);
@@ -155,14 +171,35 @@ export class SchedulerService {
     }
 
     const delay = Math.max(next - Date.now(), 0);
-    console.log(`[Scheduler] Job "${job.name}" sẽ chạy sau ${Math.round(delay / 1000)}s`);
+    const nextStr = new Date(next).toLocaleString("vi-VN");
+    console.log(`[Scheduler] Job "${job.name}" sẽ chạy lúc ${nextStr} (sau ${Math.round(delay / 1000)}s)`);
 
     const timer = setTimeout(() => this._runJob(job), delay);
     this.timers.set(job.id, timer);
   }
 
   async _runJob(job) {
-    console.log(`[Scheduler] ▶ Chạy job "${job.name}" (${job.id})`);
+    if (!this.zaloManager._restoreDone && this.zaloManager._restorePromise) {
+      console.log(`[Scheduler] ⏳ Job "${job.name}" chờ restore...`);
+      await this.zaloManager._restorePromise;
+    }
+
+    if (this.zaloManager.accounts.size === 0) {
+      console.error(`[Scheduler] ❌ Job "${job.name}" bị bỏ qua — không có tài khoản nào khả dụng`);
+      const historyEntry = { error: "Không có tài khoản nào khả dụng", runAt: new Date().toISOString() };
+      job.lastResult = historyEntry;
+      job.history    = [...(job.history || []), historyEntry].slice(-20);
+      job.status     = job.scheduleType === "once" ? "done" : "active";
+      if (job.status === "active") {
+        job.nextRunAt = new Date(nextRunTime(job) || Date.now()).toISOString();
+        this._schedule(job);
+      }
+      saveJobs(this.jobs);
+      this.io.emit("scheduler:error", { jobId: job.id, name: job.name, error: historyEntry.error });
+      return;
+    }
+
+    console.log(`[Scheduler] ▶ Chạy job "${job.name}" (${job.id}) lúc ${new Date().toLocaleString("vi-VN")}`);
 
     job.lastRunAt = new Date().toISOString();
     job.runCount  = (job.runCount || 0) + 1;
@@ -173,11 +210,19 @@ export class SchedulerService {
 
     let successCount = 0;
     let failCount    = 0;
+    const errors     = [];
 
     try {
       const { accountIds, members, batchConfig = {} } = job;
 
-      // ✅ Dùng đúng field names từ useStore.batchConfig
+      const validAccountIds = accountIds.filter(id => this.zaloManager.getApi(id) !== null);
+      if (validAccountIds.length === 0) {
+        throw new Error("Tất cả tài khoản trong lịch đã hết phiên đăng nhập. Vui lòng đăng nhập lại.");
+      }
+      if (validAccountIds.length < accountIds.length) {
+        console.warn(`[Scheduler] ⚠️ ${accountIds.length - validAccountIds.length} tài khoản không hợp lệ, bỏ qua`);
+      }
+
       const {
         doAddFriend   = false,
         doSendMessage = false,
@@ -190,50 +235,114 @@ export class SchedulerService {
         skipLeaders   = true,
       } = batchConfig;
 
-      console.log(`[Scheduler] doAddFriend=${doAddFriend} | doSendMessage=${doSendMessage} | members=${members.length}`);
-
-      // ✅ Lọc trưởng/phó nhóm nếu cần
-      let targets = members;
+      // ✅ Lọc leaders nếu cần (áp dụng 1 lần, giữ index ổn định)
+      let allTargets = members;
       if (skipLeaders) {
-        targets = members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
+        allTargets = members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
       }
 
-      for (let i = 0; i < targets.length; i++) {
-        const member = targets[i];
-        const accId  = accountIds[i % accountIds.length];
+      const perAcc     = job.perAccountPerDay || 40;
+      const perDay     = perAcc * validAccountIds.length; // VD: 40 * 3 = 120
+      const offset     = job.memberOffset || 0;
+
+      // ✅ Lấy slice hôm nay từ offset
+      const todayTargets = allTargets.slice(offset, offset + perDay);
+
+      if (todayTargets.length === 0) {
+        console.log(`[Scheduler] ✅ Job "${job.name}" đã gửi hết danh sách (${allTargets.length} người)`);
+        job.status = "done";
+        saveJobs(this.jobs);
+        this.io.emit("scheduler:done", {
+          jobId:   job.id,
+          name:    job.name,
+          message: "Đã gửi hết toàn bộ danh sách",
+        });
+        return;
+      }
+
+      console.log(`[Scheduler] 📨 Gửi người thứ ${offset + 1} → ${offset + todayTargets.length} (${todayTargets.length} người, ${validAccountIds.length} acc)`);
+
+      // ✅ Phân phối: mỗi acc gửi đúng perAcc người liên tiếp
+      for (let i = 0; i < todayTargets.length; i++) {
+        const member = todayTargets[i];
+        const accIdx = Math.floor(i / perAcc) % validAccountIds.length;
+        const accId  = validAccountIds[accIdx];
 
         try {
           if (doAddFriend) {
             await this.zaloManager.addFriend(accId, member.userId, member.name, friendMsg);
             await sleep(random(delayMin, delayMax) * 1000);
           }
-
           if (doSendMessage && messageText) {
             await this.zaloManager.sendMessage(accId, member.userId, member.name, messageText);
             await sleep(random(delayMin, delayMax) * 1000);
           }
-
           if (doSendImage && imageSources.length > 0) {
             await this.zaloManager.sendImages(accId, member.userId, member.name, imageSources);
             await sleep(random(delayMin, delayMax) * 1000);
           }
-
           successCount++;
-          console.log(`[Scheduler] ✅ ${member.name || member.userId}`);
+          console.log(`[Scheduler] ✅ [acc${accIdx + 1}] ${member.name || member.userId}`);
         } catch (err) {
           failCount++;
+          errors.push({ name: member.name || member.userId, error: err.message });
           console.warn(`[Scheduler] ❌ ${member.name || member.userId}: ${err.message}`);
         }
       }
 
-      job.lastResult = { successCount, failCount, total: targets.length, runAt: job.lastRunAt };
-      job.status = job.scheduleType === "once" ? "done" : "active";
-      this.io.emit("scheduler:done", { jobId: job.id, name: job.name, runCount: job.runCount, successCount, failCount });
+      // ✅ Cập nhật offset cho ngày hôm sau
+      const newOffset = offset + todayTargets.length;
+      job.memberOffset = newOffset;
+
+      // ✅ Danh sách userId gửi thành công để emit về frontend lưu Firestore
+      const sentUserIds = todayTargets
+        .filter(m => !errors.find(e => e.name === (m.name || m.userId)))
+        .map(m => m.userId);
+
+      const historyEntry = {
+        runAt:        job.lastRunAt,
+        successCount,
+        failCount,
+        total:        todayTargets.length,
+        offset:       `${offset} → ${newOffset}`,
+        errors:       errors.slice(0, 10),
+      };
+      job.lastResult = historyEntry;
+      job.history    = [...(job.history || []), historyEntry].slice(-20);
+
+      // ✅ Đánh done nếu đã gửi hết
+      if (newOffset >= allTargets.length) {
+        job.status = "done";
+        console.log(`[Scheduler] 🎉 Job "${job.name}" đã hoàn tất toàn bộ ${allTargets.length} người`);
+        this.io.emit("scheduler:done", {
+          jobId:        job.id,
+          name:         job.name,
+          runCount:     job.runCount,
+          successCount,
+          failCount,
+          sentUserIds,
+          message:      `Đã gửi hết ${allTargets.length} người`,
+        });
+      } else {
+        job.status = "active";
+        this.io.emit("scheduler:done", {
+          jobId:        job.id,
+          name:         job.name,
+          runCount:     job.runCount,
+          successCount,
+          failCount,
+          sentUserIds,
+          memberOffset: newOffset,
+          totalMembers: allTargets.length,
+        });
+      }
 
     } catch (err) {
       console.error(`[Scheduler] Lỗi job "${job.name}":`, err.message);
-      job.lastResult = { error: err.message, runAt: job.lastRunAt };
-      job.status = "active";
+      const historyEntry = { runAt: job.lastRunAt, error: err.message };
+      job.lastResult = historyEntry;
+      job.history    = [...(job.history || []), historyEntry].slice(-20);
+      job.status     = "active";
       this.io.emit("scheduler:error", { jobId: job.id, name: job.name, error: err.message });
     }
 

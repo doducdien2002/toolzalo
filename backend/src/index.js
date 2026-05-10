@@ -18,7 +18,7 @@ import { QrLoginService } from "./services/QrLoginService.js";
 import { SchedulerService } from "./services/SchedulerService.js";
 import healthRouter from "./routes/health.js";
 dotenv.config();
-
+process.env.TZ = "Asia/Ho_Chi_Minh";
 const __dirname        = path.dirname(fileURLToPath(import.meta.url));
 const USER_CONFIGS_DIR = path.resolve(__dirname, "../../user_configs");
 if (!fs.existsSync(USER_CONFIGS_DIR)) fs.mkdirSync(USER_CONFIGS_DIR, { recursive: true });
