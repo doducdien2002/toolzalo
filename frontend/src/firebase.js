@@ -5,14 +5,15 @@ import { getFirestore } from "firebase/firestore";
 // ⚠️ Thay bằng config Firebase project của bạn
 // Firebase Console → Project Settings → Your apps → SDK setup
 const firebaseConfig = {
-  apiKey: "AIzaSyCXpY8W87hBywWzW4sCOyjASDCTIHEU5KQ",
-  authDomain: "toolzalo.firebaseapp.com",
-  projectId: "toolzalo",
-  storageBucket: "toolzalo.firebasestorage.app",
-  messagingSenderId: "13921214521",
-  appId: "1:13921214521:web:96ae82548618b6e4a82de8",
-  measurementId: "G-HW126L6MQ9"
+  apiKey: "AIzaSyCigEK4XzlOPXusqyuQC3cUrzAH4PWbfD4",
+  authDomain: "toolzalo2026.firebaseapp.com",
+  projectId: "toolzalo2026",
+  storageBucket: "toolzalo2026.firebasestorage.app",
+  messagingSenderId: "817291240368",
+  appId: "1:817291240368:web:b11082a84baa9ca53a6c75",
+  measurementId: "G-J1QS0PCWG5"
 };
+
 const app = initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
