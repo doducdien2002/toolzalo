@@ -48,7 +48,13 @@ app.set("qrLoginService",   qrLoginService);
 app.set("schedulerService", schedulerService);
 
 app.get("/health", (req, res) => res.json({ status: "ok" }));
-
+app.get("/api/health", (req, res) => {
+  res.json({
+    ok:       true,
+    ready:    zaloManager._restoreDone,
+    accounts: zaloManager.accounts.size,
+  });
+});
 app.use("/api/accounts",  accountRoutes);
 app.use("/api/groups",    groupRoutes);
 app.use("/api/messages",  messageRoutes);
