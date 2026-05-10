@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import styles from "./MessageByPhone.module.css";
 import { ConfigModal } from "./ConfigModal";
+import { useStore } from "../store/useStore";
 
 const DEFAULT_FORM = {
   doAddFriend:   false,
@@ -20,15 +21,16 @@ const DEFAULT_FORM = {
 };
 
 export function MessageByPhone({ socket }) {
-  const [form, setForm]             = useState(DEFAULT_FORM);
-  const [phones, setPhones]         = useState([]);
+  const accounts = useStore((s) => s.accounts);
+
+  const [form, setForm]               = useState(DEFAULT_FORM);
+  const [phones, setPhones]           = useState([]);
   const [selPhoneIds, setSelPhoneIds] = useState([]);
-  const [accounts, setAccounts]     = useState([]);
-  const [selAccIds, setSelAccIds]   = useState([]);
-  const [running, setRunning]       = useState(false);
-  const [logs, setLogs]             = useState([]);
-  const [progress, setProgress]     = useState(null);
-  const [configOpen, setConfigOpen] = useState(false);
+  const [selAccIds, setSelAccIds]     = useState([]);
+  const [running, setRunning]         = useState(false);
+  const [logs, setLogs]               = useState([]);
+  const [progress, setProgress]       = useState(null);
+  const [configOpen, setConfigOpen]   = useState(false);
 
   const txtInputRef = useRef(null);
   const logEndRef   = useRef(null);
@@ -40,9 +42,12 @@ export function MessageByPhone({ socket }) {
   useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [logs]);
 
   useEffect(() => {
+    const validIds = accounts.map(a => a.accountId);
+    setSelAccIds(prev => prev.filter(id => validIds.includes(id)));
+  }, [accounts]);
+
+  useEffect(() => {
     if (!socket) return;
-    socket.emit("get:accounts");
-    socket.on("accounts", data => setAccounts(data || []));
     socket.on("msg:progress", ({ done, total, phone, name, success, error }) => {
       setProgress({ done, total });
       const target = name || phone;
@@ -54,10 +59,9 @@ export function MessageByPhone({ socket }) {
       addLog(`🏁 Hoàn tất: ${successCount}/${total} thành công, ${failCount} thất bại`, "done");
     });
     socket.on("msg:error", ({ message }) => { setRunning(false); addLog(`⛔ ${message}`, "error"); });
-    return () => { ["accounts","msg:progress","msg:done","msg:error"].forEach(e => socket.off(e)); };
+    return () => { ["msg:progress", "msg:done", "msg:error"].forEach(e => socket.off(e)); };
   }, [socket, addLog]);
 
-  /* ── File upload ── */
   const handleUploadTxt = (e) => {
     const file = e.target.files[0]; if (!file) return;
     const reader = new FileReader();
@@ -71,13 +75,11 @@ export function MessageByPhone({ socket }) {
     reader.readAsText(file); e.target.value = "";
   };
 
-  /* ── Toggles ── */
-  const toggleAcc      = id  => setSelAccIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const toggleAcc      = id => setSelAccIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleAllAcc   = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
-  const togglePhone    = id  => setSelPhoneIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const togglePhone    = id => setSelPhoneIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleAllPhone = ()  => setSelPhoneIds(selPhoneIds.length === phones.length ? [] : phones.map(p => p.id));
 
-  /* ── Run ── */
   const handleStart = () => {
     if (!socket)             { addLog("⛔ Chưa kết nối server", "error"); return; }
     if (!selAccIds.length)   { addLog("⚠️ Chưa chọn tài khoản", "warn"); return; }
@@ -116,7 +118,6 @@ export function MessageByPhone({ socket }) {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-       
         <div className={styles.headerBtns}>
           <button className={styles.btnConfig} onClick={() => setConfigOpen(true)}>⚙ Cấu hình tương tác</button>
           {running
@@ -162,7 +163,8 @@ export function MessageByPhone({ socket }) {
                 <th><input type="checkbox"
                   checked={accounts.length > 0 && selAccIds.length === accounts.length}
                   onChange={toggleAllAcc} /></th>
-                <th>Số điện thoại</th><th>Tên</th>
+                <th>Số điện thoại</th>
+                <th>Tên</th>
               </tr></thead>
               <tbody>
                 {accounts.length === 0
@@ -177,7 +179,8 @@ export function MessageByPhone({ socket }) {
                         <input type="checkbox" checked={selAccIds.includes(a.accountId)}
                           onChange={() => toggleAcc(a.accountId)} />
                       </td>
-                      <td>{a.phone || "—"}</td><td>{a.name}</td>
+                      <td>{a.phone || "—"}</td>
+                      <td>{a.name}</td>
                     </tr>
                   ))}
               </tbody>
@@ -198,33 +201,37 @@ export function MessageByPhone({ socket }) {
             <div className={styles.hint} style={{ padding: "4px 0" }}>
               File .txt, mỗi số điện thoại 1 dòng. Bỏ số 0 đầu tiên (vd: 912345678).
             </div>
-            <table className={styles.table}>
-              <thead><tr>
-                <th><input type="checkbox"
-                  checked={phones.length > 0 && selPhoneIds.length === phones.length}
-                  onChange={toggleAllPhone} /></th>
-                <th style={{ width: 40 }}>#</th>
-                <th>Số điện thoại</th>
-              </tr></thead>
-              <tbody>
-                {phones.length === 0
-                  ? <tr><td colSpan={3} className={styles.emptyCell}>
-                      <div className={styles.emptyIcon}>📭</div><div>Trống</div>
-                    </td></tr>
-                  : phones.map((p, i) => (
-                    <tr key={p.id}
-                      className={selPhoneIds.includes(p.id) ? styles.rowSel : ""}
-                      onClick={() => togglePhone(p.id)}>
-                      <td onClick={e => e.stopPropagation()}>
-                        <input type="checkbox" checked={selPhoneIds.includes(p.id)}
-                          onChange={() => togglePhone(p.id)} />
-                      </td>
-                      <td style={{ textAlign: "center", color: "var(--text3)", fontSize: 11 }}>{i + 1}</td>
-                      <td style={{ fontFamily: "monospace" }}>{p.phone}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+
+            {/* Bảng SĐT có scroll riêng */}
+            <div className={styles.friendsTableWrap}>
+              <table className={styles.table}>
+                <thead><tr>
+                  <th><input type="checkbox"
+                    checked={phones.length > 0 && selPhoneIds.length === phones.length}
+                    onChange={toggleAllPhone} /></th>
+                  <th style={{ width: 40 }}>#</th>
+                  <th>Số điện thoại</th>
+                </tr></thead>
+                <tbody>
+                  {phones.length === 0
+                    ? <tr><td colSpan={3} className={styles.emptyCell}>
+                        <div className={styles.emptyIcon}>📭</div><div>Trống</div>
+                      </td></tr>
+                    : phones.map((p, i) => (
+                      <tr key={p.id}
+                        className={selPhoneIds.includes(p.id) ? styles.rowSel : ""}
+                        onClick={() => togglePhone(p.id)}>
+                        <td onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" checked={selPhoneIds.includes(p.id)}
+                            onChange={() => togglePhone(p.id)} />
+                        </td>
+                        <td style={{ textAlign: "center", color: "var(--text3)", fontSize: 11 }}>{i + 1}</td>
+                        <td style={{ fontFamily: "monospace" }}>{p.phone}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* ── Log ── */}

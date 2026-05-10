@@ -90,6 +90,7 @@
   display: flex;
   flex: 1;
   overflow: hidden;
+  min-height: 0;
 }
 
 /* ── Left panel ── */
@@ -292,12 +293,21 @@
 .rightPanel {
   flex: 1;
   padding: 14px 16px;
-  overflow-y: auto;
+  overflow-y: auto;          /* scroll toàn panel phải */
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-height: 0;             /* bắt buộc để flex child scroll được */
 }
-.rightSection { display: flex; flex-direction: column; gap: 8px; }
+
+/* ── Right section ── */
+.rightSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  /* KHÔNG có max-height hay overflow ở đây */
+}
+
 .rightSectionTitle {
   font-size: 12px;
   font-weight: 600;
@@ -307,11 +317,33 @@
   gap: 6px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 .selCount {
   font-size: 11px;
   color: var(--text3);
   margin-left: auto;
+}
+
+/* ── Friends table wrapper — scroll riêng ── */
+.friendsTableWrap {
+  max-height: 340px;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border2);
+  /* Ẩn border của table con vì wrap đã có border */
+}
+.friendsTableWrap .table {
+  border: none;
+  border-radius: 0;
+}
+/* Header dính khi scroll */
+.friendsTableWrap thead tr {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg2);
+  box-shadow: 0 1px 0 var(--border);
 }
 
 /* ── Buttons inside right title ── */
@@ -327,6 +359,7 @@
   transition: background 0.15s;
 }
 .btnUpload:hover, .btnAction:hover { background: var(--blue-d); }
+.btnAction:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .hint {
   font-size: 11px;
@@ -440,7 +473,6 @@
    Config Modal
    ══════════════════════════════════════════ */
 
-/* Button trigger */
 .btnConfig {
   padding: 6px 14px;
   border-radius: 8px;
@@ -461,7 +493,6 @@
   color: var(--blue);
 }
 
-/* Overlay */
 .modalOverlay {
   position: fixed;
   inset: 0;
@@ -472,7 +503,6 @@
   z-index: 1000;
 }
 
-/* Modal box */
 .modalBox {
   background: var(--bg);
   border-radius: 12px;
@@ -486,7 +516,6 @@
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
 }
 
-/* Modal header */
 .modalHeader {
   display: flex;
   align-items: center;
@@ -524,7 +553,6 @@
   color: var(--red);
 }
 
-/* Modal body */
 .modalBody {
   padding: 18px 20px;
   overflow-y: auto;
@@ -534,7 +562,6 @@
   flex: 1;
 }
 
-/* Modal footer */
 .modalFooter {
   display: flex;
   justify-content: flex-end;
@@ -569,7 +596,6 @@
 }
 .btnSaveConfig:hover { background: var(--blue-d); }
 
-/* Section title inside modal */
 .modalSection {
   display: flex;
   flex-direction: column;
@@ -590,42 +616,19 @@
    RESPONSIVE — Tablet (640px – 1024px)
    ═══════════════════════════════════════════════ */
 @media (max-width: 1024px) {
-  /* Header: thu nhỏ padding, title nhỏ hơn */
-  .header {
-    padding: 10px 14px;
-  }
-  .title {
-    font-size: 13px;
-  }
-
-  /* Body: giữ flex row nhưng đổi tỉ lệ panel */
+  .header { padding: 10px 14px; }
+  .title { font-size: 13px; }
   .leftPanel {
     width: 48%;
     min-width: 260px;
     padding: 12px 14px;
   }
-  .rightPanel {
-    padding: 12px 14px;
-  }
-
-  /* Form grid: label chiếm toàn hàng trên tablet nhỏ */
-  .formGrid {
-    gap: 6px 10px;
-  }
-
-  /* Modal: thu hẹp width */
-  .modalBox {
-    width: 480px;
-  }
-
-  /* Table: font nhỏ lại một chút */
-  .table {
-    font-size: 11px;
-  }
-  .table th,
-  .table td {
-    padding: 6px 8px;
-  }
+  .rightPanel { padding: 12px 14px; }
+  .formGrid { gap: 6px 10px; }
+  .modalBox { width: 480px; }
+  .table { font-size: 11px; }
+  .table th, .table td { padding: 6px 8px; }
+  .friendsTableWrap { max-height: 280px; }
 }
 
 
@@ -633,48 +636,29 @@
    RESPONSIVE — Mobile (< 640px)
    ═══════════════════════════════════════════════ */
 @media (max-width: 639px) {
-
-  /* ── Page ── */
   .page {
     font-size: 12px;
-    /* Cho phép page scroll toàn bộ trên mobile */
     overflow-y: auto;
     overflow-x: hidden;
     height: auto;
     min-height: 100%;
   }
 
-  /* ── Header ── */
   .header {
     padding: 10px 12px;
     flex-wrap: wrap;
     gap: 8px;
   }
-  .title {
-    font-size: 13px;
-    gap: 6px;
-  }
-  .headerBtns {
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  .btnStart,
-  .btnStop {
-    padding: 6px 12px;
-    font-size: 11px;
-  }
-  .btnConfig {
-    padding: 5px 10px;
-    font-size: 11px;
-  }
+  .title { font-size: 13px; gap: 6px; }
+  .headerBtns { gap: 5px; flex-wrap: wrap; }
+  .btnStart, .btnStop { padding: 6px 12px; font-size: 11px; }
+  .btnConfig { padding: 5px 10px; font-size: 11px; }
 
-  /* ── Body: stack dọc ── */
   .body {
     flex-direction: column;
     overflow: visible;
   }
 
-  /* ── Left panel: full width, không border-right ── */
   .leftPanel {
     width: 100%;
     min-width: unset;
@@ -684,7 +668,6 @@
     overflow-y: visible;
   }
 
-  /* ── Right panel: full width ── */
   .rightPanel {
     width: 100%;
     padding: 12px 12px;
@@ -692,147 +675,68 @@
     gap: 12px;
   }
 
-  /* ── Form grid: 1 cột trên mobile ── */
   .formGrid {
     grid-template-columns: 1fr;
     gap: 4px 0;
   }
-  .label {
-    font-size: 11px;
-    white-space: normal;
-  }
-  .input {
-    font-size: 13px; /* dễ chạm hơn trên mobile */
-    padding: 8px 10px;
-  }
-  .select {
-    font-size: 13px;
-    padding: 7px 8px;
-    width: 100%;
-  }
-  .inlineRow {
-    gap: 8px;
-  }
-  .inputSmall {
-    width: 70px;
-    font-size: 13px;
-    padding: 7px 8px;
-  }
+  .label { font-size: 11px; white-space: normal; }
+  .input { font-size: 13px; padding: 8px 10px; }
+  .select { font-size: 13px; padding: 7px 8px; width: 100%; }
+  .inlineRow { gap: 8px; }
+  .inputSmall { width: 70px; font-size: 13px; padding: 7px 8px; }
 
-  /* ── Note box ── */
-  .noteBox {
-    font-size: 11px;
-    padding: 8px 10px;
-  }
+  .noteBox { font-size: 11px; padding: 8px 10px; }
+  .textarea { font-size: 13px; min-height: 90px; }
+  .logBox { max-height: 110px; font-size: 10.5px; }
+  .progressLabel { font-size: 9.5px; }
 
-  /* ── Textarea ── */
-  .textarea {
-    font-size: 13px;
-    min-height: 90px;
-  }
-
-  /* ── Log box ── */
-  .logBox {
-    max-height: 110px;
-    font-size: 10.5px;
-  }
-
-  /* ── Progress ── */
-  .progressLabel {
-    font-size: 9.5px;
-  }
-
-  /* ── Right section title ── */
   .rightSectionTitle {
     font-size: 11.5px;
     flex-wrap: wrap;
     gap: 4px;
   }
-  .selCount {
-    margin-left: 0;
-    width: 100%;
-  }
-  .btnUpload,
-  .btnAction {
-    padding: 4px 10px;
-    font-size: 11px;
-  }
+  .selCount { margin-left: 0; width: 100%; }
+  .btnUpload, .btnAction { padding: 4px 10px; font-size: 11px; }
 
-  /* ── Table: scroll ngang nếu cần ── */
   .rightSection {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
   }
+  .friendsTableWrap {
+    max-height: 260px;
+    overflow-x: auto;
+  }
   .table {
     font-size: 11px;
-    min-width: 420px; /* đảm bảo không bị vỡ */
+    min-width: 420px;
   }
-  .table th {
-    padding: 6px 8px;
-    font-size: 10.5px;
-  }
-  .table td {
-    padding: 5px 8px;
-  }
+  .table th { padding: 6px 8px; font-size: 10.5px; }
+  .table td { padding: 5px 8px; }
 
-  /* ── Pagination ── */
-  .pagination {
-    flex-wrap: wrap;
-    gap: 3px;
-    font-size: 10.5px;
-  }
-  .pagination button {
-    padding: 3px 8px;
-    font-size: 10.5px;
-  }
+  .pagination { flex-wrap: wrap; gap: 3px; font-size: 10.5px; }
+  .pagination button { padding: 3px 8px; font-size: 10.5px; }
 
-  /* ── Modal ── */
   .modalBox {
     width: 100%;
     max-width: 100vw;
     max-height: 95vh;
     border-radius: 12px 12px 0 0;
-    /* Slide lên từ bottom trên mobile */
     margin-top: auto;
     margin-bottom: 0;
   }
-  .modalOverlay {
-    align-items: flex-end;
-  }
-  .modalHeader {
-    padding: 12px 16px;
-  }
-  .modalTitle {
-    font-size: 13px;
-  }
-  .modalBody {
-    padding: 14px 16px;
-    gap: 12px;
-  }
-  .modalFooter {
-    padding: 10px 16px;
-  }
-  .btnCancel,
-  .btnSaveConfig {
+  .modalOverlay { align-items: flex-end; }
+  .modalHeader { padding: 12px 16px; }
+  .modalTitle { font-size: 13px; }
+  .modalBody { padding: 14px 16px; gap: 12px; }
+  .modalFooter { padding: 10px 16px; }
+  .btnCancel, .btnSaveConfig {
     padding: 8px 16px;
     font-size: 12px;
     flex: 1;
     text-align: center;
   }
 
-  /* ── Avatar ── */
-  .avatarSmall,
-  .avatarPH {
-    width: 22px;
-    height: 22px;
-  }
-
-  /* ── Image upload ── */
-  .imageUploadBox {
-    width: 70px;
-    height: 70px;
-  }
-  .imagePlus {
-    font-size: 11px;
-  }
+  .avatarSmall, .avatarPH { width: 22px; height: 22px; }
+  .imageUploadBox { width: 70px; height: 70px; }
+  .imagePlus { font-size: 11px; }
 }

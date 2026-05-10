@@ -25,17 +25,21 @@ function parseLines(raw, columns) {
     });
 }
 
+// ✅ Lưu đầy đủ cookie + imei + userAgent để backend restore sau khi Render restart
 async function saveToFirestore(uid, accountId, data) {
   if (!uid || !accountId) return;
   try {
     await setDoc(
       doc(db, "users", uid, "accounts", accountId),
       {
-        name:    data.name    || "",
-        phone:   data.phone   || "",
-        avatar:  data.avatar  || "",
-        status:  data.status  || "Live",
-        addedAt: new Date().toISOString(),
+        name:      data.name      || "",
+        phone:     data.phone     || "",
+        avatar:    data.avatar    || "",
+        status:    data.status    || "Live",
+        cookie:    data.cookie    || "",   // ✅ cần để restore
+        imei:      data.imei      || "",   // ✅ cần để restore
+        userAgent: data.userAgent || "",   // ✅ cần để restore
+        addedAt:   new Date().toISOString(),
       }
     );
     console.log("[saveToFirestore] ✅ Lưu thành công:", accountId);
@@ -68,7 +72,6 @@ export function LoginModal({
   const [bulkRunning, setBulkRunning] = useState(false);
   const [bulkDone,    setBulkDone]    = useState(false);
 
-  // ── Fix stale closure ─────────────────────────────────────────
   const onSuccessRef = useRef(onSuccess);
   const onCloseRef   = useRef(onClose);
   useEffect(() => { onSuccessRef.current = onSuccess; }, [onSuccess]);
@@ -95,22 +98,24 @@ export function LoginModal({
       );
     };
 
-    const onQrStatus = async ({ status, message, accountId, info }) => {
+    const onQrStatus = async ({ status, message, accountId, info, cookie, imei, userAgent }) => {
       console.log("🔔 qr:status:", status, accountId);
       setQrPhase(status);
       setQrStatus(message);
       if (status === "success") {
-        // Lưu Firestore, có timeout 5s phòng treo
+        // ✅ Lưu đủ fields kể cả cookie để backend restore được
         await Promise.race([
           saveToFirestore(uid, accountId, {
-            name:   info?.name   || "",
-            phone:  info?.phone  || "",
-            avatar: info?.avatar || "",
-            status: "Live",
+            name:      info?.name      || "",
+            phone:     info?.phone     || "",
+            avatar:    info?.avatar    || "",
+            status:    "Live",
+            cookie:    cookie          || "",
+            imei:      imei            || "",
+            userAgent: userAgent       || "",
           }),
           new Promise((resolve) => setTimeout(resolve, 5000)),
         ]);
-        // Dùng ref tránh stale closure
         onSuccessRef.current?.();
         onCloseRef.current?.();
       }
@@ -132,11 +137,15 @@ export function LoginModal({
     try {
       const { data } = await axios.post(`${API}/accounts/add`, form);
       if (data.success) {
+        // ✅ Lưu cookie + imei + userAgent vào Firestore
         await saveToFirestore(uid, data.accountId, {
-          name:   data.info?.name   || "",
-          phone:  data.info?.phone  || "",
-          avatar: data.info?.avatar || "",
-          status: "Live",
+          name:      data.info?.name      || "",
+          phone:     data.info?.phone     || "",
+          avatar:    data.info?.avatar    || "",
+          status:    "Live",
+          cookie:    form.cookie,
+          imei:      form.imei            || "",
+          userAgent: form.userAgent       || "",
         });
         onSuccess?.();
         onClose();
@@ -212,11 +221,15 @@ export function LoginModal({
         };
 
         if (ok) {
+          // ✅ Lưu cookie từ response nếu có
           await saveToFirestore(uid, data.accountId, {
-            name:   data.info?.name   || "",
-            phone:  data.info?.phone  || phone,
-            avatar: data.info?.avatar || "",
-            status: "Live",
+            name:      data.info?.name   || "",
+            phone:     data.info?.phone  || phone,
+            avatar:    data.info?.avatar || "",
+            status:    "Live",
+            cookie:    data.cookie       || data.info?.cookie || "",
+            imei:      imei              || "",
+            userAgent: useragent         || "",
           });
         }
 

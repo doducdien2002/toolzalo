@@ -12,6 +12,7 @@ import { MessageByPhone }   from "./components/MessageByPhone";
 import { MessageByFriends } from "./components/MessageByFriends";
 import { MessageByGroup }   from "./components/MessageByGroup";
 import { ToastContainer }   from "./components/GroupInteraction";
+import GroupSearch from "./components/GroupSearch";
 
 /* ─────────────────────────────────────────────
    NAV STRUCTURE
@@ -31,7 +32,7 @@ const NAV = [
     iconClass: "iconGroup",
     subs: [
       { id: "group-interact", label: "Tương tác nhóm" },
-      { id: "group-link",     label: "Tương tác link nhóm" },
+    
     ],
   },
   {
@@ -60,7 +61,14 @@ const NAV = [
     icon: "🧩",
     label: "Tiện ích",
     iconClass: "iconUtil",
-    subs: [{ id: "util-misc", label: "Tiện ích khác" }],
+     subs: [
+      { id: "friend-add",    label: "Chuyển UID Sang SDT" },
+   {
+  id: "util-search-group",
+  label: "Tìm Kiếm Nhóm Zalo",
+},
+    ],
+
   },
 ];
 
@@ -424,7 +432,8 @@ function MainApp() {
       case "msg-group":      return <MessageByGroup   socket={socket} />;
       case "friend-add":     return <ComingSoon icon="➕" label="Kết bạn" />;
       case "friend-manage":  return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
-      case "util-misc":      return <ComingSoon icon="⚙️" label="Tiện ích khác" />;
+      case "util-search-group":
+return <GroupSearch />;
       default:               return null;
     }
   };

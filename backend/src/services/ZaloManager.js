@@ -39,11 +39,17 @@ function persistAccounts(accounts) {
 
 export class ZaloManager {
   constructor(io) {
-    this.io            = io;
-    this.accounts      = new Map();
-    this._batchRunning = false;
-    this._batchAbort   = false;
-    this._restoreAccounts();
+    this.io              = io;
+    this.accounts        = new Map();
+    this._batchRunning   = false;
+    this._batchAbort     = false;
+
+    // ✅ FIX 1: Đánh dấu restore status để /health trả đúng trạng thái
+    this._restoreDone    = false;
+    this._restorePromise = this._restoreAccounts().then(() => {
+      this._restoreDone = true;
+      console.log(`[ZaloManager] ✅ Restore hoàn tất, accounts: ${this.accounts.size}`);
+    });
   }
 
   async _restoreAccounts() {
@@ -262,38 +268,27 @@ export class ZaloManager {
 
   async addFriend(accountId, userId, memberName, friendMsg) {
     const api = this.getApi(accountId);
-    if (!api) return { success: false, error: "Account not found" };
-    const acc = this.accounts.get(accountId);
+    if (!api) return { success: false, action: "addFriend", error: "Account not found" };
     const msg = (friendMsg || "Xin chào {name}, mình muốn kết bạn!").replace(/\{name\}/g, memberName);
     try {
       await api.sendFriendRequest(msg, userId);
-      const result = { accountId, accountName: acc.info.name, userId, memberName, action: "addFriend", status: "success", message: "Gửi kết bạn thành công", timestamp: new Date().toISOString() };
-      this.emit("action:result", result);
-      return { success: true, result };
+      return { success: true, action: "addFriend", message: "Kết bạn thành công" };
     } catch (err) {
-      const result = { accountId, accountName: acc.info.name, userId, memberName, action: "addFriend", status: "error", message: err.message, timestamp: new Date().toISOString() };
-      this.emit("action:result", result);
-      return { success: false, error: err.message };
+      return { success: false, action: "addFriend", message: this._friendlyError("addFriend", err.message), rawError: err.message };
     }
   }
 
   async sendMessage(accountId, userId, memberName, messageText) {
     const api = this.getApi(accountId);
-    if (!api) return { success: false, error: "Account not found" };
-    const acc       = this.accounts.get(accountId);
+    if (!api) return { success: false, action: "sendMessage", error: "Account not found" };
     const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
     try {
       console.log(`[sendMessage] 📤 uid=${userId} text="${finalText}"`);
-      const result = await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
-      console.log(`[sendMessage] ✅ result=`, JSON.stringify(result, null, 2));
-      const res = { accountId, accountName: acc.info.name, userId, memberName, action: "sendMessage", status: "success", message: "Nhắn tin thành công", timestamp: new Date().toISOString() };
-      this.emit("action:result", res);
-      return { success: true, result: res };
+      await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
+      return { success: true, action: "sendMessage", message: "Nhắn tin thành công" };
     } catch (err) {
       console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
-      const res = { accountId, accountName: acc.info.name, userId, memberName, action: "sendMessage", status: "error", message: err.message, timestamp: new Date().toISOString() };
-      this.emit("action:result", res);
-      return { success: false, error: err.message };
+      return { success: false, action: "sendMessage", message: this._friendlyError("sendMessage", err.message), rawError: err.message };
     }
   }
 
@@ -311,10 +306,9 @@ export class ZaloManager {
 
   async sendImages(accountId, userId, memberName, imageSources = []) {
     const api = this.getApi(accountId);
-    if (!api) return { success: false, error: "Account not found" };
-    if (!imageSources.length) return { success: true, skipped: true };
+    if (!api) return { success: false, action: "sendImage", error: "Account not found" };
+    if (!imageSources.length) return { success: true, action: "sendImage", skipped: true };
 
-    const acc      = this.accounts.get(accountId);
     const delay    = (ms) => new Promise(r => setTimeout(r, ms));
     const resolved = [];
 
@@ -354,15 +348,40 @@ export class ZaloManager {
     }
 
     const success = errors.length === 0;
-    const result = {
-      accountId, accountName: acc.info.name, userId, memberName,
+    return {
+      success,
       action: "sendImage",
-      status: success ? "success" : successCount > 0 ? "partial" : "error",
       message: `Gửi ${successCount}/${resolved.length} ảnh thành công`,
-      errors, timestamp: new Date().toISOString(),
+      ...(errors.length > 0 && { errors }),
     };
-    this.emit("action:result", result);
-    return { success, result };
+  }
+
+  _friendlyError(action, rawError = "") {
+    const msg = rawError.toLowerCase();
+
+    if (action === "addFriend") {
+      if (msg.includes("already") || msg.includes("friend"))   return "Đã là bạn bè hoặc đã gửi lời mời";
+      if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn kết bạn";
+      if (msg.includes("limit") || msg.includes("quota"))      return "Đã đạt giới hạn gửi lời mời";
+      if (msg.includes("privacy") || msg.includes("private"))  return "Tài khoản không cho phép kết bạn";
+      return `Kết bạn thất bại: ${rawError}`;
+    }
+
+    if (action === "sendMessage") {
+      if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn nhắn tin";
+      if (msg.includes("friend") || msg.includes("stranger"))  return "Chỉ bạn bè mới có thể nhắn tin";
+      if (msg.includes("limit") || msg.includes("quota"))      return "Đã đạt giới hạn gửi tin nhắn";
+      if (msg.includes("privacy") || msg.includes("private"))  return "Tài khoản không cho phép nhận tin nhắn";
+      return `Nhắn tin thất bại: ${rawError}`;
+    }
+
+    if (action === "sendImage") {
+      if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn gửi ảnh";
+      if (msg.includes("size") || msg.includes("large"))       return "File ảnh quá lớn";
+      return `Gửi ảnh thất bại: ${rawError}`;
+    }
+
+    return rawError;
   }
 
   async runBatchAction({
@@ -371,21 +390,37 @@ export class ZaloManager {
     friendMsg, messageText, imageSources = [],
     delayMin = 3, delayMax = 8, interval2Loop = 5, maxLoops = 1,
   }) {
-    // Chờ batch cũ dừng hẳn nếu đang chạy
-    if (this._batchRunning) {
-      this._batchAbort = true;
-      console.log("[runBatchAction] ⏳ Đang chờ batch cũ dừng...");
-      let waited = 0;
-      while (this._batchRunning && waited < 15000) {
-        await new Promise(r => setTimeout(r, 200));
-        waited += 200;
-      }
-      console.log("[runBatchAction] ✅ Batch cũ đã dừng.");
+    console.log(`[runBatchAction] 🚀 Nhận batch: ${members?.length} members, ${accountIds?.length} accounts`);
+    console.log(`[runBatchAction] Hành động: addFriend=${doAddFriend}, sendMsg=${doSendMessage}, sendImg=${doSendImage}`);
+    console.log(`[runBatchAction] Members:`, members?.map(m => `${m.name}(${m.userId})`));
+
+    if (!members?.length) {
+      console.error("[runBatchAction] ❌ Không có members nào được truyền vào!");
+      this.emit("batch:done", { totalMembers: 0, processed: 0 });
+      return { success: false, error: "Không có members" };
     }
 
+    // ✅ FIX 2: Chờ _restoreAccounts() xong — _restoreDone đảm bảo accounts Map đã đầy
+    if (!this._restoreDone && this._restorePromise) {
+      console.log("[runBatchAction] ⏳ Đang chờ restore accounts...");
+      await this._restorePromise;
+      console.log(`[runBatchAction] ✅ Restore xong, accounts: ${this.accounts.size}`);
+    }
+
+    if (this.accounts.size === 0) {
+      console.error("[runBatchAction] ❌ Không có tài khoản nào — cookie có thể hết hạn!");
+      this.emit("batch:done", { totalMembers: 0, processed: 0 });
+      return { success: false, error: "Không có tài khoản nào khả dụng" };
+    }
+
+    // ✅ Force reset — không chờ batch cũ, kill ngay
+    if (this._batchRunning) {
+      console.log("[runBatchAction] ⚠️ Batch cũ chưa dừng — force reset!");
+    }
     this._batchRunning = true;
     this._batchAbort   = false;
 
+    const totalMembers = members.length * maxLoops;
     const delay = (ms) => new Promise(r => setTimeout(r, ms));
 
     const abortableDelay = async (ms) => {
@@ -413,28 +448,53 @@ export class ZaloManager {
         for (const member of members) {
           if (this._batchAbort) break;
 
-          const accountId = accountIds[accIdx % accountIds.length];
+          const accountId  = accountIds[accIdx % accountIds.length];
+          const acc        = this.accounts.get(accountId);
+          const accName    = acc?.info?.name || accountId;
           accIdx++;
 
-          if (doAddFriend) {
-            await this.addFriend(accountId, member.userId, member.name, friendMsg);
-            await randomDelay();
-          }
-          if (this._batchAbort) break;
+          console.log(`[runBatchAction] 🔄 Xử lý (${processed + 1}/${members.length}) - ${member.name} [${member.userId}] via acc: ${accName}`);
 
-          if (doSendMessage) {
-            await this.sendMessage(accountId, member.userId, member.name, messageText);
-            await randomDelay();
-          }
-          if (this._batchAbort) break;
+          const actionPromises = [];
+          if (doAddFriend)                        actionPromises.push(this.addFriend(accountId, member.userId, member.name, friendMsg));
+          if (doSendMessage)                      actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText));
+          if (doSendImage && imageSources.length) actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources));
 
-          if (doSendImage && imageSources.length > 0) {
-            await this.sendImages(accountId, member.userId, member.name, imageSources);
-            await randomDelay();
-          }
+          const results = await Promise.allSettled(actionPromises);
+
+          const actionResults = results.map((r) => {
+            if (r.status === "fulfilled") return r.value;
+            return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
+          });
+
+          const anySuccess = actionResults.some(r => r.success);
+          const allSuccess = actionResults.every(r => r.success);
+          const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
+
+          const summaryParts = actionResults.map(r => {
+            const icon  = r.success ? "✅" : "❌";
+            const label = { addFriend: "Kết bạn", sendMessage: "Nhắn tin", sendImage: "Gửi ảnh" }[r.action] || r.action;
+            return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
+          });
+
+          this.emit("action:result", {
+            accountId,
+            accountName: accName,
+            userId:      member.userId,
+            memberName:  member.name,
+            status:      overallStatus,
+            actions:     actionResults,
+            summary:     summaryParts.join(" | "),
+            timestamp:   new Date().toISOString(),
+          });
 
           processed++;
-          console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name}`);
+          console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name} | ${summaryParts.join(" | ")}`);
+
+          const isLastOverall = (loop === maxLoops - 1) && (processed >= members.length);
+          if (!isLastOverall && !this._batchAbort) {
+            await randomDelay();
+          }
         }
 
         if (loop < maxLoops - 1 && !this._batchAbort) {
@@ -451,9 +511,8 @@ export class ZaloManager {
       this._batchAbort   = false;
     }
 
-    // ✅ Chỉ emit DUY NHẤT 1 lần, số đúng là processed (không phải members.length)
-    this.emit("batch:done", { totalMembers: processed });
-    console.log(`[runBatchAction] 🏁 Xong! Đã xử lý ${processed}/${members.length}`);
+    this.emit("batch:done", { totalMembers: members.length * maxLoops, processed });
+    console.log(`[runBatchAction] 🏁 Xong! Đã xử lý ${processed}/${members.length * maxLoops}`);
     return { success: true };
   }
 }

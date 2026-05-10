@@ -17,54 +17,51 @@ setInterval(() => {
   if (socket.connected) socket.emit("ping");
 }, 20000);
 
-const pendingActions = {};
-
 const AUTH_KEYWORDS = [
   "session", "expired", "unauthorized", "cookie",
   "login", "token", "authenticate", "forbidden", "401", "403",
   "invalid", "hết hạn", "đăng nhập",
 ];
 
-function flushMember(userId, store) {
-  const entry = pendingActions[userId];
-  if (!entry) return;
-  clearTimeout(entry.timer);
-  delete pendingActions[userId];
+const ACTION_LABEL = {
+  addFriend:   "🤝 Kết bạn",
+  sendMessage: "💬 Nhắn tin",
+  sendImage:   "🖼 Gửi ảnh",
+};
 
-  const actions = entry.actions;
-  const hasError   = actions.some(a => a.status === "error");
-  const hasPartial = actions.some(a => a.status === "partial");
-  const overallStatus = hasError ? "error" : hasPartial ? "partial" : "success";
+// ─── Xử lý 1 event action:result mới (backend gửi actions[] đầy đủ) ──────────
+function handleActionResult(result, store) {
+  const { userId, accountName, status, actions = [] } = result;
+  if (!userId) return;
 
+  // Kiểm tra lỗi auth trong bất kỳ hành động nào
   actions.forEach(a => {
-    if (a.status === "error") {
+    if (!a.success) {
       const msg = (a.message || "").toLowerCase();
       const isAuthError = AUTH_KEYWORDS.some(k => msg.includes(k));
       if (isAuthError) {
         store.addToast({
           type: "error",
-          message: `🔑 Tài khoản "${a.accountName}" hết phiên — vui lòng đăng nhập lại!`,
+          message: `🔑 Tài khoản "${accountName}" hết phiên — vui lòng đăng nhập lại!`,
           duration: 8000,
         });
       }
     }
   });
 
-  const actionLabel = {
-    addFriend:   "🤝 Kết bạn",
-    sendMessage: "💬 Nhắn tin",
-    sendImages:  "🖼 Gửi ảnh",
-  };
-  const statusIcon = { success: "✓", partial: "⚠", error: "✗" };
-
-  const label = actions
-    .map(a => `${actionLabel[a.action] || a.action} ${statusIcon[a.status] || ""}`)
-    .join(" · ");
+  // Tạo label hiển thị từng badge cho cột TRẠNG THÁI
+  const badges = actions.map(a => ({
+    action:  a.action,
+    label:   ACTION_LABEL[a.action] || a.action,
+    success: a.success,
+    message: a.message || (a.success ? "Thành công" : "Thất bại"),
+    icon:    a.success ? "✓" : "✗",
+  }));
 
   store.updateMemberStatus(userId, {
-    status: overallStatus,
-    label,
-    accountName: actions[0]?.accountName,
+    status,
+    badges,
+    accountName,
   });
 
   store.deselectMember(userId);
@@ -85,44 +82,57 @@ export const useStore = create((set, get) => {
   socket.on("connect_error", () => get().addToast({ type: "error",   message: "❌ Không thể kết nối server", duration: 6000 }));
 
   socket.on("action:result", (result) => {
-    if (result.userId) {
-      if (!pendingActions[result.userId]) {
-        pendingActions[result.userId] = { actions: [], timer: null };
-      }
-      pendingActions[result.userId].actions.push(result);
-      clearTimeout(pendingActions[result.userId].timer);
-
-      // ✅ FIX 1: Tăng debounce 1500 → 3000ms
-      pendingActions[result.userId].timer = setTimeout(() => {
-        flushMember(result.userId, get());
-      }, 3000);
+    if (result.actions && Array.isArray(result.actions)) {
+      handleActionResult(result, get());
+    } else if (result.userId) {
+      handleActionResult({
+        ...result,
+        status:  result.status || (result.success ? "success" : "error"),
+        actions: [{
+          action:  result.action,
+          success: result.success ?? result.status === "success",
+          message: result.message,
+        }],
+      }, get());
     }
     get().addLog(result);
   });
 
+  // ✅ FIX 3: Capture _processedCount NGAY trước setTimeout, tránh race condition
   socket.on("batch:done", ({ totalMembers }) => {
+    // Dừng keep-alive
+    const keepAlive = get()._keepAlive;
+    if (keepAlive) { clearInterval(keepAlive); set({ _keepAlive: null }); }
+
     const timer = get()._safetyTimer;
     if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
 
-    // ✅ FIX 2: Delay 2s trước khi kết thúc, chờ action:result còn trên đường về
-    setTimeout(() => {
-      Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
+    // ✅ Capture processed COUNT NGAY TẠI ĐÂY trước khi setTimeout chạy
+    const processed = get()._processedCount;
 
-      const processed = get()._processedCount || totalMembers;
+    setTimeout(() => {
       set({ running: false, _processedCount: 0 });
 
+      // ✅ Cảnh báo nếu xử lý ít hơn dự kiến (server bị gián đoạn)
+      const isIncomplete = totalMembers > 0 && processed < totalMembers;
+
       get().addToast({
-        type: "success",
-        message: `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
-        duration: 5000,
+        type:    isIncomplete ? "warning" : "success",
+        message: isIncomplete
+          ? `⚠️ Chỉ xử lý được ${processed}/${totalMembers} thành viên — server có thể bị gián đoạn, hãy chạy lại!`
+          : `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
+        duration: isIncomplete ? 8000 : 5000,
       });
+
       get().addLog({
         action:    "system",
-        status:    "success",
-        message:   `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
+        status:    isIncomplete ? "partial" : "success",
+        message:   isIncomplete
+          ? `⚠️ Hoàn thành một phần: ${processed}/${totalMembers} thành viên.`
+          : `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
         timestamp: new Date().toISOString(),
       });
-    }, 2000);
+    }, 500);
   });
 
   return {
@@ -142,6 +152,7 @@ export const useStore = create((set, get) => {
     selectedAccountIds: [],
     _currentUid:        null,
     _safetyTimer:       null,
+    _keepAlive:         null,
     _processedCount:    0,
 
     fetchAccounts: async (uid) => {
@@ -395,12 +406,52 @@ export const useStore = create((set, get) => {
         return;
       }
 
+      // ✅ FIX 1+2: Poll /health thực sự cho đến khi ready: true + accounts > 0
+      // Render free tier: process mới → _restoreAccounts() chạy lại → cần chờ thực sự
+      get().addToast({ type: "info", message: "⏳ Đang chờ server khởi động & restore tài khoản...", duration: 10000 });
+
+      let serverReady = false;
+      for (let i = 0; i < 40; i++) {          // tối đa 40 × 2s = 80s
+        try {
+          const { data } = await axios.get(`${API}/health`, { timeout: 5000 });
+          console.log(`[runBatch] Poll ${i + 1}/40 — ready=${data.ready}, accounts=${data.accounts}`);
+          if (data.ready && data.accounts > 0) {
+            serverReady = true;
+            break;
+          }
+        } catch (err) {
+          console.warn(`[runBatch] Poll ${i + 1}/40 lỗi:`, err.message);
+        }
+        await new Promise(r => setTimeout(r, 2000));
+      }
+
+      if (!serverReady) {
+        get().addToast({
+          type:     "error",
+          message:  "❌ Server chưa sẵn sàng sau 80s — kiểm tra lại tài khoản hoặc thử lại!",
+          duration: 8000,
+        });
+        return;
+      }
+
+      get().addToast({ type: "success", message: "✅ Server sẵn sàng, đang bắt đầu...", duration: 3000 });
+
       set({ running: true, _processedCount: 0 });
       get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
+      // ✅ Keep-alive ping mỗi 25s để Render không sleep giữa chừng
+      const keepAlive = setInterval(async () => {
+        if (!get().running) { clearInterval(keepAlive); return; }
+        try { await axios.get(`${API}/health`, { timeout: 5000 }); } catch (_) {}
+      }, 25000);
+      set({ _keepAlive: keepAlive });
+
+      // ✅ Safety timer 15 phút
       const safetyTimer = setTimeout(() => {
         if (get().running) {
-          set({ running: false, _safetyTimer: null, _processedCount: 0 });
+          const keepAlive = get()._keepAlive;
+          if (keepAlive) { clearInterval(keepAlive); }
+          set({ running: false, _safetyTimer: null, _keepAlive: null, _processedCount: 0 });
           get().addToast({ type: "warning", message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng." });
         }
       }, 15 * 60 * 1000);
@@ -412,9 +463,12 @@ export const useStore = create((set, get) => {
           members:    targets,
           ...batchConfig,
         });
+        // HTTP 200 trả về ngay — batch vẫn đang chạy async ở backend
+        // Kết quả thực sự đến qua socket events: action:result + batch:done
       } catch (err) {
         clearTimeout(safetyTimer);
-        set({ running: false, _safetyTimer: null, _processedCount: 0 });
+        clearInterval(get()._keepAlive);
+        set({ running: false, _safetyTimer: null, _keepAlive: null, _processedCount: 0 });
         get().addToast({ type: "error", message: `❌ Lỗi: ${err.message}` });
         get().addLog({
           action:    "system",
@@ -426,10 +480,11 @@ export const useStore = create((set, get) => {
     },
 
     stopBatch: () => {
-      const timer = get()._safetyTimer;
-      if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
+      const timer     = get()._safetyTimer;
+      const keepAlive = get()._keepAlive;
+      if (timer)      { clearTimeout(timer);     set({ _safetyTimer: null }); }
+      if (keepAlive)  { clearInterval(keepAlive); set({ _keepAlive: null });  }
 
-      Object.keys(pendingActions).forEach(userId => flushMember(userId, get()));
       socket.emit("batch:stop");
       set({ running: false, _processedCount: 0 });
       get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });

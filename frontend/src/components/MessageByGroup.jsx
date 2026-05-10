@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import styles from "./MessageByPhone.module.css";
 import { ConfigModal } from "./ConfigModal";
+import { useStore } from "../store/useStore";
 
 const DEFAULT_FORM = {
   doAddFriend:   false,
@@ -17,8 +18,9 @@ const DEFAULT_FORM = {
 };
 
 export function MessageByGroup({ socket }) {
+  const accounts = useStore((s) => s.accounts);
+
   const [form, setForm]                     = useState(DEFAULT_FORM);
-  const [accounts, setAccounts]             = useState([]);
   const [selAccIds, setSelAccIds]           = useState([]);
   const [groups, setGroups]                 = useState([]);
   const [selectedGroup, setSelectedGroup]   = useState(null);
@@ -41,10 +43,12 @@ export function MessageByGroup({ socket }) {
   useEffect(() => { logEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [logs]);
 
   useEffect(() => {
-    if (!socket) return;
-    socket.emit("get:accounts");
+    const validIds = accounts.map(a => a.accountId);
+    setSelAccIds(prev => prev.filter(id => validIds.includes(id)));
+  }, [accounts]);
 
-    const onAccounts = data => setAccounts(data || []);
+  useEffect(() => {
+    if (!socket) return;
 
     const onGroupsList = data => {
       setGroups(data || []);
@@ -80,7 +84,6 @@ export function MessageByGroup({ socket }) {
       addLog(`⛔ ${message}`, "error");
     };
 
-    socket.on("accounts",            onAccounts);
     socket.on("groups:list",         onGroupsList);
     socket.on("group-members:list",  onGroupMembers);
     socket.on("msg:progress",        onProgress);
@@ -88,7 +91,6 @@ export function MessageByGroup({ socket }) {
     socket.on("msg:error",           onError);
 
     return () => {
-      socket.off("accounts",           onAccounts);
       socket.off("groups:list",        onGroupsList);
       socket.off("group-members:list", onGroupMembers);
       socket.off("msg:progress",       onProgress);
@@ -97,7 +99,6 @@ export function MessageByGroup({ socket }) {
     };
   }, [socket, addLog]);
 
-  /* ── Load groups ── */
   const handleLoadGroups = () => {
     if (!socket)           { addLog("⛔ Chưa kết nối server", "error"); return; }
     if (!selAccIds.length) { addLog("⚠️ Chọn tài khoản trước", "warn"); return; }
@@ -110,7 +111,6 @@ export function MessageByGroup({ socket }) {
     socket.emit("get:groups", { accountIds: selAccIds });
   };
 
-  /* ── Load members ── */
   const handleGetMembers = () => {
     if (!socket || !selectedGroup) return;
     setMembers([]);
@@ -125,7 +125,6 @@ export function MessageByGroup({ socket }) {
     });
   };
 
-  /* ── Toggles ── */
   const toggleAcc    = id => setSelAccIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleAllAcc = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
   const toggleMember = id => setSelMemberIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
@@ -142,7 +141,6 @@ export function MessageByGroup({ socket }) {
     else setSelMemberIds(p => [...new Set([...p, ...filteredMembers.map(m => m.userId)])]);
   };
 
-  /* ── Run ── */
   const handleStart = () => {
     if (!socket)              { addLog("⛔ Chưa kết nối server", "error"); return; }
     if (!selAccIds.length)    { addLog("⚠️ Chưa chọn tài khoản", "warn"); return; }
@@ -187,7 +185,6 @@ export function MessageByGroup({ socket }) {
   return (
     <div className={styles.page}>
       <div className={styles.header}>
-       
         <div className={styles.headerBtns}>
           <button className={styles.btnConfig} onClick={() => setConfigOpen(true)}>⚙ Cấu hình tương tác</button>
           {running
@@ -253,38 +250,43 @@ export function MessageByGroup({ socket }) {
                 {loadingGroups ? "⏳ Đang tải..." : "📋 Tải nhóm"}
               </button>
             </div>
-            <table className={styles.table}>
-              <thead><tr>
-                <th style={{ width: 32 }}></th>
-                <th style={{ width: 40 }}>Ảnh</th>
-                <th>Tên nhóm</th>
-                <th>Link</th>
-                <th style={{ width: 60 }}>SL</th>
-              </tr></thead>
-              <tbody>
-                {groups.length === 0
-                  ? <tr><td colSpan={5} className={styles.emptyCell}>
-                      <div className={styles.emptyIcon}>📋</div>
-                      <div>Chọn tài khoản rồi nhấn "Tải nhóm"</div>
-                    </td></tr>
-                  : groups.map(g => (
-                    <tr key={g.groupId}
-                      className={selectedGroup?.groupId === g.groupId ? styles.rowSel : ""}
-                      onClick={() => setSelectedGroup(g)} style={{ cursor: "pointer" }}>
-                      <td><input type="radio" readOnly checked={selectedGroup?.groupId === g.groupId} /></td>
-                      <td>{g.avatar
-                        ? <img src={g.avatar} alt="" className={styles.avatarSmall} />
-                        : <div className={styles.avatarPH}>{g.name?.[0]}</div>}
-                      </td>
-                      <td>{g.name}</td>
-                      <td style={{ fontSize: 11, color: "var(--text3)" }}>{g.groupLink ? "🔗 Có link" : "—"}</td>
-                      <td style={{ fontFamily: "monospace", fontSize: 11 }}>{g.totalMember || "—"}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+
+            {/* Bảng nhóm có scroll riêng */}
+            <div className={styles.friendsTableWrap}>
+              <table className={styles.table}>
+                <thead><tr>
+                  <th style={{ width: 32 }}></th>
+                  <th style={{ width: 40 }}>Ảnh</th>
+                  <th>Tên nhóm</th>
+                  <th>Link</th>
+                  <th style={{ width: 60 }}>SL</th>
+                </tr></thead>
+                <tbody>
+                  {groups.length === 0
+                    ? <tr><td colSpan={5} className={styles.emptyCell}>
+                        <div className={styles.emptyIcon}>📋</div>
+                        <div>Chọn tài khoản rồi nhấn "Tải nhóm"</div>
+                      </td></tr>
+                    : groups.map(g => (
+                      <tr key={g.groupId}
+                        className={selectedGroup?.groupId === g.groupId ? styles.rowSel : ""}
+                        onClick={() => setSelectedGroup(g)} style={{ cursor: "pointer" }}>
+                        <td><input type="radio" readOnly checked={selectedGroup?.groupId === g.groupId} /></td>
+                        <td>{g.avatar
+                          ? <img src={g.avatar} alt="" className={styles.avatarSmall} />
+                          : <div className={styles.avatarPH}>{g.name?.[0]}</div>}
+                        </td>
+                        <td>{g.name}</td>
+                        <td style={{ fontSize: 11, color: "var(--text3)" }}>{g.groupLink ? "🔗 Có link" : "—"}</td>
+                        <td style={{ fontFamily: "monospace", fontSize: 11 }}>{g.totalMember || "—"}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+
             {selectedGroup && (
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
                 <span style={{ fontSize: 13 }}>✅ Đã chọn: <b>{selectedGroup.name}</b></span>
                 <button className={styles.btnAction} onClick={handleGetMembers}
                   disabled={loadingMembers || !socket} style={{ marginLeft: "auto" }}>
@@ -316,44 +318,47 @@ export function MessageByGroup({ socket }) {
               </div>
             )}
 
-            <table className={styles.table}>
-              <thead><tr>
-                <th><input type="checkbox" checked={allFiltered && filteredMembers.length > 0}
-                  onChange={toggleAllMembers} disabled={filteredMembers.length === 0} /></th>
-                <th style={{ width: 40 }}>Ảnh</th>
-                <th>Tên</th>
-                <th style={{ width: 100 }}>Vai trò</th>
-                <th style={{ width: 120 }}>SĐT</th>
-              </tr></thead>
-              <tbody>
-                {filteredMembers.length === 0
-                  ? <tr><td colSpan={5} className={styles.emptyCell}>
-                      <div className={styles.emptyIcon}>🏘</div>
-                      <div>{loadingMembers ? "⏳ Đang tải..." : "Chọn nhóm rồi nhấn \"👥 Lấy thành viên\""}</div>
-                    </td></tr>
-                  : filteredMembers.map(m => (
-                    <tr key={m.userId}
-                      className={selMemberIds.includes(m.userId) ? styles.rowSel : ""}
-                      onClick={() => toggleMember(m.userId)}>
-                      <td onClick={e => e.stopPropagation()}>
-                        <input type="checkbox" checked={selMemberIds.includes(m.userId)}
-                          onChange={() => toggleMember(m.userId)} />
-                      </td>
-                      <td>{m.avatar
-                        ? <img src={m.avatar} alt="" className={styles.avatarSmall} />
-                        : <div className={styles.avatarPH}>{m.name?.[0]}</div>}
-                      </td>
-                      <td>{m.name}</td>
-                      <td style={{ fontSize: 11, color: "var(--text3)" }}>
-                        {m.role === "Trưởng nhóm" ? "👑 Trưởng nhóm"
-                          : m.role === "Phó nhóm" ? "⭐ Phó nhóm"
-                          : "Thành viên"}
-                      </td>
-                      <td style={{ fontFamily: "monospace", fontSize: 11 }}>{m.phone || "—"}</td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+            {/* Bảng thành viên có scroll riêng */}
+            <div className={styles.friendsTableWrap}>
+              <table className={styles.table}>
+                <thead><tr>
+                  <th><input type="checkbox" checked={allFiltered && filteredMembers.length > 0}
+                    onChange={toggleAllMembers} disabled={filteredMembers.length === 0} /></th>
+                  <th style={{ width: 40 }}>Ảnh</th>
+                  <th>Tên</th>
+                  <th style={{ width: 100 }}>Vai trò</th>
+                  <th style={{ width: 120 }}>SĐT</th>
+                </tr></thead>
+                <tbody>
+                  {filteredMembers.length === 0
+                    ? <tr><td colSpan={5} className={styles.emptyCell}>
+                        <div className={styles.emptyIcon}>🏘</div>
+                        <div>{loadingMembers ? "⏳ Đang tải..." : "Chọn nhóm rồi nhấn \"👥 Lấy thành viên\""}</div>
+                      </td></tr>
+                    : filteredMembers.map(m => (
+                      <tr key={m.userId}
+                        className={selMemberIds.includes(m.userId) ? styles.rowSel : ""}
+                        onClick={() => toggleMember(m.userId)}>
+                        <td onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" checked={selMemberIds.includes(m.userId)}
+                            onChange={() => toggleMember(m.userId)} />
+                        </td>
+                        <td>{m.avatar
+                          ? <img src={m.avatar} alt="" className={styles.avatarSmall} />
+                          : <div className={styles.avatarPH}>{m.name?.[0]}</div>}
+                        </td>
+                        <td>{m.name}</td>
+                        <td style={{ fontSize: 11, color: "var(--text3)" }}>
+                          {m.role === "Trưởng nhóm" ? "👑 Trưởng nhóm"
+                            : m.role === "Phó nhóm" ? "⭐ Phó nhóm"
+                            : "Thành viên"}
+                        </td>
+                        <td style={{ fontFamily: "monospace", fontSize: 11 }}>{m.phone || "—"}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* ── Log ── */}

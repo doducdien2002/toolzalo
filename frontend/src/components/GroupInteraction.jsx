@@ -11,6 +11,41 @@ function roleLabel(role) {
   return <span className="tag-role-2">Thành viên</span>;
 }
 
+// ✅ Render cột TRẠNG THÁI — mỗi hành động 1 badge riêng, hover hiện chi tiết lỗi
+function StatusCell({ statusObj }) {
+  if (!statusObj) return <span className={styles.pending}>—</span>;
+
+  const { badges = [], status } = statusObj;
+
+  if (badges.length > 0) {
+    return (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
+        {badges.map((b, i) => (
+          <span
+            key={i}
+            className={b.success ? "badge badge-green" : "badge badge-red"}
+            title={b.message}
+            style={{ cursor: "default", whiteSpace: "nowrap" }}
+          >
+            {b.label} {b.icon}
+          </span>
+        ))}
+      </div>
+    );
+  }
+
+  // Fallback format cũ
+  return (
+    <span className={
+      status === "success" ? "badge badge-green" :
+      status === "error"   ? "badge badge-red"   :
+      "badge badge-yellow"
+    }>
+      {statusObj.label}
+    </span>
+  );
+}
+
 function useCountdown(running, delayMin, delayMax) {
   const [countdown, setCountdown] = useState(0);
   const timerRef = useRef(null);
@@ -44,11 +79,11 @@ export function GroupInteraction() {
     selectMemberRange, clearMemberRange,
   } = useStore();
 
-  const [activeTab, setActiveTab]           = useState("members");
-  const [showConfig, setShowConfig]         = useState(false);
-  const [showScheduler, setShowScheduler]   = useState(false);
-  const [searchText, setSearchText]         = useState("");
-  const [saving, setSaving]                 = useState(false);
+  const [activeTab, setActiveTab]         = useState("members");
+  const [showConfig, setShowConfig]       = useState(false);
+  const [showScheduler, setShowScheduler] = useState(false);
+  const [searchText, setSearchText]       = useState("");
+  const [saving, setSaving]               = useState(false);
   const countdown = useCountdown(running, batchConfig.delayMin, batchConfig.delayMax);
 
   const noAction     = !batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage;
@@ -130,7 +165,7 @@ export function GroupInteraction() {
           <span className={styles.tabIcon}>👥</span>
           Thành viên
           {members.length > 0 && (
-            <span className="badge badge-blue" style={{marginLeft:2,padding:'1px 6px',fontSize:10}}>
+            <span className="badge badge-blue" style={{marginLeft:2,padding:"1px 6px",fontSize:10}}>
               {members.length}
             </span>
           )}
@@ -143,7 +178,7 @@ export function GroupInteraction() {
           <span className={styles.tabIcon}>📊</span>
           Nhật ký
           {logs.length > 0 && (
-            <span className="badge badge-blue" style={{marginLeft:2,padding:'1px 6px',fontSize:10}}>
+            <span className="badge badge-blue" style={{marginLeft:2,padding:"1px 6px",fontSize:10}}>
               {logs.length}
             </span>
           )}
@@ -197,10 +232,7 @@ export function GroupInteraction() {
         </div>
       )}
 
-      {/* ── Scheduler Modal ── */}
-      {showScheduler && (
-        <SchedulerModal onClose={() => setShowScheduler(false)} />
-      )}
+      {showScheduler && <SchedulerModal onClose={() => setShowScheduler(false)} />}
     </div>
   );
 }
@@ -239,30 +271,25 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
   const handleSelectRange = () => {
     const from = parseInt(fromStt), to = parseInt(toStt);
     if (isNaN(from) || isNaN(to) || from > to) return;
-    const ids = filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId);
-    onSelectRange(ids);
+    onSelectRange(filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId));
   };
 
   const handleClearRange = () => {
     const from = parseInt(fromStt), to = parseInt(toStt);
     if (isNaN(from) || isNaN(to) || from > to) return;
-    const ids = filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId);
-    onClearRange(ids);
+    onClearRange(filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId));
   };
 
-  // Xử lý click hàng: shift+click để chọn range
   const handleRowClick = (userId, index, e) => {
     if (e.shiftKey && lastClickedIndexRef.current !== null) {
-      // Chọn tất cả từ lastClicked đến index hiện tại
       const from = Math.min(lastClickedIndexRef.current, index);
       const to   = Math.max(lastClickedIndexRef.current, index);
-      const rangeIds = filtered.slice(from, to + 1).map(m => m.userId);
-      // Xác định nên tick hay untick dựa vào trạng thái của ô đầu tiên trong range
+      const rangeIds    = filtered.slice(from, to + 1).map(m => m.userId);
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
       rangeIds.forEach(id => {
-        const isSelected = selectedMembers.includes(id);
-        if (shouldSelect && !isSelected) onToggle(id);
-        else if (!shouldSelect && isSelected) onToggle(id);
+        const isSel = selectedMembers.includes(id);
+        if (shouldSelect && !isSel) onToggle(id);
+        else if (!shouldSelect && isSel) onToggle(id);
       });
     } else {
       onToggle(userId);
@@ -272,50 +299,27 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
 
   return (
     <div className={styles.tableWrap}>
-      <div style={{
-        padding: "8px 12px",
-        borderBottom: "1px solid var(--border)",
-        background: "var(--bg)",
-      }}>
+      <div style={{ padding:"8px 12px", borderBottom:"1px solid var(--border)", background:"var(--bg)" }}>
         <input
           type="text"
           placeholder="🔍 Tìm kiếm theo tên hoặc SĐT..."
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
-          style={{
-            width: "100%",
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: "1px solid var(--border)",
-            background: "var(--bg2)",
-            color: "var(--text)",
-            fontSize: 13,
-            outline: "none",
-            boxSizing: "border-box",
-          }}
+          style={{ width:"100%", padding:"6px 10px", borderRadius:6, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:13, outline:"none", boxSizing:"border-box" }}
         />
         {searchText && (
-          <div style={{ fontSize: 11, color: "var(--text2)", marginTop: 4 }}>
+          <div style={{ fontSize:11, color:"var(--text2)", marginTop:4 }}>
             Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
           </div>
         )}
-        {/* Chọn theo STT */}
         {members.length > 0 && (
           <div style={{ display:"flex", alignItems:"center", gap:6, marginTop:8, flexWrap:"wrap" }}>
             <span style={{ fontSize:12, color:"var(--text2)" }}>Chọn STT từ</span>
-            <input
-              type="number" min={1} value={fromStt}
-              onChange={e => setFromStt(e.target.value)}
-              placeholder="1"
-              style={{ width:60, padding:"3px 6px", borderRadius:4, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:12, outline:"none" }}
-            />
+            <input type="number" min={1} value={fromStt} onChange={e => setFromStt(e.target.value)} placeholder="1"
+              style={{ width:60, padding:"3px 6px", borderRadius:4, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:12, outline:"none" }} />
             <span style={{ fontSize:12, color:"var(--text2)" }}>đến</span>
-            <input
-              type="number" min={1} value={toStt}
-              onChange={e => setToStt(e.target.value)}
-              placeholder="30"
-              style={{ width:60, padding:"3px 6px", borderRadius:4, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:12, outline:"none" }}
-            />
+            <input type="number" min={1} value={toStt} onChange={e => setToStt(e.target.value)} placeholder="30"
+              style={{ width:60, padding:"3px 6px", borderRadius:4, border:"1px solid var(--border)", background:"var(--bg2)", color:"var(--text)", fontSize:12, outline:"none" }} />
             <button className="btn btn-primary btn-sm" onClick={handleSelectRange}>✓ Chọn</button>
             <button className="btn btn-ghost btn-sm" onClick={handleClearRange}>✕ Bỏ</button>
           </div>
@@ -325,9 +329,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
       <table className={styles.table}>
         <thead>
           <tr>
-            <th style={{width:32}}>
-              <input type="checkbox" checked={allFilteredSelected} onChange={handleToggleAll} />
-            </th>
+            <th style={{width:32}}><input type="checkbox" checked={allFilteredSelected} onChange={handleToggleAll} /></th>
             <th style={{width:36}}>STT</th>
             <th style={{width:34}}>Ảnh</th>
             <th>Tên</th>
@@ -335,7 +337,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
             <th style={{width:88}}>Ngày sinh</th>
             <th style={{width:108}}>SĐT</th>
             <th style={{width:108}}>Vai trò</th>
-            <th>Trạng thái</th>
+            <th style={{minWidth:180}}>Trạng thái</th>
           </tr>
         </thead>
         <tbody>
@@ -346,7 +348,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
                 key={m.userId || m.stt}
                 className={`${sel ? styles.rowSelected : ""} ${m.statusObj ? styles.rowDone : ""}`}
                 onClick={(e) => handleRowClick(m.userId, idx, e)}
-                style={{ userSelect: "none" }}
+                style={{ userSelect:"none" }}
               >
                 <td onClick={(e) => e.stopPropagation()}>
                   <input type="checkbox" checked={sel} onChange={() => {
@@ -357,13 +359,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
                 <td className={styles.mono}>{m.stt}</td>
                 <td>
                   {m.avatar
-                    ? <img
-                        src={m.avatar}
-                        alt=""
-                        className={styles.memberAvatar}
-                        referrerPolicy="no-referrer"
-                        onError={(e) => { e.target.style.display = "none"; }}
-                      />
+                    ? <img src={m.avatar} alt="" className={styles.memberAvatar} referrerPolicy="no-referrer" onError={(e) => { e.target.style.display = "none"; }} />
                     : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
                   }
                 </td>
@@ -372,19 +368,9 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
                 <td className={styles.mono}>{m.dob || "—"}</td>
                 <td className={styles.mono}>{m.phone || "—"}</td>
                 <td>{roleLabel(m.role)}</td>
-
+                {/* ✅ Mỗi hành động 1 badge — hover để xem chi tiết lỗi */}
                 <td className={styles.statusCell}>
-                  {m.statusObj ? (
-                    <span className={
-                      m.statusObj.status === "success" ? "badge badge-green" :
-                      m.statusObj.status === "error"   ? "badge badge-red"   :
-                      "badge badge-yellow"
-                    }>
-                      {m.statusObj.label}
-                    </span>
-                  ) : (
-                    <span className={styles.pending}>—</span>
-                  )}
+                  <StatusCell statusObj={m.statusObj} />
                 </td>
               </tr>
             );
@@ -399,24 +385,19 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
    ConfigPanel
 ══════════════════════════════════════════════════════════════════════════════ */
 function ConfigPanel({ config, onChange }) {
-  const fileInputRef  = useRef(null);
+  const fileInputRef = useRef(null);
   const [uploading, setUploading]     = useState(false);
   const [uploadError, setUploadError] = useState("");
-
   const imageSources = config.imageSources || [];
 
   const handleFileChange = async (e) => {
     const files = Array.from(e.target.files);
     if (!files.length) return;
-    setUploading(true);
-    setUploadError("");
+    setUploading(true); setUploadError("");
     try {
       const formData = new FormData();
       files.forEach((f) => formData.append("images", f));
-      const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/messages/upload-images`, {
-        method: "POST",
-        body: formData,
-      });
+      const res  = await fetch(`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/messages/upload-images`, { method:"POST", body:formData });
       const data = await res.json();
       if (!data.success) throw new Error(data.error || "Upload thất bại");
       onChange({ imageSources: [...imageSources, ...data.files] });
@@ -428,147 +409,84 @@ function ConfigPanel({ config, onChange }) {
     }
   };
 
-  const removeImage = (idx) => {
-    onChange({ imageSources: imageSources.filter((_, i) => i !== idx) });
-  };
-
-  const clearImages = () => onChange({ imageSources: [] });
-
   return (
     <div className={styles.configGrid}>
-
-      {/* ── Hành động ── */}
       <div className={styles.configSection}>
         <div className={styles.configTitle}>🎯 Chọn hành động</div>
 
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          background: "var(--bg2)",
-          border: "1px solid var(--border)",
-          borderRadius: 8,
-          padding: "8px 12px",
-          marginBottom: 10,
-        }}>
-          <input
-            type="checkbox"
-            id="skipLeaders"
-            checked={!!config.skipLeaders}
-            onChange={(e) => onChange({ skipLeaders: e.target.checked })}
-            style={{ cursor: "pointer", width: 15, height: 15 }}
-          />
-          <label htmlFor="skipLeaders" style={{ cursor: "pointer", fontSize: 13, userSelect: "none" }}>
+        <div style={{ display:"flex", alignItems:"center", gap:8, background:"var(--bg2)", border:"1px solid var(--border)", borderRadius:8, padding:"8px 12px", marginBottom:10 }}>
+          <input type="checkbox" id="skipLeaders" checked={!!config.skipLeaders}
+            onChange={(e) => onChange({ skipLeaders: e.target.checked })} style={{ cursor:"pointer", width:15, height:15 }} />
+          <label htmlFor="skipLeaders" style={{ cursor:"pointer", fontSize:13, userSelect:"none" }}>
             🚫 Bỏ qua <b>Trưởng nhóm</b> & <b>Phó nhóm</b> khi chạy
           </label>
         </div>
 
-        {/* Kết bạn */}
         <div className={styles.actionCheckbox}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={config.doAddFriend}
-              onChange={(e) => onChange({ doAddFriend: e.target.checked })} />
+            <input type="checkbox" checked={config.doAddFriend} onChange={(e) => onChange({ doAddFriend: e.target.checked })} />
             <span>🤝 Kết bạn</span>
           </label>
           {config.doAddFriend && (
             <div className={styles.configField} style={{marginTop:6}}>
               <label>Lời nhắn kết bạn</label>
-              <textarea rows={3} value={config.friendMsg}
-                onChange={(e) => onChange({ friendMsg: e.target.value })}
-                placeholder="Xin chào {name}, mình muốn kết bạn!" />
+              <textarea rows={3} value={config.friendMsg} onChange={(e) => onChange({ friendMsg: e.target.value })} placeholder="Xin chào {name}, mình muốn kết bạn!" />
               <span className={styles.hint}>Dùng {"{name}"} để thay tên thành viên</span>
             </div>
           )}
         </div>
 
-        {/* Nhắn tin */}
         <div className={styles.actionCheckbox}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={config.doSendMessage}
-              onChange={(e) => onChange({ doSendMessage: e.target.checked })} />
+            <input type="checkbox" checked={config.doSendMessage} onChange={(e) => onChange({ doSendMessage: e.target.checked })} />
             <span>💬 Nhắn tin</span>
           </label>
           {config.doSendMessage && (
             <div className={styles.configField} style={{marginTop:6}}>
               <label>Nội dung tin nhắn</label>
-              <textarea rows={4} value={config.messageText}
-                onChange={(e) => onChange({ messageText: e.target.value })}
-                placeholder="Xin chào {name}..." />
+              <textarea rows={4} value={config.messageText} onChange={(e) => onChange({ messageText: e.target.value })} placeholder="Xin chào {name}..." />
               <span className={styles.hint}>Dùng {"{name}"} để thay tên thành viên</span>
             </div>
           )}
         </div>
 
-        {/* Gửi ảnh */}
         <div className={styles.actionCheckbox}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={!!config.doSendImage}
-              onChange={(e) => onChange({ doSendImage: e.target.checked })} />
+            <input type="checkbox" checked={!!config.doSendImage} onChange={(e) => onChange({ doSendImage: e.target.checked })} />
             <span>🖼 Gửi ảnh</span>
           </label>
-
           {config.doSendImage && (
             <div className={styles.configField} style={{marginTop:8}}>
               <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading}
-                >
+                <button className="btn btn-primary btn-sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
                   {uploading ? "⏳ Đang upload..." : "📁 Chọn ảnh"}
                 </button>
                 {imageSources.length > 0 && (
-                  <button className="btn btn-ghost btn-sm" onClick={clearImages}>
-                    🗑 Xoá tất cả
-                  </button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => onChange({ imageSources: [] })}>🗑 Xoá tất cả</button>
                 )}
                 <span className={styles.hint} style={{margin:0}}>
-                  {imageSources.length > 0
-                    ? `${imageSources.length} ảnh đã chọn — gửi lần lượt theo thứ tự`
-                    : "Chọn 1 hoặc nhiều ảnh"}
+                  {imageSources.length > 0 ? `${imageSources.length} ảnh đã chọn` : "Chọn 1 hoặc nhiều ảnh"}
                 </span>
               </div>
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/gif,image/webp"
-                style={{display:"none"}}
-                onChange={handleFileChange}
-              />
-
-              {uploadError && (
-                <div className={styles.warnText} style={{marginTop:4}}>⚠️ {uploadError}</div>
-              )}
-
+              <input ref={fileInputRef} type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp" style={{display:"none"}} onChange={handleFileChange} />
+              {uploadError && <div className={styles.warnText} style={{marginTop:4}}>⚠️ {uploadError}</div>}
               {imageSources.length > 0 && (
                 <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10,maxHeight:220,overflowY:"auto",padding:4}}>
                   {imageSources.map((img, idx) => (
                     <div key={idx} style={{position:"relative"}}>
-                      <img
-                        src={`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}${img.previewUrl}`}
-                        alt={img.originalName}
-                        title={`${idx + 1}. ${img.originalName}`}
-                        style={{width:72,height:72,objectFit:"cover",borderRadius:6,border:"2px solid var(--border)",cursor:"default"}}
-                      />
-                      <div style={{position:"absolute",top:2,left:4,fontSize:10,fontWeight:700,color:"#fff",textShadow:"0 0 4px #000"}}>
-                        {idx + 1}
-                      </div>
-                      <button
-                        onClick={() => removeImage(idx)}
+                      <img src={`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}${img.previewUrl}`} alt={img.originalName}
+                        title={`${idx+1}. ${img.originalName}`}
+                        style={{width:72,height:72,objectFit:"cover",borderRadius:6,border:"2px solid var(--border)"}} />
+                      <div style={{position:"absolute",top:2,left:4,fontSize:10,fontWeight:700,color:"#fff",textShadow:"0 0 4px #000"}}>{idx+1}</div>
+                      <button onClick={() => onChange({ imageSources: imageSources.filter((_,i) => i !== idx) })}
                         style={{position:"absolute",top:-6,right:-6,width:18,height:18,borderRadius:"50%",background:"#ef4444",color:"#fff",border:"none",cursor:"pointer",fontSize:11,lineHeight:"18px",textAlign:"center",padding:0}}
-                        title="Xoá ảnh này"
                       >✕</button>
                     </div>
                   ))}
                 </div>
               )}
-
               {imageSources.length === 0 && !uploading && (
-                <div className={styles.warnText} style={{marginTop:6}}>
-                  ⚠️ Chưa có ảnh nào — hãy chọn ảnh trước khi chạy
-                </div>
+                <div className={styles.warnText} style={{marginTop:6}}>⚠️ Chưa có ảnh nào — hãy chọn ảnh trước khi chạy</div>
               )}
             </div>
           )}
@@ -579,32 +497,24 @@ function ConfigPanel({ config, onChange }) {
         )}
       </div>
 
-      {/* ── Thời gian & vòng lặp ── */}
       <div className={styles.configSection}>
         <div className={styles.configTitle}>⏱ Thời gian & vòng lặp</div>
-
         <div className={styles.configField}>
           <label>Delay giữa các lượt (giây)</label>
           <div className={styles.rangeRow}>
-            <input type="number" value={config.delayMin} min={1}
-              onChange={(e) => onChange({ delayMin: +e.target.value })} />
+            <input type="number" value={config.delayMin} min={1} onChange={(e) => onChange({ delayMin: +e.target.value })} />
             <span>→</span>
-            <input type="number" value={config.delayMax} min={1}
-              onChange={(e) => onChange({ delayMax: +e.target.value })} />
+            <input type="number" value={config.delayMax} min={1} onChange={(e) => onChange({ delayMax: +e.target.value })} />
           </div>
           <span className={styles.hint}>Random trong khoảng này để tránh bị block</span>
         </div>
-
         <div className={styles.configField}>
           <label>Số vòng lặp</label>
-          <input type="number" value={config.maxLoops} min={1}
-            onChange={(e) => onChange({ maxLoops: +e.target.value })} />
+          <input type="number" value={config.maxLoops} min={1} onChange={(e) => onChange({ maxLoops: +e.target.value })} />
         </div>
-
         <div className={styles.configField}>
           <label>Nghỉ giữa vòng lặp (phút)</label>
-          <input type="number" value={config.interval2Loop} min={1}
-            onChange={(e) => onChange({ interval2Loop: +e.target.value })} />
+          <input type="number" value={config.interval2Loop} min={1} onChange={(e) => onChange({ interval2Loop: +e.target.value })} />
         </div>
       </div>
     </div>
@@ -612,8 +522,73 @@ function ConfigPanel({ config, onChange }) {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
-   LogPanel
+   LogPanel — hỗ trợ cả format mới (actions[]) và format cũ
 ══════════════════════════════════════════════════════════════════════════════ */
+const ACTION_BADGE = {
+  addFriend:   <span className="badge badge-blue">🤝 Kết bạn</span>,
+  sendMessage: <span className="badge badge-yellow">💬 Nhắn tin</span>,
+  sendImage:   <span className="badge badge-purple">🖼 Gửi ảnh</span>,
+  system:      <span className="badge badge-green">⚙ Hệ thống</span>,
+};
+
+function LogRow({ log, i }) {
+  // ✅ Format mới: 1 log/member, có actions[]
+  if (Array.isArray(log.actions) && log.actions.length > 0) {
+    return (
+      <tr key={i}>
+        <td className={styles.mono} style={{fontSize:10}}>
+          {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
+        </td>
+        <td>{log.accountName || "—"}</td>
+        <td>{log.memberName  || "—"}</td>
+        <td>
+          <div style={{ display:"flex", flexWrap:"wrap", gap:3 }}>
+            {log.actions.map((a, j) => (
+              <span key={j}>{ACTION_BADGE[a.action] || <span className="badge badge-blue">{a.action}</span>}</span>
+            ))}
+          </div>
+        </td>
+        <td>
+          {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
+          {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
+          {log.status === "error"   && <span className="badge badge-red">✗ Lỗi</span>}
+        </td>
+        <td style={{fontSize:11}}>
+          <div style={{ display:"flex", flexDirection:"column", gap:2 }}>
+            {log.actions.map((a, j) => {
+              const lbl   = { addFriend:"🤝 Kết bạn", sendMessage:"💬 Nhắn tin", sendImage:"🖼 Gửi ảnh" }[a.action] || a.action;
+              const color = a.success ? "var(--green,#22c55e)" : "var(--red,#ef4444)";
+              return (
+                <span key={j} style={{ color }}>
+                  {a.success ? "✓" : "✗"} {lbl}: {a.message}
+                </span>
+              );
+            })}
+          </div>
+        </td>
+      </tr>
+    );
+  }
+
+  // Format cũ: 1 log/hành động đơn lẻ
+  return (
+    <tr key={i}>
+      <td className={styles.mono} style={{fontSize:10}}>
+        {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
+      </td>
+      <td>{log.accountName || "—"}</td>
+      <td>{log.memberName  || "—"}</td>
+      <td>{ACTION_BADGE[log.action] || null}</td>
+      <td>
+        {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
+        {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
+        {log.status === "error"   && <span className="badge badge-red">✗ Lỗi</span>}
+      </td>
+      <td style={{fontSize:11, color:"var(--text2)"}}>{log.message || log.summary}</td>
+    </tr>
+  );
+}
+
 function LogPanel({ logs }) {
   if (!logs.length) return (
     <div className={styles.emptyState}>
@@ -627,36 +602,16 @@ function LogPanel({ logs }) {
       <table className={styles.table}>
         <thead>
           <tr>
-            <th style={{width:130}}>Thời gian</th>
-            <th style={{width:130}}>Tài khoản</th>
-            <th style={{width:130}}>Thành viên</th>
-            <th style={{width:100}}>Hành động</th>
+            <th style={{width:80}}>Thời gian</th>
+            <th style={{width:120}}>Tài khoản</th>
+            <th style={{width:120}}>Thành viên</th>
+            <th style={{width:150}}>Hành động</th>
             <th style={{width:80}}>Kết quả</th>
             <th>Chi tiết</th>
           </tr>
         </thead>
         <tbody>
-          {logs.map((log, i) => (
-            <tr key={i}>
-              <td className={styles.mono} style={{fontSize:10}}>
-                {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
-              </td>
-              <td>{log.accountName || "—"}</td>
-              <td>{log.memberName || "—"}</td>
-              <td>
-                {log.action === "addFriend"   && <span className="badge badge-blue">🤝 Kết bạn</span>}
-                {log.action === "sendMessage" && <span className="badge badge-yellow">💬 Nhắn tin</span>}
-                {log.action === "sendImages"  && <span className="badge badge-purple">🖼 Gửi ảnh</span>}
-                {log.action === "system"      && <span className="badge badge-green">⚙ Hệ thống</span>}
-              </td>
-              <td>
-                {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
-                {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
-                {log.status === "error"   && <span className="badge badge-red">✗ Lỗi</span>}
-              </td>
-              <td style={{fontSize:11,color:"var(--text2)"}}>{log.message}</td>
-            </tr>
-          ))}
+          {logs.map((log, i) => <LogRow key={i} log={log} i={i} />)}
         </tbody>
       </table>
     </div>
@@ -673,35 +628,21 @@ function Toast({ toast, onClose }) {
   }, [onClose, toast.duration]);
 
   const cfg = {
-    success: { bg: "#22c55e", border: "#16a34a" },
-    error:   { bg: "#ef4444", border: "#dc2626" },
-    warning: { bg: "#f59e0b", border: "#d97706" },
-    info:    { bg: "#3b82f6", border: "#2563eb" },
-  }[toast.type] || { bg: "#3b82f6", border: "#2563eb" };
+    success: { bg:"#22c55e", border:"#16a34a" },
+    error:   { bg:"#ef4444", border:"#dc2626" },
+    warning: { bg:"#f59e0b", border:"#d97706" },
+    info:    { bg:"#3b82f6", border:"#2563eb" },
+  }[toast.type] || { bg:"#3b82f6", border:"#2563eb" };
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        background: cfg.bg,
-        border: `1px solid ${cfg.border}`,
-        color: "#fff",
-        borderRadius: 8,
-        padding: "10px 16px",
-        fontSize: 13,
-        lineHeight: 1.5,
-        boxShadow: "0 4px 16px rgba(0,0,0,0.25)",
-        cursor: "pointer",
-        userSelect: "none",
-        maxWidth: 340,
-        wordBreak: "break-word",
-        animation: "toastIn 0.2s ease",
-      }}
-    >
+    <div onClick={onClose} style={{
+      background: cfg.bg, border:`1px solid ${cfg.border}`, color:"#fff",
+      borderRadius:8, padding:"10px 16px", fontSize:13, lineHeight:1.5,
+      boxShadow:"0 4px 16px rgba(0,0,0,0.25)", cursor:"pointer", userSelect:"none",
+      maxWidth:340, wordBreak:"break-word", animation:"toastIn 0.2s ease",
+    }}>
       {toast.message}
-      <div style={{ fontSize: 10, opacity: 0.75, marginTop: 2 }}>
-        Nhấn để đóng
-      </div>
+      <div style={{ fontSize:10, opacity:0.75, marginTop:2 }}>Nhấn để đóng</div>
     </div>
   );
 }
@@ -712,22 +653,12 @@ export function ToastContainer() {
     <>
       <style>{`
         @keyframes toastIn {
-          from { opacity: 0; transform: translateX(40px); }
-          to   { opacity: 1; transform: translateX(0); }
+          from { opacity:0; transform:translateX(40px); }
+          to   { opacity:1; transform:translateX(0); }
         }
       `}</style>
-      <div style={{
-        position: "fixed",
-        top: 16,
-        right: 16,
-        zIndex: 9999,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      }}>
-        {toasts.map((t) => (
-          <Toast key={t.id} toast={t} onClose={() => removeToast(t.id)} />
-        ))}
+      <div style={{ position:"fixed", top:16, right:16, zIndex:9999, display:"flex", flexDirection:"column", gap:8 }}>
+        {toasts.map((t) => <Toast key={t.id} toast={t} onClose={() => removeToast(t.id)} />)}
       </div>
     </>
   );
