@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect } from "react";
 import { useStore } from "../store/useStore";
 import axios from "axios";
 import styles from "./ZaloBrowser.module.css";
@@ -6,12 +6,43 @@ import styles from "./ZaloBrowser.module.css";
 const API = `${"https://toolzalo.onrender.com"}/api`;
 
 export function ZaloBrowser() {
-  const accounts = useStore((s) => s.accounts);
+  const storeAccounts = useStore((s) => s.accounts);
 
+  // Accounts lấy trực tiếp từ backend (có đúng accountId mà backend đang dùng)
+  const [backendAccounts, setBackendAccounts] = useState([]);
   const [activeId,  setActiveId]  = useState(null);
   const [iframeUrl, setIframeUrl] = useState(null);
   const [loadingId, setLoadingId] = useState(null);
   const [error,     setError]     = useState(null);
+
+  // Lấy accounts từ backend khi component mount hoặc storeAccounts thay đổi
+  useEffect(() => {
+    const fetchBackendAccounts = async () => {
+      try {
+        const res = await axios.get(`${API}/accounts`);
+        if (res.data?.success && Array.isArray(res.data.accounts)) {
+          setBackendAccounts(res.data.accounts);
+        }
+      } catch (err) {
+        console.error("[ZaloBrowser] fetchBackendAccounts lỗi:", err.message);
+        // Fallback: dùng storeAccounts nếu backend không trả về
+        setBackendAccounts(storeAccounts);
+      }
+    };
+    fetchBackendAccounts();
+  }, [storeAccounts]);
+
+  // Merge thông tin: ưu tiên avatar/name từ store (đẹp hơn), dùng accountId từ backend
+  const accounts = backendAccounts.map(backendAcc => {
+    // Tìm account tương ứng trong store theo phone hoặc name để lấy avatar
+    const storeAcc = storeAccounts.find(
+      s => s.phone === backendAcc.phone || s.name === backendAcc.name
+    );
+    return {
+      ...backendAcc,
+      avatar: backendAcc.avatar || storeAcc?.avatar || "",
+    };
+  });
 
   const handleOpenZalo = useCallback(async (acc) => {
     if (loadingId) return;
@@ -24,7 +55,7 @@ export function ZaloBrowser() {
         setActiveId(acc.accountId);
         setIframeUrl(res.data.url);
       } else {
-        setError("Không thể mở Zalo cho tài khoản này.");
+        setError(res.data?.error || "Không thể mở Zalo cho tài khoản này.");
       }
     } catch (err) {
       setError(err?.response?.data?.error || "Lỗi kết nối server.");
