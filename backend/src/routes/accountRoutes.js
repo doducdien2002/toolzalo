@@ -10,6 +10,17 @@ const openBrowsers = new Map();
 const sessionTokens = new Map();
 
 // ─────────────────────────────────────────────
+// Helper: kiểm tra cookie có hợp lệ không
+// ─────────────────────────────────────────────
+function isValidCookie(cookie) {
+  if (!cookie) return false;
+  if (typeof cookie === "string") return cookie.trim().length > 0;
+  if (Array.isArray(cookie)) return cookie.length > 0;
+  if (typeof cookie === "object") return Object.keys(cookie).length > 0;
+  return false;
+}
+
+// ─────────────────────────────────────────────
 // GET /api/accounts — danh sách tất cả tài khoản
 // ─────────────────────────────────────────────
 accountRoutes.get("/", (req, res) => {
@@ -173,10 +184,29 @@ accountRoutes.post("/:accountId/open-zalo", (req, res) => {
   const { accountId } = req.params;
 
   const account = zaloManager.getAccountById(accountId);
+
+  // ── Debug log ──
+  console.log("[open-zalo] accountId:", accountId);
+  console.log("[open-zalo] account found:", !!account);
+  if (account) {
+    console.log("[open-zalo] cookie type:", typeof account.cookie);
+    console.log("[open-zalo] cookie isArray:", Array.isArray(account.cookie));
+    console.log("[open-zalo] cookie valid:", isValidCookie(account.cookie));
+    if (typeof account.cookie === "string") {
+      console.log("[open-zalo] cookie length:", account.cookie.length);
+      console.log("[open-zalo] cookie preview:", account.cookie.slice(0, 80));
+    } else if (Array.isArray(account.cookie)) {
+      console.log("[open-zalo] cookie array length:", account.cookie.length);
+    }
+  }
+
   if (!account) {
     return res.status(404).json({ success: false, error: "Không tìm thấy tài khoản" });
   }
-  if (!account.cookie) {
+
+  // ── FIX: kiểm tra cookie robust hơn ──
+  if (!isValidCookie(account.cookie)) {
+    console.warn("[open-zalo] ❌ Cookie không hợp lệ cho accountId:", accountId);
     return res.status(400).json({ success: false, error: "Tài khoản chưa có cookie (Pending)" });
   }
 
@@ -195,6 +225,7 @@ accountRoutes.post("/:accountId/open-zalo", (req, res) => {
   const protocol = req.headers["x-forwarded-proto"]?.split(",")[0].trim() || req.protocol;
   const url = `${protocol}://${req.get("host")}/api/accounts/zalo-session/${token}`;
 
+  console.log("[open-zalo] ✅ Token created, url:", url);
   return res.json({ success: true, url, expiresIn: 60 });
 });
 
@@ -262,7 +293,7 @@ accountRoutes.post("/:accountId/open-browser", async (req, res) => {
     const page = (await browser.pages())[0] || await browser.newPage();
     await page.setUserAgent(userAgent);
 
-    if (cookieStr) {
+    if (isValidCookie(cookieStr)) {
       // Live: inject cookie → vào chat.zalo.me
       await page.goto("https://chat.zalo.me/", { waitUntil: "domcontentloaded", timeout: 30000 });
 
