@@ -1,6 +1,5 @@
 import { Router } from "express";
 import crypto from "crypto";
-import puppeteer from "puppeteer";
 
 export const accountRoutes = Router();
 
@@ -202,8 +201,23 @@ accountRoutes.post("/:accountId/open-zalo", (req, res) => {
 // ─────────────────────────────────────────────
 // POST /api/accounts/:accountId/open-browser
 // Mở Puppeteer browser thật (có/không có cookie)
+// Chỉ hoạt động khi chạy local — trên server sẽ trả 501
 // ─────────────────────────────────────────────
 accountRoutes.post("/:accountId/open-browser", async (req, res) => {
+  // Lazy import puppeteer — tránh crash khi package không được cài (vd: Render)
+  let puppeteer;
+  try {
+    puppeteer = (await import("puppeteer")).default;
+  } catch {
+    return res.status(501).json({
+      success: false,
+      error:
+        "Tính năng mở browser không khả dụng trên server này. " +
+        "Chức năng này chỉ dùng được khi chạy local (cần GUI). " +
+        "Hãy dùng 'Mở Zalo Web' (open-zalo) thay thế.",
+    });
+  }
+
   const zaloManager = req.app.get("zaloManager");
   const { accountId } = req.params;
 
