@@ -1,19 +1,27 @@
 import { Router } from "express";
-
+import crypto from "crypto";
+import puppeteer from "puppeteer";
 
 export const accountRoutes = Router();
 
-// Giu map accountId browser de tranh mo trung
+// ── Map quản lý browser Puppeteer đang mở ──
 const openBrowsers = new Map();
 
-// GET all accounts
+// ── Map token tạm thời để mở Zalo Web (hết hạn 60s) ──
+const sessionTokens = new Map();
+
+// ─────────────────────────────────────────────
+// GET /api/accounts — danh sách tất cả tài khoản
+// ─────────────────────────────────────────────
 accountRoutes.get("/", (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   const accounts = zaloManager.getAccounts();
   res.json({ success: true, accounts });
 });
 
-// POST add new account via cookie
+// ─────────────────────────────────────────────
+// POST /api/accounts/add — thêm tài khoản qua cookie
+// ─────────────────────────────────────────────
 accountRoutes.post("/add", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   const { cookie, imei, userAgent } = req.body;
@@ -24,7 +32,9 @@ accountRoutes.post("/add", async (req, res) => {
   res.json(result);
 });
 
-// POST dang nhap bang so dien thoai + mat khau (luu store, cho quet QR sau)
+// ─────────────────────────────────────────────
+// POST /api/accounts/login-password
+// ─────────────────────────────────────────────
 accountRoutes.post("/login-password", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   const { phone, password, imei, userAgent } = req.body;
@@ -40,14 +50,84 @@ accountRoutes.post("/login-password", async (req, res) => {
   }
 });
 
-// DELETE remove account
+// ─────────────────────────────────────────────
+// GET /api/accounts/zalo-session/:token
+// ĐẶT TRƯỚC /:accountId để tránh route conflict
+// Dùng token → set cookie vào response → redirect sang Zalo Web
+// ─────────────────────────────────────────────
+accountRoutes.get("/zalo-session/:token", (req, res) => {
+  const { token } = req.params;
+  const session = sessionTokens.get(token);
+
+  if (!session || Date.now() > session.expiresAt) {
+    sessionTokens.delete(token);
+    return res.status(410).send(`
+      <html>
+        <head><meta charset="utf-8"><title>Hết hạn</title></head>
+        <body style="font-family:sans-serif;text-align:center;padding:80px;color:#374151">
+          <div style="font-size:48px">⏰</div>
+          <h2>Link đã hết hạn</h2>
+          <p style="color:#6b7280">Vui lòng quay lại và thử mở lại từ danh sách tài khoản.</p>
+          <script>setTimeout(()=>window.close(),3000)</script>
+        </body>
+      </html>
+    `);
+  }
+
+  // Xoá token ngay (one-time use)
+  sessionTokens.delete(token);
+
+  // Parse cookie sang array
+  let cookieArr = session.cookie;
+  if (typeof cookieArr === "string") {
+    try {
+      cookieArr = JSON.parse(cookieArr);
+    } catch {
+      cookieArr = cookieArr
+        .split(";")
+        .map((c) => {
+          const idx   = c.indexOf("=");
+          const name  = c.slice(0, idx).trim();
+          const value = c.slice(idx + 1).trim();
+          return { name, value };
+        })
+        .filter((c) => c.name);
+    }
+  }
+  if (!Array.isArray(cookieArr) && typeof cookieArr === "object") {
+    cookieArr = Object.entries(cookieArr).map(([name, value]) => ({
+      name,
+      value: String(value),
+    }));
+  }
+
+  // Set cookie vào response (browser sẽ gửi lên chat.zalo.me)
+  for (const c of (cookieArr || [])) {
+    if (!c.name || !c.value) continue;
+    res.cookie(c.name, c.value, {
+      domain:   ".zalo.me",
+      path:     "/",
+      secure:   true,
+      sameSite: "None",
+      httpOnly: false,
+    });
+  }
+
+  return res.redirect("https://chat.zalo.me");
+});
+
+// ─────────────────────────────────────────────
+// DELETE /api/accounts/:accountId
+// ─────────────────────────────────────────────
 accountRoutes.delete("/:accountId", (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   zaloManager.removeAccount(req.params.accountId);
   res.json({ success: true });
 });
 
-// GET so ban be
+// ─────────────────────────────────────────────
+// GET /api/accounts/:accountId/friends/count
+// ─────────────────────────────────────────────
 accountRoutes.get("/:accountId/friends/count", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   const { accountId } = req.params;
@@ -55,7 +135,9 @@ accountRoutes.get("/:accountId/friends/count", async (req, res) => {
     const api = zaloManager.getZaloApi(accountId);
     if (!api) return res.status(404).json({ success: false, error: "Account not found" });
     const result = await api.getFriendList();
-    const count = Array.isArray(result?.data) ? result.data.length : (result?.total ?? result?.count ?? 0);
+    const count = Array.isArray(result?.data)
+      ? result.data.length
+      : (result?.total ?? result?.count ?? 0);
     res.json({ success: true, count });
   } catch (err) {
     console.error(`[friends/count] ${accountId}:`, err.message);
@@ -63,7 +145,9 @@ accountRoutes.get("/:accountId/friends/count", async (req, res) => {
   }
 });
 
-// GET so nhom
+// ─────────────────────────────────────────────
+// GET /api/accounts/:accountId/groups/count
+// ─────────────────────────────────────────────
 accountRoutes.get("/:accountId/groups/count", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   const { accountId } = req.params;
@@ -71,7 +155,9 @@ accountRoutes.get("/:accountId/groups/count", async (req, res) => {
     const api = zaloManager.getZaloApi(accountId);
     if (!api) return res.status(404).json({ success: false, error: "Account not found" });
     const result = await api.getGroupList();
-    const count = Array.isArray(result?.data) ? result.data.length : (result?.total ?? result?.count ?? 0);
+    const count = Array.isArray(result?.data)
+      ? result.data.length
+      : (result?.total ?? result?.count ?? 0);
     res.json({ success: true, count });
   } catch (err) {
     console.error(`[groups/count] ${accountId}:`, err.message);
@@ -79,9 +165,44 @@ accountRoutes.get("/:accountId/groups/count", async (req, res) => {
   }
 });
 
-// POST mo trinh duyet Zalo
-// - Co cookie (Live)    => inject cookie => vao chat.zalo.me
-// - Khong cookie (Pending) => mo trang QR => cho login => lay cookie => upgrade Live
+// ─────────────────────────────────────────────
+// POST /api/accounts/:accountId/open-zalo
+// Tạo one-time token → frontend dùng để mở web Zalo
+// ─────────────────────────────────────────────
+accountRoutes.post("/:accountId/open-zalo", (req, res) => {
+  const zaloManager = req.app.get("zaloManager");
+  const { accountId } = req.params;
+
+  const account = zaloManager.getAccountById(accountId);
+  if (!account) {
+    return res.status(404).json({ success: false, error: "Không tìm thấy tài khoản" });
+  }
+  if (!account.cookie) {
+    return res.status(400).json({ success: false, error: "Tài khoản chưa có cookie (Pending)" });
+  }
+
+  // Tạo one-time token, hết hạn sau 60s
+  const token = crypto.randomBytes(32).toString("hex");
+  sessionTokens.set(token, {
+    cookie:    account.cookie,
+    imei:      account.imei,
+    userAgent: account.userAgent,
+    name:      account.name || "Unknown",
+    expiresAt: Date.now() + 60_000,
+  });
+  setTimeout(() => sessionTokens.delete(token), 60_000);
+
+  // FIX: dùng x-forwarded-proto để lấy đúng protocol trên Render/proxy
+  const protocol = req.headers["x-forwarded-proto"]?.split(",")[0].trim() || req.protocol;
+  const url = `${protocol}://${req.get("host")}/api/accounts/zalo-session/${token}`;
+
+  return res.json({ success: true, url, expiresIn: 60 });
+});
+
+// ─────────────────────────────────────────────
+// POST /api/accounts/:accountId/open-browser
+// Mở Puppeteer browser thật (có/không có cookie)
+// ─────────────────────────────────────────────
 accountRoutes.post("/:accountId/open-browser", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
   const { accountId } = req.params;
@@ -96,7 +217,7 @@ accountRoutes.post("/:accountId/open-browser", async (req, res) => {
     const userAgent = account.userAgent ||
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
-    // Neu da co browser dang mo => focus lai
+    // Nếu đã có browser đang mở → focus lại
     if (openBrowsers.has(accountId)) {
       const old = openBrowsers.get(accountId);
       try {
@@ -128,39 +249,33 @@ accountRoutes.post("/:accountId/open-browser", async (req, res) => {
     await page.setUserAgent(userAgent);
 
     if (cookieStr) {
-      // Live: inject cookie => vao chat.zalo.me
-      // Bước 1: Vào trang trước để set đúng origin
+      // Live: inject cookie → vào chat.zalo.me
       await page.goto("https://chat.zalo.me/", { waitUntil: "domcontentloaded", timeout: 30000 });
 
-      // Bước 2: Inject cookie cho cả 2 domain
       const cookies = [
         ...parseCookieString(cookieStr, ".zalo.me"),
         ...parseCookieString(cookieStr, "chat.zalo.me"),
       ];
       if (cookies.length) await page.setCookie(...cookies);
 
-      // Bước 3: Reload để áp dụng cookie
       await page.reload({ waitUntil: "networkidle2", timeout: 60000 });
-
       res.json({ success: true, mode: "cookie" });
 
     } else {
-      // Pending: mo trang QR, cho user quet, sau do lay cookie ve upgrade account
+      // Pending: mở trang QR → chờ user quét → lấy cookie → upgrade
       await page.goto("https://id.zalo.me/account", { waitUntil: "domcontentloaded", timeout: 30000 });
-
-      // Tra response ngay de frontend khong bi block
       res.json({ success: true, mode: "qr-pending" });
 
-      const maxWait = 3 * 60 * 1000; // 3 phút
+      const maxWait      = 3 * 60 * 1000;
       const pollInterval = 3000;
-      const started = Date.now();
-      let upgrading = false; // chống chạy 2 lần
+      const started      = Date.now();
+      let upgrading      = false;
 
       const pollTimer = setInterval(async () => {
         try {
           if (upgrading) return;
 
-          const url = page.url();
+          const url     = page.url();
           const cookies = await page.cookies();
           const hasAuth = cookies.some(
             (c) => c.name === "zpsid" || c.name === "zpw_sek"
@@ -168,36 +283,31 @@ accountRoutes.post("/:accountId/open-browser", async (req, res) => {
 
           console.log("[poll]", accountId.slice(0, 8), "| url:", url, "| hasAuth:", hasAuth);
 
-          // Chỉ upgrade khi có auth cookie VÀ đã redirect sang chat.zalo.me
           if (hasAuth && url.includes("chat.zalo.me")) {
             upgrading = true;
             clearInterval(pollTimer);
             console.log("[open-browser] QR login success:", accountId);
 
-            // Lấy cookie từ tất cả domain liên quan
             const allCookies = [
               ...await page.cookies("https://chat.zalo.me"),
               ...await page.cookies("https://id.zalo.me"),
               ...await page.cookies("https://zalo.me"),
             ];
 
-            // Dedup theo name
-            const seen = new Set();
+            const seen   = new Set();
             const unique = allCookies.filter((c) => {
               if (seen.has(c.name)) return false;
               seen.add(c.name);
               return true;
             });
 
-            const cookieString = unique
-              .map((c) => c.name + "=" + c.value)
-              .join("; ");
+            const cookieString = unique.map((c) => c.name + "=" + c.value).join("; ");
 
             console.log("[open-browser] cookie count:", unique.length, "| upgrading account...");
 
             const result = await zaloManager.upgradeAccount(accountId, {
-              cookie: cookieString,
-              imei: account.imei,
+              cookie:    cookieString,
+              imei:      account.imei,
               userAgent: account.userAgent,
             });
 
@@ -222,19 +332,21 @@ accountRoutes.post("/:accountId/open-browser", async (req, res) => {
   }
 });
 
-// Helper: parse cookie string => Puppeteer cookie array
+// ─────────────────────────────────────────────
+// Helper: parse cookie string → Puppeteer cookie array
+// ─────────────────────────────────────────────
 function parseCookieString(raw, domain) {
   if (!raw) return [];
   try {
     const arr = JSON.parse(raw);
     if (Array.isArray(arr)) {
       return arr.map((c) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.domain || domain,
-        path: c.path || "/",
+        name:     c.name,
+        value:    c.value,
+        domain:   c.domain || domain,
+        path:     c.path || "/",
         httpOnly: c.httpOnly ?? false,
-        secure: c.secure ?? true,
+        secure:   c.secure  ?? true,
       }));
     }
   } catch {}
@@ -243,8 +355,8 @@ function parseCookieString(raw, domain) {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((pair) => {
-      const idx = pair.indexOf("=");
-      const name = pair.slice(0, idx).trim();
+      const idx   = pair.indexOf("=");
+      const name  = pair.slice(0, idx).trim();
       const value = pair.slice(idx + 1).trim();
       return { name, value, domain, path: "/", secure: true };
     })

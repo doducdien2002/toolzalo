@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import axios from "axios";
 import { useAuth } from "../AuthContext";
 import { useStore } from "../store/useStore";
@@ -14,45 +14,15 @@ const STATUS_LABEL = {
 
 export function SchedulerModal({ onClose }) {
   const { user } = useAuth();
-  // Lấy thêm `accounts` từ store (danh sách tài khoản Zalo đã đăng nhập)
   const { batchConfig, members, selectedMembers, selectedAccountIds, accounts } = useStore();
 
-  const [jobs, setJobs]             = useState([]);
-  const [tab, setTab]               = useState("list");
-  const [saving, setSaving]         = useState(false);
-  const [confirmId, setConfirmId]   = useState(null);
+  const [jobs, setJobs]           = useState([]);
+  const [tab, setTab]             = useState("list");
+  const [saving, setSaving]       = useState(false);
+  const [confirmId, setConfirmId] = useState(null);
   const [expandedHistory, setExpandedHistory] = useState({});
 
-  // ── Account selector state ────────────────────────────────────────────────
-  const [chosenAccountIds, setChosenAccountIds] = useState(selectedAccountIds || []);
-  const [acDropOpen, setAcDropOpen]             = useState(false);
-  const acDropRef                               = useRef(null);
-
-  // Đóng dropdown khi click ngoài
-  useEffect(() => {
-    const handler = (e) => {
-      if (acDropRef.current && !acDropRef.current.contains(e.target)) {
-        setAcDropOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
-
-  const toggleAccount = (id) => {
-    setChosenAccountIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
-  };
-
-  const selectAllAccounts = () => {
-    const allIds = (accounts || []).map((a) => a.accountId);
-    setChosenAccountIds(allIds);
-  };
-
-  const clearAllAccounts = () => setChosenAccountIds([]);
-  // ─────────────────────────────────────────────────────────────────────────
-
+  // ── Form state ──────────────────────────────────────────────────────────────
   const [form, setForm] = useState({
     name:          "Lịch tự động",
     scheduleType:  "interval",
@@ -62,6 +32,73 @@ export function SchedulerModal({ onClose }) {
     dailyTime:     "08:00",
   });
 
+  // ── Per-account member assignment ──────────────────────────────────────────
+  // accountSlots: [{ accountId, memberIds: Set }]
+  const [accountSlots, setAccountSlots] = useState([]);
+  const [expandedSlot, setExpandedSlot] = useState(null); // accountId đang mở picker
+
+  // Khởi tạo slots khi modal mở
+  useEffect(() => {
+    const ids = selectedAccountIds || [];
+    setAccountSlots(
+      ids.map((id) => ({
+        accountId: id,
+        memberIds: new Set(), // chưa gán ai
+      }))
+    );
+  }, [selectedAccountIds]);
+
+  // Members đã được gán (để check duplicate)
+  const assignedMemberIds = new Set(accountSlots.flatMap((s) => [...s.memberIds]));
+
+  // Toggle member vào 1 slot cụ thể
+  const toggleSlotMember = (accountId, memberId) => {
+    setAccountSlots((prev) =>
+      prev.map((s) => {
+        if (s.accountId !== accountId) return s;
+        const next = new Set(s.memberIds);
+        next.has(memberId) ? next.delete(memberId) : next.add(memberId);
+        return { ...s, memberIds: next };
+      })
+    );
+  };
+
+  // Gán tất cả selectedMembers chưa được gán vào 1 slot
+  const assignAllToSlot = (accountId) => {
+    const unassigned = selectedMembers.filter((id) => !assignedMemberIds.has(id));
+    setAccountSlots((prev) =>
+      prev.map((s) => {
+        if (s.accountId !== accountId) return s;
+        const next = new Set([...s.memberIds, ...unassigned]);
+        return { ...s, memberIds: next };
+      })
+    );
+  };
+
+  // Bỏ tất cả member khỏi 1 slot
+  const clearSlot = (accountId) => {
+    setAccountSlots((prev) =>
+      prev.map((s) =>
+        s.accountId === accountId ? { ...s, memberIds: new Set() } : s
+      )
+    );
+  };
+
+  // Chia đều tất cả selectedMembers cho các slots
+  const distributeEvenly = () => {
+    const allIds = selectedMembers;
+    const n      = accountSlots.length;
+    if (!n) return;
+    const chunk  = Math.ceil(allIds.length / n);
+    setAccountSlots((prev) =>
+      prev.map((s, i) => ({
+        ...s,
+        memberIds: new Set(allIds.slice(i * chunk, (i + 1) * chunk)),
+      }))
+    );
+  };
+
+  // ── Fetch jobs ──────────────────────────────────────────────────────────────
   const fetchJobs = useCallback(async () => {
     if (!user?.uid) return;
     try {
@@ -74,29 +111,41 @@ export function SchedulerModal({ onClose }) {
 
   useEffect(() => { fetchJobs(); }, [fetchJobs]);
 
-  const toggleHistory = (jobId) => {
-    setExpandedHistory(prev => ({ ...prev, [jobId]: !prev[jobId] }));
-  };
+  const toggleHistory = (jobId) =>
+    setExpandedHistory((prev) => ({ ...prev, [jobId]: !prev[jobId] }));
 
+  // ── Create job ──────────────────────────────────────────────────────────────
   const handleCreate = async () => {
     if (!user?.uid) return alert("Bạn chưa đăng nhập");
-    const targets = members.filter((m) => selectedMembers.includes(m.userId));
-    if (!targets.length)            return alert("Chưa chọn thành viên nào");
-    if (!chosenAccountIds.length)   return alert("Chưa chọn tài khoản Zalo nào");
+    if (!accountSlots.length) return alert("Chưa có tài khoản nào. Vui lòng chọn tài khoản ở màn hình chính.");
+
+    // Kiểm tra mỗi slot phải có ít nhất 1 member
+    const empty = accountSlots.find((s) => s.memberIds.size === 0);
+    if (empty) {
+      const acc = (accounts || []).find((a) => a.accountId === empty.accountId);
+      const lbl = acc ? (acc.name || acc.phone || empty.accountId) : empty.accountId;
+      return alert(`Tài khoản "${lbl}" chưa được gán thành viên nào!`);
+    }
 
     setSaving(true);
     try {
       let runAt = form.runAt;
       if (runAt) runAt = form.runAt + ":00+07:00";
 
+      // Tạo accounts array theo cấu trúc mới
+      const accountsPayload = accountSlots.map((s) => ({
+        accountId: s.accountId,
+        members:   members.filter((m) => s.memberIds.has(m.userId)),
+      }));
+
       const { data } = await axios.post(API, {
         uid: user.uid,
         ...form,
         runAt,
-        accountIds:  chosenAccountIds,
-        members:     targets,
+        accounts:    accountsPayload,
         batchConfig: batchConfig,
       });
+
       if (data.success) {
         await fetchJobs();
         setTab("list");
@@ -114,30 +163,30 @@ export function SchedulerModal({ onClose }) {
     fetchJobs();
   };
 
-  const handlePause = async (jobId) => {
-    await axios.post(`${API}/${user.uid}/${jobId}/pause`);
-    fetchJobs();
-  };
+  const handlePause  = async (jobId) => { await axios.post(`${API}/${user.uid}/${jobId}/pause`);  fetchJobs(); };
+  const handleResume = async (jobId) => { await axios.post(`${API}/${user.uid}/${jobId}/resume`); fetchJobs(); };
 
-  const handleResume = async (jobId) => {
-    await axios.post(`${API}/${user.uid}/${jobId}/resume`);
-    fetchJobs();
-  };
+  const setF = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-
-  // Helper lấy id và tên account — dùng đúng field từ AccountManager
-  const getAccountId    = (acc) => acc.accountId;
   const getAccountLabel = (acc) => acc.name || acc.phone || acc.accountId || "Tài khoản";
 
-  // Label cho dropdown button
-  const accountBtnLabel = () => {
-    if (!chosenAccountIds.length) return "── Chọn tài khoản ──";
-    if (chosenAccountIds.length === 1) {
-      const acc = (accounts || []).find((a) => getAccountId(a) === chosenAccountIds[0]);
-      return acc ? getAccountLabel(acc) : `1 tài khoản`;
-    }
-    return `${chosenAccountIds.length} tài khoản đã chọn`;
+  // ── Tổng thành viên đã gán ──────────────────────────────────────────────────
+  const totalAssigned  = accountSlots.reduce((s, a) => s + a.memberIds.size, 0);
+  const totalSelected  = selectedMembers.length;
+
+  // ── Helpers cho job card ────────────────────────────────────────────────────
+  const getJobAccounts = (job) => {
+    // Cấu trúc mới
+    if (Array.isArray(job.accounts)) return job.accounts;
+    // Cấu trúc cũ fallback
+    return (job.accountIds || []).map((id) => ({
+      accountId:    id,
+      members:      job.members || [],
+      memberOffset: job.memberOffset || 0,
+      successCount: job.lastResult?.successCount || 0,
+      failCount:    job.lastResult?.failCount    || 0,
+      done:         job.status === "done",
+    }));
   };
 
   return (
@@ -161,14 +210,15 @@ export function SchedulerModal({ onClose }) {
           <div style={body}>
             {jobs.length === 0 ? (
               <div style={empty}>
-                <div style={{fontSize:36}}>🕐</div>
+                <div style={{ fontSize: 36 }}>🕐</div>
                 <div>Chưa có lịch nào. Nhấn "Tạo lịch mới" để bắt đầu.</div>
               </div>
             ) : (
               jobs.map((job) => {
-                const s = STATUS_LABEL[job.status] || STATUS_LABEL.active;
-                const history = job.history || [];
+                const s          = STATUS_LABEL[job.status] || STATUS_LABEL.active;
+                const history    = job.history || [];
                 const isExpanded = !!expandedHistory[job.id];
+                const jobAccs    = getJobAccounts(job);
 
                 return (
                   <div key={job.id} style={jobCard}>
@@ -177,13 +227,45 @@ export function SchedulerModal({ onClose }) {
                       <span style={{ ...badge, background: s.color }}>{s.text}</span>
                     </div>
 
-                    <div style={jobMeta}>
-                      <span>👥 {job.members?.length || 0} thành viên</span>
-                      <span>📱 {job.accountIds?.length || 0} tài khoản</span>
-                      <span>🔁 Đã chạy: {job.runCount || 0} lần</span>
+                    {/* ── Tiến độ từng acc ── */}
+                    <div style={accProgressList}>
+                      {jobAccs.map((accEntry) => {
+                        const accInfo  = (accounts || []).find((a) => a.accountId === accEntry.accountId);
+                        const accLabel = accInfo ? getAccountLabel(accInfo) : accEntry.accountId;
+                        const total    = accEntry.members?.length || 0;
+                        const offset   = accEntry.memberOffset || 0;
+                        const pct      = total > 0 ? Math.min(100, Math.round((offset / total) * 100)) : 0;
+                        const success  = accEntry.successCount || 0;
+                        const fail     = accEntry.failCount    || 0;
+                        const done     = accEntry.done         || false;
+
+                        return (
+                          <div key={accEntry.accountId} style={accProgressRow}>
+                            <div style={accProgressTop}>
+                              <span style={accProgressName}>📱 {accLabel}</span>
+                              <span style={{ fontSize: 11, color: done ? "#10b981" : "#9ca3af" }}>
+                                {done ? "✅ Xong" : `${offset}/${total}`}
+                              </span>
+                            </div>
+
+                            {/* Progress bar */}
+                            <div style={progressBarBg}>
+                              <div style={{ ...progressBarFill(pct), background: done ? "#10b981" : "#6366f1" }} />
+                            </div>
+
+                            {/* Success / fail counts */}
+                            <div style={accProgressStats}>
+                              <span style={{ color: "#34d399" }}>✅ {success}</span>
+                              <span style={{ color: "#f87171" }}>❌ {fail}</span>
+                              <span style={{ color: "#9ca3af" }}>({total} người)</span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
 
                     <div style={jobMeta}>
+                      <span>🔁 Đã chạy: {job.runCount || 0} lần</span>
                       {job.scheduleType === "once"     && <span>⏰ Một lần lúc {job.runAt ? new Date(job.runAt).toLocaleString("vi-VN") : "—"}</span>}
                       {job.scheduleType === "interval" && <span>🔄 Mỗi {job.intervalValue} {job.intervalUnit === "hours" ? "giờ" : job.intervalUnit === "minutes" ? "phút" : "ngày"}</span>}
                       {job.scheduleType === "daily"    && <span>📅 Mỗi ngày lúc {job.dailyTime}</span>}
@@ -206,9 +288,7 @@ export function SchedulerModal({ onClose }) {
                         {[...history].reverse().map((h, idx) => (
                           <div key={idx} style={historyRow(!!h.error)}>
                             <div style={historyRowTop}>
-                              <span style={historyTime}>
-                                🕐 {new Date(h.runAt).toLocaleString("vi-VN")}
-                              </span>
+                              <span style={historyTime}>🕐 {new Date(h.runAt).toLocaleString("vi-VN")}</span>
                               {h.error ? (
                                 <span style={historyBadgeErr}>❌ Lỗi</span>
                               ) : (
@@ -217,21 +297,37 @@ export function SchedulerModal({ onClose }) {
                             </div>
                             {!h.error && (
                               <div style={historyStats}>
-                                <span style={{color:"#34d399"}}>✅ Thành công: {h.successCount}</span>
-                                <span style={{color:"#f87171"}}>❌ Thất bại: {h.failCount}</span>
-                                <span style={{color:"#9ca3af"}}>📊 Tổng: {h.total}</span>
+                                <span style={{ color: "#34d399" }}>✅ {h.successCount}</span>
+                                <span style={{ color: "#f87171" }}>❌ {h.failCount}</span>
+                                <span style={{ color: "#9ca3af" }}>📊 {h.total}</span>
                               </div>
                             )}
-                            {h.error && (
-                              <div style={historyErrorMsg}>{h.error}</div>
+                            {/* Tiến độ từng acc trong history */}
+                            {!h.error && h.perAccProgress?.length > 0 && (
+                              <div style={historyAccList}>
+                                {h.perAccProgress.map((ap) => {
+                                  const accInfo  = (accounts || []).find((a) => a.accountId === ap.accountId);
+                                  const accLabel = accInfo ? getAccountLabel(accInfo) : ap.accountId;
+                                  return (
+                                    <div key={ap.accountId} style={historyAccRow}>
+                                      <span style={{ color: "#9ca3af" }}>📱 {accLabel}</span>
+                                      <span style={{ color: "#34d399" }}>✅ {ap.successCount}</span>
+                                      <span style={{ color: "#f87171" }}>❌ {ap.failCount}</span>
+                                      <span style={{ color: "#6b7280" }}>{ap.progress}</span>
+                                      {ap.done && <span style={{ color: "#10b981" }}>✓ Xong</span>}
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             )}
+                            {h.error && <div style={historyErrorMsg}>{h.error}</div>}
                             {!h.error && h.errors?.length > 0 && (
                               <div style={historyErrorList}>
-                                <div style={{fontSize:10,color:"#9ca3af",marginBottom:4}}>Chi tiết lỗi:</div>
+                                <div style={{ fontSize: 10, color: "#9ca3af", marginBottom: 4 }}>Chi tiết lỗi:</div>
                                 {h.errors.map((e, i) => (
                                   <div key={i} style={historyErrorItem}>
-                                    <span style={{color:"#f87171"}}>• {e.name}</span>
-                                    <span style={{color:"#9ca3af",marginLeft:6}}>{e.error}</span>
+                                    <span style={{ color: "#f87171" }}>• {e.name}</span>
+                                    <span style={{ color: "#9ca3af", marginLeft: 6 }}>{e.error}</span>
                                   </div>
                                 ))}
                               </div>
@@ -252,9 +348,9 @@ export function SchedulerModal({ onClose }) {
 
                     {confirmId === job.id && (
                       <div style={confirmBox}>
-                        <span style={{fontSize:13}}>Xóa lịch "<b>{job.name}</b>"?</span>
-                        <div style={{display:"flex",gap:8}}>
-                          <button style={btnGhost}  onClick={() => setConfirmId(null)}>Hủy</button>
+                        <span style={{ fontSize: 13 }}>Xóa lịch "<b>{job.name}</b>"?</span>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button style={btnGhost} onClick={() => setConfirmId(null)}>Hủy</button>
                           <button style={btnDanger} onClick={() => handleDelete(job.id)}>Xóa</button>
                         </div>
                       </div>
@@ -270,123 +366,125 @@ export function SchedulerModal({ onClose }) {
         {tab === "create" && (
           <div style={body}>
 
-            {/* ── Thành viên đã chọn (read-only, từ store) ── */}
+            {/* Tóm tắt */}
             <div style={infoBox}>
-              <div>👥 Thành viên đã chọn: <b>{members.filter(m => selectedMembers.includes(m.userId)).length}</b></div>
-              <div style={{fontSize:11,color:"#6b7280",marginTop:2}}>
-                Lịch sẽ dùng đúng danh sách thành viên và cấu hình hiện tại
+              <div>
+                👥 Thành viên đã chọn: <b>{totalSelected}</b>
+                {totalAssigned > 0 && (
+                  <span style={{ marginLeft: 8, color: totalAssigned === totalSelected ? "#10b981" : "#f59e0b" }}>
+                    ({totalAssigned} đã gán{totalAssigned < totalSelected ? `, ${totalSelected - totalAssigned} chưa gán` : " ✓"})
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>
+                Gán thành viên riêng cho từng tài khoản bên dưới
               </div>
             </div>
 
-            {/* ── Account selector (dropdown checkbox) ── */}
+            {/* ── Gán thành viên theo từng acc ── */}
             <div style={field}>
-              <label style={label}>📱 Tài khoản Zalo chạy lịch</label>
-
-              <div style={{position:"relative"}} ref={acDropRef}>
-                {/* Trigger button */}
-                <button
-                  style={acTrigger(acDropOpen, !chosenAccountIds.length)}
-                  onClick={() => setAcDropOpen((v) => !v)}
-                  type="button"
-                >
-                  <span style={{flex:1,textAlign:"left",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
-                    {accountBtnLabel()}
-                  </span>
-                  <span style={{fontSize:10,marginLeft:6,opacity:0.6}}>{acDropOpen ? "▲" : "▼"}</span>
-                </button>
-
-                {/* Dropdown panel */}
-                {acDropOpen && (
-                  <div style={acPanel}>
-                    {/* Header actions */}
-                    <div style={acPanelHeader}>
-                      <span style={{fontSize:11,color:"#9ca3af"}}>
-                        {chosenAccountIds.length}/{(accounts||[]).length} đã chọn
-                      </span>
-                      <div style={{display:"flex",gap:8}}>
-                        <button style={acLinkBtn} onClick={selectAllAccounts}>Chọn tất cả</button>
-                        <button style={acLinkBtn} onClick={clearAllAccounts}>Bỏ chọn</button>
-                      </div>
-                    </div>
-
-                    {/* Account list */}
-                    <div style={acList}>
-                      {(accounts || []).length === 0 ? (
-                        <div style={{padding:"12px 14px",fontSize:12,color:"#6b7280",textAlign:"center"}}>
-                          Chưa có tài khoản nào. Vui lòng thêm tài khoản trước.
-                        </div>
-                      ) : (
-                        (accounts || []).map((acc) => {
-                          const id      = getAccountId(acc);
-                          const checked = chosenAccountIds.includes(id);
-                          const label   = getAccountLabel(acc);
-                          const avatar  = acc.avatar || acc.avatarUrl || null;
-
-                          return (
-                            <label key={id} style={acItem(checked)}>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleAccount(id)}
-                                style={{display:"none"}}
-                              />
-                              {/* Custom checkbox */}
-                              <span style={acCheckbox(checked)}>
-                                {checked && <span style={{fontSize:9,lineHeight:1}}>✓</span>}
-                              </span>
-                              {/* Avatar */}
-                              {avatar ? (
-                                <img src={avatar} alt="" style={acAvatar} />
-                              ) : (
-                                <div style={acAvatarFallback}>
-                                  {label.charAt(0).toUpperCase()}
-                                </div>
-                              )}
-                              {/* Info */}
-                              <div style={{flex:1,minWidth:0}}>
-                                <div style={{fontSize:13,fontWeight:checked?600:400,color:"var(--text,#eee)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
-                                  {label}
-                                </div>
-                                {acc.phone && acc.phone !== label && (
-                                  <div style={{fontSize:10,color:"#6b7280"}}>{acc.phone}</div>
-                                )}
-                              </div>
-                              {/* Status dot */}
-                              <span style={acStatusDot(acc.status === "online" || acc.status === "active")}/>
-                            </label>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <label style={label}>📱 Phân công tài khoản & thành viên</label>
+                {accountSlots.length > 1 && (
+                  <button style={linkBtn} onClick={distributeEvenly} type="button">
+                    ⚡ Chia đều
+                  </button>
                 )}
               </div>
 
-              {/* Selected tags */}
-              {chosenAccountIds.length > 0 && (
-                <div style={acTags}>
-                  {chosenAccountIds.map((id) => {
-                    const acc = (accounts || []).find((a) => getAccountId(a) === id);
-                    const lbl = acc ? getAccountLabel(acc) : id;
-                    return (
-                      <span key={id} style={acTag}>
-                        {lbl}
-                        <button
-                          style={acTagRemove}
-                          onClick={() => toggleAccount(id)}
-                          type="button"
-                        >✕</button>
-                      </span>
-                    );
-                  })}
-                </div>
+              {accountSlots.length === 0 ? (
+                <div style={emptySlot}>Chưa có tài khoản. Vui lòng chọn tài khoản ở màn hình chính.</div>
+              ) : (
+                accountSlots.map((slot) => {
+                  const accInfo  = (accounts || []).find((a) => a.accountId === slot.accountId);
+                  const accLabel = accInfo ? getAccountLabel(accInfo) : slot.accountId;
+                  const isOpen   = expandedSlot === slot.accountId;
+                  const count    = slot.memberIds.size;
+
+                  // Members có thể gán: đã có trong slot này HOẶC chưa được gán bởi acc khác
+                  const availableMembers = members.filter(
+                    (m) => selectedMembers.includes(m.userId) &&
+                           (slot.memberIds.has(m.userId) || !assignedMemberIds.has(m.userId))
+                  );
+
+                  return (
+                    <div key={slot.accountId} style={slotCard(count > 0)}>
+                      {/* Slot header */}
+                      <div style={slotHeader} onClick={() => setExpandedSlot(isOpen ? null : slot.accountId)}>
+                        <div style={slotHeaderLeft}>
+                          <span style={slotDot(count > 0)} />
+                          <span style={slotName}>{accLabel}</span>
+                          <span style={slotCount(count > 0)}>
+                            {count > 0 ? `${count} người` : "Chưa gán"}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                          {count > 0 && (
+                            <button
+                              style={slotClearBtn}
+                              onClick={(e) => { e.stopPropagation(); clearSlot(slot.accountId); }}
+                              type="button"
+                            >
+                              ✕ Xóa
+                            </button>
+                          )}
+                          <span style={{ fontSize: 10, color: "#6b7280" }}>{isOpen ? "▲" : "▼"}</span>
+                        </div>
+                      </div>
+
+                      {/* Member picker */}
+                      {isOpen && (
+                        <div style={slotPickerBox}>
+                          <div style={slotPickerHeader}>
+                            <span style={{ fontSize: 11, color: "#9ca3af" }}>
+                              {availableMembers.length} thành viên có thể chọn
+                            </span>
+                            <button style={acLinkBtn} onClick={() => assignAllToSlot(slot.accountId)} type="button">
+                              Chọn tất cả chưa gán
+                            </button>
+                          </div>
+                          <div style={slotPickerList}>
+                            {availableMembers.length === 0 ? (
+                              <div style={{ padding: "10px 12px", fontSize: 12, color: "#6b7280", textAlign: "center" }}>
+                                Không còn thành viên nào chưa được gán
+                              </div>
+                            ) : (
+                              availableMembers.map((m) => {
+                                const checked = slot.memberIds.has(m.userId);
+                                return (
+                                  <label key={m.userId} style={slotMemberItem(checked)}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleSlotMember(slot.accountId, m.userId)}
+                                      style={{ display: "none" }}
+                                    />
+                                    <span style={acCheckbox(checked)}>
+                                      {checked && <span style={{ fontSize: 9 }}>✓</span>}
+                                    </span>
+                                    <span style={{ fontSize: 12, color: "var(--text,#eee)", flex: 1 }}>
+                                      {m.name || m.userId}
+                                    </span>
+                                    {m.role && (
+                                      <span style={{ fontSize: 10, color: "#6b7280" }}>{m.role}</span>
+                                    )}
+                                  </label>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
 
             {/* ── Tên lịch ── */}
             <div style={field}>
               <label style={label}>Tên lịch</label>
-              <input style={input} value={form.name} onChange={(e) => set("name", e.target.value)} placeholder="VD: Kết bạn nhóm A mỗi ngày" />
+              <input style={input} value={form.name} onChange={(e) => setF("name", e.target.value)} placeholder="VD: Kết bạn nhóm A mỗi ngày" />
             </div>
 
             {/* ── Kiểu lên lịch ── */}
@@ -401,8 +499,8 @@ export function SchedulerModal({ onClose }) {
                   <label key={opt.value} style={radioLabel(form.scheduleType === opt.value)}>
                     <input type="radio" name="scheduleType" value={opt.value}
                       checked={form.scheduleType === opt.value}
-                      onChange={() => set("scheduleType", opt.value)}
-                      style={{display:"none"}}
+                      onChange={() => setF("scheduleType", opt.value)}
+                      style={{ display: "none" }}
                     />
                     {opt.icon} {opt.text}
                   </label>
@@ -413,18 +511,16 @@ export function SchedulerModal({ onClose }) {
             {form.scheduleType === "once" && (
               <div style={field}>
                 <label style={label}>Thời điểm chạy</label>
-                <input style={input} type="datetime-local" value={form.runAt}
-                  onChange={(e) => set("runAt", e.target.value)} />
+                <input style={input} type="datetime-local" value={form.runAt} onChange={(e) => setF("runAt", e.target.value)} />
               </div>
             )}
 
             {form.scheduleType === "interval" && (
               <div style={field}>
                 <label style={label}>Lặp lại sau mỗi</label>
-                <div style={{display:"flex",gap:8,alignItems:"center"}}>
-                  <input style={{...input, width:80}} type="number" min={1} value={form.intervalValue}
-                    onChange={(e) => set("intervalValue", +e.target.value)} />
-                  <select style={input} value={form.intervalUnit} onChange={(e) => set("intervalUnit", e.target.value)}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input style={{ ...input, width: 80 }} type="number" min={1} value={form.intervalValue} onChange={(e) => setF("intervalValue", +e.target.value)} />
+                  <select style={input} value={form.intervalUnit} onChange={(e) => setF("intervalUnit", e.target.value)}>
                     <option value="minutes">Phút</option>
                     <option value="hours">Giờ</option>
                     <option value="days">Ngày</option>
@@ -436,12 +532,11 @@ export function SchedulerModal({ onClose }) {
             {form.scheduleType === "daily" && (
               <div style={field}>
                 <label style={label}>Chạy lúc (giờ mỗi ngày)</label>
-                <input style={{...input, width:120}} type="time" value={form.dailyTime}
-                  onChange={(e) => set("dailyTime", e.target.value)} />
+                <input style={{ ...input, width: 120 }} type="time" value={form.dailyTime} onChange={(e) => setF("dailyTime", e.target.value)} />
               </div>
             )}
 
-            <div style={{display:"flex",gap:8,marginTop:16}}>
+            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
               <button style={btnGhost} onClick={() => setTab("list")}>← Quay lại</button>
               <button style={btnPrimary} onClick={handleCreate} disabled={saving}>
                 {saving ? "⏳ Đang tạo..." : "✓ Tạo lịch"}
@@ -454,7 +549,7 @@ export function SchedulerModal({ onClose }) {
   );
 }
 
-// ── Base styles ───────────────────────────────────────────────────────────────
+// ── Base styles ────────────────────────────────────────────────────────────────
 const overlay    = { position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center" };
 const modal      = { background:"var(--bg,#1e1e2e)",border:"1px solid var(--border,#2e2e3e)",borderRadius:12,width:"100%",maxWidth:520,maxHeight:"85vh",display:"flex",flexDirection:"column",overflow:"hidden" };
 const header     = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 18px",borderBottom:"1px solid var(--border,#2e2e3e)",fontWeight:600,fontSize:15 };
@@ -479,67 +574,38 @@ const radioLabel = (a) => ({ padding:"7px 14px",borderRadius:8,border:`1px solid
 const btnPrimary = { padding:"7px 16px",borderRadius:6,border:"none",background:"var(--primary,#6366f1)",color:"#fff",cursor:"pointer",fontSize:13,fontWeight:500 };
 const btnGhost   = { padding:"7px 16px",borderRadius:6,border:"1px solid var(--border,#2e2e3e)",background:"transparent",color:"var(--text,#eee)",cursor:"pointer",fontSize:13 };
 const btnDanger  = { padding:"7px 16px",borderRadius:6,border:"none",background:"#ef4444",color:"#fff",cursor:"pointer",fontSize:13 };
+const linkBtn    = { background:"none",border:"none",cursor:"pointer",fontSize:11,color:"var(--primary,#6366f1)",padding:0 };
 
-// ── Account selector styles ───────────────────────────────────────────────────
-const acTrigger  = (open, empty) => ({
-  display:"flex",alignItems:"center",width:"100%",padding:"8px 10px",
-  borderRadius:6,border:`1px solid ${open?"var(--primary,#6366f1)":empty?"rgba(239,68,68,0.4)":"var(--border,#2e2e3e)"}`,
-  background:"var(--bg2,#2a2a3e)",color: empty?"#6b7280":"var(--text,#eee)",
-  cursor:"pointer",fontSize:13,outline:"none",boxSizing:"border-box",
-  transition:"border-color 0.15s",
-});
-const acPanel    = {
-  position:"absolute",top:"calc(100% + 4px)",left:0,right:0,zIndex:200,
-  background:"var(--bg,#1e1e2e)",border:"1px solid var(--primary,#6366f1)",
-  borderRadius:8,overflow:"hidden",
-  boxShadow:"0 8px 24px rgba(0,0,0,0.4)",
-};
-const acPanelHeader = {
-  display:"flex",justifyContent:"space-between",alignItems:"center",
-  padding:"8px 12px",borderBottom:"1px solid var(--border,#2e2e3e)",
-  background:"rgba(99,102,241,0.06)",
-};
+// ── Slot (per-account member picker) styles ────────────────────────────────────
+const slotCard       = (hasMembers) => ({ border:`1px solid ${hasMembers?"rgba(99,102,241,0.4)":"var(--border,#2e2e3e)"}`,borderRadius:8,overflow:"hidden",background:hasMembers?"rgba(99,102,241,0.04)":"transparent" });
+const slotHeader     = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 12px",cursor:"pointer",userSelect:"none" };
+const slotHeaderLeft = { display:"flex",alignItems:"center",gap:8 };
+const slotDot        = (active) => ({ width:8,height:8,borderRadius:"50%",background:active?"#6366f1":"#4b5563",flexShrink:0 });
+const slotName       = { fontSize:13,fontWeight:500,color:"var(--text,#eee)" };
+const slotCount      = (hasMembers) => ({ fontSize:11,padding:"1px 7px",borderRadius:10,background:hasMembers?"rgba(99,102,241,0.2)":"rgba(255,255,255,0.06)",color:hasMembers?"var(--primary,#6366f1)":"#6b7280" });
+const slotClearBtn   = { background:"rgba(239,68,68,0.1)",border:"1px solid rgba(239,68,68,0.3)",borderRadius:4,padding:"2px 7px",fontSize:10,color:"#f87171",cursor:"pointer" };
+const slotPickerBox  = { borderTop:"1px solid var(--border,#2e2e3e)" };
+const slotPickerHeader = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 12px",background:"rgba(0,0,0,0.15)",borderBottom:"1px solid var(--border,#2e2e3e)" };
+const slotPickerList   = { maxHeight:180,overflowY:"auto" };
+const slotMemberItem   = (checked) => ({ display:"flex",alignItems:"center",gap:8,padding:"6px 12px",cursor:"pointer",background:checked?"rgba(99,102,241,0.08)":"transparent" });
+const emptySlot      = { fontSize:12,color:"#6b7280",textAlign:"center",padding:"12px",border:"1px dashed var(--border,#2e2e3e)",borderRadius:8 };
+
+// ── Account progress (in job card) styles ─────────────────────────────────────
+const accProgressList  = { display:"flex",flexDirection:"column",gap:6 };
+const accProgressRow   = { display:"flex",flexDirection:"column",gap:3,background:"rgba(0,0,0,0.12)",borderRadius:6,padding:"7px 10px" };
+const accProgressTop   = { display:"flex",justifyContent:"space-between",alignItems:"center" };
+const accProgressName  = { fontSize:12,color:"var(--text,#eee)",fontWeight:500 };
+const accProgressStats = { display:"flex",gap:10,fontSize:11 };
+const progressBarBg    = { height:4,borderRadius:2,background:"rgba(255,255,255,0.08)",overflow:"hidden" };
+const progressBarFill  = (pct) => ({ height:"100%",width:`${pct}%`,borderRadius:2,transition:"width 0.4s ease" });
+
+// ── Account selector shared styles ────────────────────────────────────────────
+const acCheckbox = (checked) => ({ width:16,height:16,borderRadius:4,flexShrink:0,border:`1.5px solid ${checked?"var(--primary,#6366f1)":"#4b5563"}`,background:checked?"var(--primary,#6366f1)":"transparent",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",transition:"all 0.15s" });
 const acLinkBtn  = { background:"none",border:"none",cursor:"pointer",fontSize:11,color:"var(--primary,#6366f1)",padding:0 };
-const acList     = { maxHeight:200,overflowY:"auto" };
-const acItem     = (checked) => ({
-  display:"flex",alignItems:"center",gap:10,padding:"8px 12px",cursor:"pointer",
-  background: checked?"rgba(99,102,241,0.08)":"transparent",
-  transition:"background 0.12s",
-});
-const acCheckbox = (checked) => ({
-  width:16,height:16,borderRadius:4,flexShrink:0,
-  border:`1.5px solid ${checked?"var(--primary,#6366f1)":"#4b5563"}`,
-  background: checked?"var(--primary,#6366f1)":"transparent",
-  display:"flex",alignItems:"center",justifyContent:"center",
-  color:"#fff",transition:"all 0.15s",
-});
-const acAvatar   = { width:28,height:28,borderRadius:"50%",objectFit:"cover",flexShrink:0 };
-const acAvatarFallback = {
-  width:28,height:28,borderRadius:"50%",flexShrink:0,
-  background:"rgba(99,102,241,0.3)",color:"var(--primary,#6366f1)",
-  display:"flex",alignItems:"center",justifyContent:"center",
-  fontSize:12,fontWeight:700,
-};
-const acStatusDot = (online) => ({
-  width:7,height:7,borderRadius:"50%",flexShrink:0,
-  background: online?"#10b981":"#4b5563",
-  boxShadow: online?"0 0 4px #10b981":"none",
-});
-const acTags     = { display:"flex",flexWrap:"wrap",gap:6,marginTop:4 };
-const acTag      = {
-  display:"flex",alignItems:"center",gap:5,
-  padding:"3px 8px",borderRadius:20,
-  background:"rgba(99,102,241,0.15)",border:"1px solid rgba(99,102,241,0.3)",
-  color:"var(--primary,#6366f1)",fontSize:11,
-};
-const acTagRemove = {
-  background:"none",border:"none",cursor:"pointer",
-  color:"rgba(99,102,241,0.7)",fontSize:10,padding:0,lineHeight:1,
-};
 
-// ── History styles ────────────────────────────────────────────────────────────
+// ── History styles ─────────────────────────────────────────────────────────────
 const historyToggleBtn = { background:"rgba(99,102,241,0.08)",border:"1px solid rgba(99,102,241,0.2)",borderRadius:6,padding:"5px 10px",fontSize:11,color:"var(--primary,#6366f1)",cursor:"pointer",textAlign:"left",width:"100%" };
-const historyBox       = { display:"flex",flexDirection:"column",gap:6,maxHeight:260,overflowY:"auto",paddingRight:2 };
+const historyBox       = { display:"flex",flexDirection:"column",gap:6,maxHeight:280,overflowY:"auto",paddingRight:2 };
 const historyRow       = (isErr) => ({ background:isErr?"rgba(239,68,68,0.05)":"rgba(16,185,129,0.05)",border:`1px solid ${isErr?"rgba(239,68,68,0.2)":"rgba(16,185,129,0.2)"}`,borderRadius:6,padding:"8px 10px",display:"flex",flexDirection:"column",gap:4 });
 const historyRowTop    = { display:"flex",justifyContent:"space-between",alignItems:"center" };
 const historyTime      = { fontSize:11,color:"#9ca3af" };
@@ -549,3 +615,5 @@ const historyStats     = { display:"flex",gap:12,fontSize:11 };
 const historyErrorMsg  = { fontSize:11,color:"#f87171",marginTop:2 };
 const historyErrorList = { background:"rgba(0,0,0,0.15)",borderRadius:4,padding:"6px 8px",display:"flex",flexDirection:"column",gap:3 };
 const historyErrorItem = { fontSize:10,display:"flex",flexWrap:"wrap" };
+const historyAccList   = { display:"flex",flexDirection:"column",gap:3,background:"rgba(0,0,0,0.1)",borderRadius:4,padding:"6px 8px",marginTop:2 };
+const historyAccRow    = { display:"flex",gap:10,fontSize:11,flexWrap:"wrap",alignItems:"center" };

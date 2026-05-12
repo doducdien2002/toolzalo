@@ -163,8 +163,8 @@ export function MessageByPhone({ socket }) {
                 <th><input type="checkbox"
                   checked={accounts.length > 0 && selAccIds.length === accounts.length}
                   onChange={toggleAllAcc} /></th>
-                <th>Số điện thoại</th>
                 <th>Tên</th>
+                <th>Số điện thoại</th>
               </tr></thead>
               <tbody>
                 {accounts.length === 0
@@ -179,8 +179,15 @@ export function MessageByPhone({ socket }) {
                         <input type="checkbox" checked={selAccIds.includes(a.accountId)}
                           onChange={() => toggleAcc(a.accountId)} />
                       </td>
+                      <td>
+                        <div className={styles.accCell}>
+                          {a.avatar
+                            ? <img src={a.avatar} alt="" className={styles.avatarSmall} />
+                            : <div className={styles.avatarPH}>{a.name?.[0] || "?"}</div>}
+                          <span className={styles.accName}>{a.name}</span>
+                        </div>
+                      </td>
                       <td>{a.phone || "—"}</td>
-                      <td>{a.name}</td>
                     </tr>
                   ))}
               </tbody>

@@ -258,7 +258,9 @@ export function MessageByFriends({ socket }) {
                 <th><input type="checkbox"
                   checked={accounts.length > 0 && selAccIds.length === accounts.length}
                   onChange={toggleAllAcc} /></th>
-                <th>Số điện thoại</th><th>Tên</th><th style={{ width: 140 }}>Trạng thái</th>
+                <th>Tên</th>
+                <th>Số điện thoại</th>
+                <th style={{ width: 140 }}>Trạng thái</th>
               </tr></thead>
               <tbody>
                 {accounts.length === 0
@@ -276,8 +278,15 @@ export function MessageByFriends({ socket }) {
                             <input type="checkbox" checked={selAccIds.includes(a.accountId)}
                               onChange={() => toggleAcc(a.accountId)} />
                           </td>
+                          <td>
+                            <div className={styles.accCell}>
+                              {a.avatar
+                                ? <img src={a.avatar} alt="" className={styles.avatarSmall} />
+                                : <div className={styles.avatarPH}>{a.name?.[0] || "?"}</div>}
+                              <span className={styles.accName}>{a.name}</span>
+                            </div>
+                          </td>
                           <td>{a.phone || "—"}</td>
-                          <td>{a.name}</td>
                           <td style={{ fontSize: 11 }}>
                             {isError
                               ? <span style={{ color: "#ff5050", fontWeight: 600 }}>🔐 Đăng nhập lại</span>
@@ -333,14 +342,13 @@ export function MessageByFriends({ socket }) {
                   <th><input type="checkbox"
                     checked={allFilteredSelected} onChange={toggleAllFriends}
                     disabled={filtered.length === 0} /></th>
-                  <th style={{ width: 40 }}>Ảnh</th>
                   <th>Tên tài khoản</th>
                   <th>Bạn của</th>
                   <th style={{ width: 120 }}>Số điện thoại</th>
                 </tr></thead>
                 <tbody>
                   {filtered.length === 0
-                    ? <tr><td colSpan={5} className={styles.emptyCell}>
+                    ? <tr><td colSpan={4} className={styles.emptyCell}>
                         <div className={styles.emptyIcon}>👥</div>
                         <div>{loadingFriends ? "⏳ Đang tải..." : "Chọn tài khoản rồi nhấn \"Tải bạn bè\""}</div>
                       </td></tr>
@@ -352,12 +360,18 @@ export function MessageByFriends({ socket }) {
                           <input type="checkbox" checked={selFriendIds.includes(f.userId)}
                             onChange={() => toggleFriend(f.userId)} />
                         </td>
+
+                        {/* ── Tên + Avatar (giống AccountManager) ── */}
                         <td>
-                          {f.avatar
-                            ? <img src={f.avatar} alt="" className={styles.avatarSmall} />
-                            : <div className={styles.avatarPH}>{f.name?.[0] || "?"}</div>}
+                          <div className={styles.accCell}>
+                            {f.avatar
+                              ? <img src={f.avatar} alt="" className={styles.avatarSmall} />
+                              : <div className={styles.avatarPH}>{f.name?.[0] || "?"}</div>}
+                            <span className={styles.accName}>{f.name}</span>
+                          </div>
                         </td>
-                        <td>{f.name}</td>
+
+                        {/* ── Bạn của ── */}
                         <td>
                           <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                             {accAvatarMap[f.ownerName]
@@ -380,6 +394,7 @@ export function MessageByFriends({ socket }) {
                             </span>
                           </div>
                         </td>
+
                         <td style={{ fontFamily: "monospace", fontSize: 11 }}>{f.phone || "—"}</td>
                       </tr>
                     ))}
