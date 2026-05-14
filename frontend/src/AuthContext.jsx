@@ -2,12 +2,11 @@
 import React, { createContext, useContext, useEffect, useState, useRef } from "react";
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from "firebase/auth";
 import { doc, setDoc, onSnapshot } from "firebase/firestore";
-import { auth, db } from "./firebase"; // thêm db
+import { auth, db } from "./firebase";
 import { useStore } from "./store/useStore";
 
 const AuthContext = createContext(null);
 
-// Tạo sessionId ngẫu nhiên, lưu vào sessionStorage (tồn tại suốt tab)
 function getOrCreateSessionId() {
   let sid = sessionStorage.getItem("sessionId");
   if (!sid) {
@@ -18,12 +17,14 @@ function getOrCreateSessionId() {
 }
 
 export function AuthProvider({ children }) {
-  const [user,          setUser]          = useState(null);
-  const [loading,       setLoading]       = useState(true);
-  const [userInfo,      setUserInfo]      = useState(null);
-  const [kickedOut,     setKickedOut]     = useState(false); // hiển thị thông báo
+  const [user,      setUser]      = useState(null);
+  const [loading,   setLoading]   = useState(true);
+  const [userInfo,  setUserInfo]  = useState(null);
+  const [kickedOut, setKickedOut] = useState(false);
+
   const sessionIdRef    = useRef(getOrCreateSessionId());
-  const unsubSessionRef = useRef(null); // listener Firestore
+  const unsubSessionRef = useRef(null);
+  const isLoggingInRef  = useRef(false);
 
   // Lắng nghe auth state
   useEffect(() => {
@@ -32,7 +33,6 @@ export function AuthProvider({ children }) {
       setLoading(false);
       if (!u) {
         setUserInfo(null);
-        // Huỷ listener Firestore khi logout
         unsubSessionRef.current?.();
         unsubSessionRef.current = null;
       }
@@ -40,48 +40,68 @@ export function AuthProvider({ children }) {
     return unsub;
   }, []);
 
-  // Khi có user → bắt đầu lắng nghe sessionId trên Firestore
+  // Khi có user → lắng nghe sessionId trên Firestore
   useEffect(() => {
     if (!user) return;
 
     const sessionDocRef = doc(db, "sessions", user.uid);
+    let initialized = false;
 
-    // Lắng nghe realtime
-    const unsubFirestore = onSnapshot(sessionDocRef, (snap) => {
-      if (!snap.exists()) return;
+    const unsubFirestore = onSnapshot(
+      sessionDocRef,
+      { includeMetadataChanges: false },
+      (snap) => {
+        if (!snap.exists()) return;
 
-      const { sessionId } = snap.data();
+        // Bỏ qua snapshot từ cache local — chỉ xử lý data từ server
+        if (snap.metadata.fromCache) return;
 
-      // Nếu sessionId trên Firestore khác với tab hiện tại → bị đá
-      if (sessionId !== sessionIdRef.current) {
-        setKickedOut(true);
-        signOut(auth);
-        useStore.getState().setAccounts([]);
-        useStore.getState().setSelectedAccountIds([]);
+        // Lần đầu nhận từ server → lưu làm baseline, không kick
+        if (!initialized) {
+          initialized = true;
+          return;
+        }
+
+        // Đang trong quá trình login → bỏ qua
+        if (isLoggingInRef.current) return;
+
+        const { sessionId } = snap.data();
+
+        if (sessionId && sessionId !== sessionIdRef.current) {
+          setKickedOut(true);
+          signOut(auth);
+          useStore.getState().setAccounts([]);
+          useStore.getState().setSelectedAccountIds([]);
+        }
       }
-    });
+    );
 
     unsubSessionRef.current = unsubFirestore;
     return () => unsubFirestore();
   }, [user]);
 
   const login = async (email, password) => {
-    const cred = await signInWithEmailAndPassword(auth, email, password);
+    isLoggingInRef.current = true;
 
-    // Ghi sessionId mới lên Firestore → đá thiết bị cũ
-    const sessionDocRef = doc(db, "sessions", cred.user.uid);
-    await setDoc(sessionDocRef, {
-      sessionId: sessionIdRef.current,
-      loginAt:   new Date().toISOString(),
-    });
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
 
-    setKickedOut(false);
-    return cred;
+      const sessionDocRef = doc(db, "sessions", cred.user.uid);
+      await setDoc(sessionDocRef, {
+        sessionId: sessionIdRef.current,
+        loginAt:   new Date().toISOString(),
+      });
+
+      setKickedOut(false);
+      return cred;
+    } finally {
+      // Tăng lên 3s để tránh race condition khi Firestore snapshot về chậm
+      setTimeout(() => { isLoggingInRef.current = false; }, 3000);
+    }
   };
 
   const logout = async () => {
     if (user) {
-      // Xoá sessionId khỏi Firestore khi tự logout
       const sessionDocRef = doc(db, "sessions", user.uid);
       await setDoc(sessionDocRef, { sessionId: null });
     }

@@ -11,9 +11,7 @@ function roleLabel(role) {
   return <span className="tag-role-2">Thành viên</span>;
 }
 
-// ✅ sentDetail = { badges, accountName } từ Firestore (load khi quét lại)
 function StatusCell({ statusObj, isSent, sentDetail }) {
-  // 1. Ưu tiên trạng thái realtime trong phiên hiện tại
   if (statusObj) {
     const { badges = [], status } = statusObj;
     if (badges.length > 0) {
@@ -43,7 +41,6 @@ function StatusCell({ statusObj, isSent, sentDetail }) {
     );
   }
 
-  // 2. Hiển thị badges chi tiết từ Firestore nếu có (khi quét lại)
   if (isSent && sentDetail?.badges?.length > 0) {
     return (
       <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
@@ -61,7 +58,6 @@ function StatusCell({ statusObj, isSent, sentDetail }) {
     );
   }
 
-  // 3. Fallback: chỉ biết đã gửi nhưng không có chi tiết
   if (isSent) {
     return (
       <span
@@ -191,7 +187,6 @@ export function GroupInteraction() {
           )}
         </div>
       </div>
-      <ToastContainer />
 
       {/* ── Tab Bar ── */}
       <div className={styles.tabs}>
@@ -419,7 +414,6 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
                 <td className={styles.mono}>{m.phone || "—"}</td>
                 <td>{roleLabel(m.role)}</td>
                 <td className={styles.statusCell}>
-                  {/* ✅ Truyền thêm sentDetail để hiển thị badges chi tiết khi quét lại */}
                   <StatusCell statusObj={m.statusObj} isSent={isSent} sentDetail={sentDetail} />
                 </td>
               </tr>
@@ -667,46 +661,181 @@ function LogPanel({ logs }) {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
-   Toast
+   Toast + ToastContainer  (redesigned)
 ══════════════════════════════════════════════════════════════════════════════ */
-function Toast({ toast, onClose }) {
-  useEffect(() => {
-    const t = setTimeout(onClose, toast.duration || 4000);
-    return () => clearTimeout(t);
-  }, [onClose, toast.duration]);
 
-  const cfg = {
-    success: { bg:"#22c55e", border:"#16a34a" },
-    error:   { bg:"#ef4444", border:"#dc2626" },
-    warning: { bg:"#f59e0b", border:"#d97706" },
-    info:    { bg:"#3b82f6", border:"#2563eb" },
-  }[toast.type] || { bg:"#3b82f6", border:"#2563eb" };
+const TOAST_CONFIG = {
+  success: {
+    bg:      "#0e1f14",
+    border:  "#1a4026",
+    iconBg:  "#1a4026",
+    iconClr: "#4ade80",
+    titleClr:"#86efac",
+    bar:     "#22c55e",
+    icon:    "✓",
+  },
+  error: {
+    bg:      "#1f0e0e",
+    border:  "#401a1a",
+    iconBg:  "#401a1a",
+    iconClr: "#f87171",
+    titleClr:"#fca5a5",
+    bar:     "#ef4444",
+    icon:    "✕",
+  },
+  warning: {
+    bg:      "#1e180a",
+    border:  "#3d2f0a",
+    iconBg:  "#3d2f0a",
+    iconClr: "#fbbf24",
+    titleClr:"#fcd34d",
+    bar:     "#f59e0b",
+    icon:    "⚠",
+  },
+  info: {
+    bg:      "#0d1829",
+    border:  "#1a3060",
+    iconBg:  "#1a3060",
+    iconClr: "#60a5fa",
+    titleClr:"#93c5fd",
+    bar:     "#3b82f6",
+    icon:    "i",
+  },
+};
+
+function Toast({ toast, onClose }) {
+  const duration = toast.duration || 4000;
+
+  useEffect(() => {
+    const t = setTimeout(onClose, duration);
+    return () => clearTimeout(t);
+  }, [onClose, duration]);
+
+  const cfg = TOAST_CONFIG[toast.type] || TOAST_CONFIG.info;
+
+  // Split message into title + optional sub (separated by "\n" or use message as-is)
+  const parts   = (toast.message || "").split("\n");
+  const title   = parts[0];
+  const subtext = parts.slice(1).join(" ").trim();
 
   return (
-    <div onClick={onClose} style={{
-      background: cfg.bg, border:`1px solid ${cfg.border}`, color:"#fff",
-      borderRadius:8, padding:"10px 16px", fontSize:13, lineHeight:1.5,
-      boxShadow:"0 4px 16px rgba(0,0,0,0.25)", cursor:"pointer", userSelect:"none",
-      maxWidth:340, wordBreak:"break-word", animation:"toastIn 0.2s ease",
-    }}>
-      {toast.message}
-      <div style={{ fontSize:10, opacity:0.75, marginTop:2 }}>Nhấn để đóng</div>
+    <div
+      onClick={onClose}
+      style={{
+        position:    "relative",
+        display:     "flex",
+        alignItems:  "flex-start",
+        gap:         10,
+        padding:     "9px 13px 11px 11px",
+        borderRadius: 9,
+        background:  cfg.bg,
+        border:      `0.5px solid ${cfg.border}`,
+        minWidth:    220,
+        maxWidth:    300,
+        cursor:      "pointer",
+        userSelect:  "none",
+        overflow:    "hidden",
+        animation:   "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
+      }}
+    >
+      {/* icon */}
+      <div style={{
+        width:          22,
+        height:         22,
+        borderRadius:   "50%",
+        background:     cfg.iconBg,
+        color:          cfg.iconClr,
+        display:        "flex",
+        alignItems:     "center",
+        justifyContent: "center",
+        fontSize:       11,
+        fontWeight:     700,
+        flexShrink:     0,
+        marginTop:      1,
+      }}>
+        {cfg.icon}
+      </div>
+
+      {/* text */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{
+          fontSize:   12.5,
+          fontWeight: 500,
+          color:      cfg.titleClr,
+          lineHeight: 1.35,
+          wordBreak:  "break-word",
+        }}>
+          {title}
+        </div>
+        {subtext && (
+          <div style={{
+            fontSize:   11.5,
+            color:      "rgba(255,255,255,0.38)",
+            marginTop:  2,
+            lineHeight: 1.3,
+            wordBreak:  "break-word",
+          }}>
+            {subtext}
+          </div>
+        )}
+      </div>
+
+      {/* close */}
+      <div style={{
+        fontSize:  12,
+        color:     "rgba(255,255,255,0.2)",
+        flexShrink: 0,
+        marginTop:  2,
+        lineHeight: 1,
+      }}>
+        ✕
+      </div>
+
+      {/* progress bar */}
+      <div style={{
+        position:     "absolute",
+        bottom:       0,
+        left:         0,
+        height:       2,
+        background:   cfg.bar,
+        borderRadius: "0 0 9px 9px",
+        animation:    `toastProgress ${duration}ms linear forwards`,
+      }} />
     </div>
   );
 }
 
 export function ToastContainer() {
   const { toasts, removeToast } = useStore();
+
   return (
     <>
       <style>{`
-        @keyframes toastIn {
-          from { opacity:0; transform:translateX(40px); }
-          to   { opacity:1; transform:translateX(0); }
+        @keyframes toastSlideIn {
+          from { opacity: 0; transform: translateX(16px) scale(0.97); }
+          to   { opacity: 1; transform: translateX(0)    scale(1);    }
+        }
+        @keyframes toastProgress {
+          from { width: 100%; }
+          to   { width: 0%;   }
         }
       `}</style>
-      <div style={{ position:"fixed", top:16, right:16, zIndex:9999, display:"flex", flexDirection:"column", gap:8 }}>
-        {toasts.map((t) => <Toast key={t.id} toast={t} onClose={() => removeToast(t.id)} />)}
+      <div style={{
+        position:       "fixed",
+        bottom:         72,
+        right:          16,
+        zIndex:         9998,
+        display:        "flex",
+        flexDirection:  "column",
+        alignItems:     "flex-end",
+        gap:            7,
+        pointerEvents:  "none",
+      }}>
+        {toasts.map((t) => (
+          <div key={t.id} style={{ pointerEvents: "auto" }}>
+            <Toast toast={t} onClose={() => removeToast(t.id)} />
+          </div>
+        ))}
       </div>
     </>
   );
