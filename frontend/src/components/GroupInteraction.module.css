@@ -1,7 +1,5 @@
 /* ══════════════════════════════════════════
    GroupInteraction.module.css
-   Theme: giữ nguyên biến CSS hiện tại,
-   nâng cấp spacing / radius / animation
 ══════════════════════════════════════════ */
 
 /* ── Wrap ── */
@@ -13,7 +11,7 @@
   overflow: hidden;
 }
 
-/* ── Top Bar ── */
+/* ── Top Bar: link + quét + stats ── */
 .topBar {
   display: flex;
   align-items: center;
@@ -109,11 +107,86 @@
   50% { opacity: 0.6; }
 }
 
-/* ── Run buttons ── */
-.runBtns {
+/* ── Action Bar: chạy + cấu hình + lên lịch (căn trái) ── */
+.actionBar {
   display: flex;
+  align-items: center;
   gap: 6px;
+  padding: 8px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* Nút Chạy - nổi bật xanh lá */
+.runBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: #16a34a;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, opacity 0.15s;
+}
+
+.runBtn:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.runBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Nút Dừng - đỏ */
+.stopBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+  background: #dc2626;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.stopBtn:hover {
+  background: #b91c1c;
+}
+
+/* Nút phụ: Cấu hình, Lên lịch */
+.actionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text2);
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.actionBtn:hover {
+  color: var(--text);
+  border-color: var(--primary, #3b82f6);
+  background: var(--bg);
 }
 
 /* ── Tab Bar ── */
@@ -161,31 +234,6 @@
   font-size: 14px;
 }
 
-.configBtn {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text2);
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.15s;
-  margin-top: 4px;
-  margin-bottom: 4px;
-}
-
-.configBtn:hover {
-  color: var(--text);
-  border-color: var(--primary, #3b82f6);
-  background: var(--bg);
-}
-
 /* ── Content ── */
 .content {
   flex: 1;
@@ -201,18 +249,9 @@
   overflow-x: hidden;
 }
 
-.tableWrap::-webkit-scrollbar {
-  width: 5px;
-}
-
-.tableWrap::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.tableWrap::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 99px;
-}
+.tableWrap::-webkit-scrollbar { width: 5px; }
+.tableWrap::-webkit-scrollbar-track { background: transparent; }
+.tableWrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
 
 /* ── Table ── */
 .table {
@@ -379,14 +418,8 @@
   overflow-x: hidden;
 }
 
-.logWrap::-webkit-scrollbar {
-  width: 5px;
-}
-
-.logWrap::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 99px;
-}
+.logWrap::-webkit-scrollbar { width: 5px; }
+.logWrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
 
 /* ── Config Modal ── */
 .configOverlay {
@@ -404,7 +437,7 @@
 
 @keyframes fadeIn {
   from { opacity: 0; }
-  to { opacity: 1; }
+  to   { opacity: 1; }
 }
 
 .configModal {
@@ -423,7 +456,7 @@
 
 @keyframes slideUp {
   from { transform: translateY(16px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
+  to   { transform: translateY(0);    opacity: 1; }
 }
 
 .configModalHeader {
@@ -468,10 +501,7 @@
 }
 
 .configWrap::-webkit-scrollbar { width: 5px; }
-.configWrap::-webkit-scrollbar-thumb {
-  background: var(--border);
-  border-radius: 99px;
-}
+.configWrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
 
 .configModalFooter {
   display: flex;

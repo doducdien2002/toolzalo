@@ -125,9 +125,9 @@ export const useStore = create((set, get) => {
     get().updateAccount(accountId, { ...info, status: "Live" });
   });
 
-  socket.on("connect",       () => get().addToast({ type: "success", message: "✅ Đã kết nối server" }));
-  socket.on("disconnect",    () => get().addToast({ type: "error",   message: "❌ Mất kết nối server",       duration: 6000 }));
-  socket.on("connect_error", () => get().addToast({ type: "error",   message: "❌ Không thể kết nối server", duration: 6000 }));
+  socket.on("connect",       () => get().addToast({ type: "success", message: " Đã kết nối server" }));
+  socket.on("disconnect",    () => get().addToast({ type: "error",   message: " Mất kết nối server",       duration: 6000 }));
+  socket.on("connect_error", () => get().addToast({ type: "error",   message: " Không thể kết nối server", duration: 6000 }));
 
   socket.on("action:result", (result) => {
     if (result.actions && Array.isArray(result.actions)) {
