@@ -66,6 +66,10 @@ export class SchedulerService {
     this.timers      = new Map();
     this.jobs        = loadJobs().map(_normalizeJob);
 
+    // ── Map lưu các job đang chạy để có thể cancel giữa chừng ──
+    // key: jobId, value: { cancelled: bool }
+    this._runningJobs = new Map();
+
     console.log(`[Scheduler] 🕐 Server time: ${new Date().toLocaleString("vi-VN")}`);
 
     (async () => {
@@ -108,7 +112,6 @@ export class SchedulerService {
 
     const job = _normalizeJob(raw);
 
-    // ── DEBUG: log để kiểm tra dữ liệu khi tạo job ──
     console.log("[Scheduler][createJob] batchConfig:", JSON.stringify(job.batchConfig));
     console.log("[Scheduler][createJob] accounts summary:", JSON.stringify(
       (job.accounts || []).map(a => ({
@@ -117,7 +120,6 @@ export class SchedulerService {
       }))
     ));
 
-    // Validate: batchConfig phải có ít nhất 1 action
     const { doAddFriend, doSendMessage, doSendImage } = job.batchConfig || {};
     if (!doAddFriend && !doSendMessage && !doSendImage) {
       throw new Error("Chưa bật hành động nào (Kết bạn / Nhắn tin / Gửi ảnh). Vui lòng cấu hình ở màn hình chính.");
@@ -140,15 +142,34 @@ export class SchedulerService {
   deleteJob(uid, jobId) {
     const job = this.jobs.find((j) => j.id === jobId && j.uid === uid);
     if (!job) return false;
+
+    // ── 1. Cancel nếu đang chạy giữa chừng ──
+    if (this._runningJobs.has(jobId)) {
+      this._runningJobs.get(jobId).cancelled = true;
+      console.log(`[Scheduler] 🛑 Đánh dấu cancel job đang chạy: "${job.name}"`);
+    }
+
+    // ── 2. Clear timer nếu đang chờ ──
     this._clearTimer(jobId);
+
+    // ── 3. Xóa khỏi danh sách ──
     this.jobs = this.jobs.filter((j) => j.id !== jobId);
     saveJobs(this.jobs);
+
+    console.log(`[Scheduler] 🗑 Đã xóa job "${job.name}"`);
     return true;
   }
 
   pauseJob(uid, jobId) {
     const job = this.jobs.find((j) => j.id === jobId && j.uid === uid);
     if (!job) return false;
+
+    // Cancel nếu đang chạy giữa chừng
+    if (this._runningJobs.has(jobId)) {
+      this._runningJobs.get(jobId).cancelled = true;
+      console.log(`[Scheduler] ⏸ Đánh dấu cancel job đang chạy để pause: "${job.name}"`);
+    }
+
     job.status = "paused";
     this._clearTimer(jobId);
     saveJobs(this.jobs);
@@ -196,12 +217,35 @@ export class SchedulerService {
   }
 
   async _runJob(job) {
+    // ── GUARD 1: Job có còn tồn tại trong danh sách không? ──
+    const stillExists = this.jobs.find((j) => j.id === job.id);
+    if (!stillExists) {
+      console.log(`[Scheduler] ⚠️ Job "${job.name}" (${job.id}) đã bị xóa trước khi chạy — bỏ qua.`);
+      return;
+    }
+
+    // ── GUARD 2: Job có đang bị pause/cancelled không? ──
+    if (job.status === "paused" || job.status === "done") {
+      console.log(`[Scheduler] ⚠️ Job "${job.name}" status="${job.status}" — bỏ qua.`);
+      return;
+    }
+
+    // ── Tạo cancellation token cho lần chạy này ──
+    const token = { cancelled: false };
+    this._runningJobs.set(job.id, token);
+
     if (!this.zaloManager._restoreDone && this.zaloManager._restorePromise) {
       console.log(`[Scheduler] ⏳ Job "${job.name}" chờ restore...`);
       await this.zaloManager._restorePromise;
     }
 
-    // ── DEBUG: log toàn bộ thông tin job khi chạy ──
+    // ── GUARD 3: Kiểm tra lại sau khi await restore ──
+    if (token.cancelled) {
+      console.log(`[Scheduler] 🛑 Job "${job.name}" bị cancel sau restore — dừng.`);
+      this._runningJobs.delete(job.id);
+      return;
+    }
+
     console.log(`[Scheduler][_runJob] ===== BẮT ĐẦU JOB "${job.name}" =====`);
     console.log("[Scheduler][_runJob] batchConfig:", JSON.stringify(job.batchConfig));
     console.log("[Scheduler][_runJob] accounts summary:", JSON.stringify(
@@ -225,6 +269,7 @@ export class SchedulerService {
       }
       saveJobs(this.jobs);
       this.io.emit("scheduler:error", { jobId: job.id, name: job.name, error: historyEntry.error });
+      this._runningJobs.delete(job.id);
       return;
     }
 
@@ -249,10 +294,8 @@ export class SchedulerService {
       skipLeaders   = true,
     } = job.batchConfig || {};
 
-    // ── DEBUG: log các action sẽ thực hiện ──
     console.log(`[Scheduler][_runJob] Actions: doAddFriend=${doAddFriend}, doSendMessage=${doSendMessage}, doSendImage=${doSendImage}`);
 
-    // Cảnh báo nếu không có action nào (job cũ tạo trước khi có validation)
     if (!doAddFriend && !doSendMessage && !doSendImage) {
       console.error(`[Scheduler] ❌ Job "${job.name}" không có action nào được bật — bỏ qua!`);
       const historyEntry = {
@@ -268,6 +311,7 @@ export class SchedulerService {
       }
       saveJobs(this.jobs);
       this.io.emit("scheduler:error", { jobId: job.id, name: job.name, error: historyEntry.error });
+      this._runningJobs.delete(job.id);
       return;
     }
 
@@ -277,6 +321,12 @@ export class SchedulerService {
     const sentUserIds = [];
 
     for (const accEntry of job.accounts) {
+      // ── GUARD: kiểm tra cancel trước mỗi account ──
+      if (token.cancelled) {
+        console.log(`[Scheduler] 🛑 Job "${job.name}" bị cancel — dừng vòng lặp accounts.`);
+        break;
+      }
+
       const { accountId } = accEntry;
 
       if (this.zaloManager.getApi(accountId) === null) {
@@ -285,8 +335,6 @@ export class SchedulerService {
         continue;
       }
 
-      // ── Build _filteredTargets (không cache qua restart) ──
-      // Luôn tính lại từ members để tránh mất dữ liệu sau restart
       const baseTargets = Array.isArray(accEntry.members) ? accEntry.members : [];
       if (!accEntry._filteredTargets || accEntry._filteredTargets.length === 0) {
         accEntry._filteredTargets = skipLeaders
@@ -313,19 +361,23 @@ export class SchedulerService {
       let accFail    = 0;
 
       for (const member of todayTargets) {
+        // ── GUARD: kiểm tra cancel trước mỗi người ──
+        if (token.cancelled) {
+          console.log(`[Scheduler] 🛑 Job "${job.name}" bị cancel — dừng vòng lặp members (${accountId}).`);
+          break;
+        }
+
         try {
           if (doAddFriend) {
             await this.zaloManager.addFriend(accountId, member.userId, member.name, friendMsg);
-            await sleep(random(delayMin, delayMax) * 1000);
           }
           if (doSendMessage && messageText) {
             await this.zaloManager.sendMessage(accountId, member.userId, member.name, messageText);
-            await sleep(random(delayMin, delayMax) * 1000);
           }
           if (doSendImage && imageSources.length > 0) {
             await this.zaloManager.sendImages(accountId, member.userId, member.name, imageSources);
-            await sleep(random(delayMin, delayMax) * 1000);
           }
+
           accSuccess++;
           sentUserIds.push(member.userId);
           console.log(`[Scheduler] ✅ [${accountId}] ${member.name || member.userId}`);
@@ -334,7 +386,15 @@ export class SchedulerService {
           allErrors.push({ name: member.name || member.userId, error: err.message });
           console.warn(`[Scheduler] ❌ [${accountId}] ${member.name || member.userId}: ${err.message}`);
         }
+
+        // ── Delay giữa mỗi người, nhưng thoát ngay nếu bị cancel ──
+        if (!token.cancelled) {
+          await sleep(random(delayMin, delayMax) * 1000);
+        }
       }
+
+      // Nếu bị cancel giữa chừng, không cập nhật offset/progress
+      if (token.cancelled) break;
 
       const newOffset = offset + todayTargets.length;
       accEntry.memberOffset = newOffset;
@@ -357,6 +417,20 @@ export class SchedulerService {
         failCount:    accEntry.failCount,
         done:         accEntry.done,
       });
+    }
+
+    // ── Cleanup running token ──
+    this._runningJobs.delete(job.id);
+
+    // ── Nếu bị cancel (xóa/pause), không lưu gì thêm, không reschedule ──
+    if (token.cancelled) {
+      console.log(`[Scheduler] 🛑 Job "${job.name}" đã bị cancel — không lưu kết quả, không reschedule.`);
+      // Lưu progress đã có (nếu job vẫn còn trong danh sách = pause, không phải xóa)
+      const jobStillExists = this.jobs.find((j) => j.id === job.id);
+      if (jobStillExists) {
+        saveJobs(this.jobs);
+      }
+      return;
     }
 
     const allDone = job.accounts.every(a => a.done);
@@ -412,7 +486,7 @@ export class SchedulerService {
 }
 
 function _normalizeJob(job) {
-  if (Array.isArray(job.accounts) && job.accounts.length > 0 && job.accounts[0].members) {
+  if (Array.isArray(job.accounts) && job.accounts.length > 0 && Array.isArray(job.accounts[0].members))  {
     for (const acc of job.accounts) {
       acc.memberOffset = acc.memberOffset || 0;
       acc.successCount = acc.successCount || 0;

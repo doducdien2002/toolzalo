@@ -5,11 +5,11 @@ import { useStore } from "../store/useStore";
 
 const API = `${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/scheduler`;
 
-const STATUS_LABEL = {
-  active:  { text: "Đang chờ",  color: "#3b82f6" },
-  running: { text: "Đang chạy", color: "#f59e0b" },
-  paused:  { text: "Tạm dừng",  color: "#6b7280" },
-  done:    { text: "Hoàn tất",  color: "#10b981" },
+const STATUS = {
+  active:  { label: "Đang chờ",  color: "#3b82f6", bg: "rgba(59,130,246,0.12)" },
+  running: { label: "Đang chạy", color: "#f59e0b", bg: "rgba(245,158,11,0.12)" },
+  paused:  { label: "Tạm dừng",  color: "#6b7280", bg: "rgba(107,114,128,0.12)" },
+  done:    { label: "Hoàn tất",  color: "#10b981", bg: "rgba(16,185,129,0.12)" },
 };
 
 export function SchedulerModal({ onClose }) {
@@ -20,9 +20,7 @@ export function SchedulerModal({ onClose }) {
   const [tab, setTab]             = useState("list");
   const [saving, setSaving]       = useState(false);
   const [confirmId, setConfirmId] = useState(null);
-  const [expandedHistory, setExpandedHistory] = useState({});
-
-  // ── Form state ──────────────────────────────────────────────────────────────
+  const [expandedJob, setExpandedJob] = useState(null);
   const [form, setForm] = useState({
     name:          "Lịch tự động",
     scheduleType:  "interval",
@@ -32,18 +30,12 @@ export function SchedulerModal({ onClose }) {
     dailyTime:     "08:00",
   });
 
-  // ── Per-account member assignment ──────────────────────────────────────────
   const [accountSlots, setAccountSlots] = useState([]);
   const [expandedSlot, setExpandedSlot] = useState(null);
 
   useEffect(() => {
     const ids = selectedAccountIds || [];
-    setAccountSlots(
-      ids.map((id) => ({
-        accountId: id,
-        memberIds: new Set(),
-      }))
-    );
+    setAccountSlots(ids.map((id) => ({ accountId: id, memberIds: new Set() })));
   }, [selectedAccountIds]);
 
   const assignedMemberIds = new Set(accountSlots.flatMap((s) => [...s.memberIds]));
@@ -64,34 +56,27 @@ export function SchedulerModal({ onClose }) {
     setAccountSlots((prev) =>
       prev.map((s) => {
         if (s.accountId !== accountId) return s;
-        const next = new Set([...s.memberIds, ...unassigned]);
-        return { ...s, memberIds: next };
+        return { ...s, memberIds: new Set([...s.memberIds, ...unassigned]) };
       })
     );
   };
 
   const clearSlot = (accountId) => {
     setAccountSlots((prev) =>
-      prev.map((s) =>
-        s.accountId === accountId ? { ...s, memberIds: new Set() } : s
-      )
+      prev.map((s) => s.accountId === accountId ? { ...s, memberIds: new Set() } : s)
     );
   };
 
   const distributeEvenly = () => {
     const allIds = selectedMembers;
-    const n      = accountSlots.length;
+    const n = accountSlots.length;
     if (!n) return;
-    const chunk  = Math.ceil(allIds.length / n);
+    const chunk = Math.ceil(allIds.length / n);
     setAccountSlots((prev) =>
-      prev.map((s, i) => ({
-        ...s,
-        memberIds: new Set(allIds.slice(i * chunk, (i + 1) * chunk)),
-      }))
+      prev.map((s, i) => ({ ...s, memberIds: new Set(allIds.slice(i * chunk, (i + 1) * chunk)) }))
     );
   };
 
-  // ── Fetch jobs ──────────────────────────────────────────────────────────────
   const fetchJobs = useCallback(async () => {
     if (!user?.uid) return;
     try {
@@ -104,7 +89,6 @@ export function SchedulerModal({ onClose }) {
 
   useEffect(() => { fetchJobs(); }, [fetchJobs]);
 
-  // ✅ Auto-refresh khi có job đang chạy (bù cho socket disconnect)
   useEffect(() => {
     const hasRunning = jobs.some((j) => j.status === "running" || j.status === "active");
     if (!hasRunning) return;
@@ -112,54 +96,30 @@ export function SchedulerModal({ onClose }) {
     return () => clearInterval(interval);
   }, [jobs, fetchJobs]);
 
-  const toggleHistory = (jobId) =>
-    setExpandedHistory((prev) => ({ ...prev, [jobId]: !prev[jobId] }));
-
-  // ── Create job ──────────────────────────────────────────────────────────────
   const handleCreate = async () => {
     if (!user?.uid) return alert("Bạn chưa đăng nhập");
-    if (!accountSlots.length) return alert("Chưa có tài khoản nào. Vui lòng chọn tài khoản ở màn hình chính.");
-
-    // ✅ Validate batchConfig — phải có ít nhất 1 action
+    if (!accountSlots.length) return alert("Chưa có tài khoản nào.");
     const { doAddFriend, doSendMessage, doSendImage } = batchConfig || {};
     if (!doAddFriend && !doSendMessage && !doSendImage) {
-      return alert(
-        "⚠️ Chưa bật hành động nào!\n\n" +
-        "Vui lòng bật ít nhất một trong các hành động:\n" +
-        "• Kết bạn\n• Nhắn tin\n• Gửi ảnh\n\n" +
-        "ở màn hình chính trước khi tạo lịch."
-      );
+      return alert("⚠️ Chưa bật hành động nào!\nVui lòng bật Kết bạn / Nhắn tin / Gửi ảnh ở màn hình chính.");
     }
-
-    // ✅ Validate imageSources nếu chọn Gửi ảnh
     if (doSendImage && !batchConfig.imageSources?.length) {
-      return alert("⚠️ Bạn đã bật Gửi ảnh nhưng chưa upload ảnh nào!\nVui lòng upload ảnh ở màn hình chính trước.");
+      return alert("⚠️ Bạn đã bật Gửi ảnh nhưng chưa upload ảnh nào!");
     }
-
-    // Kiểm tra mỗi slot phải có ít nhất 1 member
     const empty = accountSlots.find((s) => s.memberIds.size === 0);
     if (empty) {
       const acc = (accounts || []).find((a) => a.accountId === empty.accountId);
-      const lbl = acc ? (acc.name || acc.phone || empty.accountId) : empty.accountId;
-      return alert(`Tài khoản "${lbl}" chưa được gán thành viên nào!`);
+      return alert(`Tài khoản "${acc?.name || empty.accountId}" chưa được gán thành viên!`);
     }
 
     setSaving(true);
     try {
       let runAt = form.runAt;
       if (runAt) runAt = form.runAt + ":00+07:00";
-
       const accountsPayload = accountSlots.map((s) => ({
         accountId: s.accountId,
         members:   members.filter((m) => s.memberIds.has(m.userId)),
       }));
-
-      // ✅ Log để debug
-      console.log("[SchedulerModal] accountsPayload:", JSON.stringify(
-        accountsPayload.map(a => ({ accountId: a.accountId, membersCount: a.members.length }))
-      ));
-      console.log("[SchedulerModal] batchConfig:", JSON.stringify(batchConfig));
-
       const { data } = await axios.post(API, {
         uid: user.uid,
         ...form,
@@ -167,11 +127,7 @@ export function SchedulerModal({ onClose }) {
         accounts:    accountsPayload,
         batchConfig: batchConfig,
       });
-
-      if (data.success) {
-        await fetchJobs();
-        setTab("list");
-      }
+      if (data.success) { await fetchJobs(); setTab("list"); }
     } catch (err) {
       alert("Tạo lịch thất bại: " + (err.response?.data?.error || err.message));
     } finally {
@@ -189,11 +145,18 @@ export function SchedulerModal({ onClose }) {
   const handleResume = async (jobId) => { await axios.post(`${API}/${user.uid}/${jobId}/resume`); fetchJobs(); };
 
   const setF = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-
-  const getAccountLabel = (acc) => acc.name || acc.phone || acc.accountId || "Tài khoản";
+  const getAccLabel = (acc) => acc?.name || acc?.phone || acc?.accountId || "Tài khoản";
 
   const totalAssigned = accountSlots.reduce((s, a) => s + a.memberIds.size, 0);
   const totalSelected = selectedMembers.length;
+
+  const batchActions = () => {
+    const a = [];
+    if (batchConfig?.doAddFriend)   a.push({ icon: "👥", label: "Kết bạn" });
+    if (batchConfig?.doSendMessage) a.push({ icon: "💬", label: "Nhắn tin" });
+    if (batchConfig?.doSendImage)   a.push({ icon: "🖼", label: "Gửi ảnh" });
+    return a;
+  };
 
   const getJobAccounts = (job) => {
     if (Array.isArray(job.accounts)) return job.accounts;
@@ -207,391 +170,390 @@ export function SchedulerModal({ onClose }) {
     }));
   };
 
-  // ── Tóm tắt batchConfig hiện tại ────────────────────────────────────────────
-  const batchSummary = () => {
-    const actions = [];
-    if (batchConfig?.doAddFriend)   actions.push("🤝 Kết bạn");
-    if (batchConfig?.doSendMessage) actions.push("💬 Nhắn tin");
-    if (batchConfig?.doSendImage)   actions.push("🖼 Gửi ảnh");
-    return actions.length > 0 ? actions.join(" · ") : null;
+  const scheduleDesc = (job) => {
+    if (job.scheduleType === "once") return `Một lần · ${job.runAt ? new Date(job.runAt).toLocaleString("vi-VN") : "—"}`;
+    if (job.scheduleType === "interval") {
+      const u = { hours: "giờ", minutes: "phút", days: "ngày" }[job.intervalUnit] || job.intervalUnit;
+      return `Mỗi ${job.intervalValue} ${u}`;
+    }
+    if (job.scheduleType === "daily") return `Hằng ngày · ${job.dailyTime}`;
+    return "";
   };
 
   return (
-    <div style={overlay} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div style={modal}>
+    <div style={s.overlay} onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div style={s.modal}>
 
-        {/* Header */}
-        <div style={header}>
-          <span>🕐 Lên lịch chạy ngầm</span>
-          <button style={closeBtn} onClick={onClose}>✕</button>
-        </div>
-
-        {/* Tabs */}
-        <div style={tabBar}>
-          <button style={tabBtn(tab === "list")}   onClick={() => setTab("list")}>📋 Danh sách lịch ({jobs.length})</button>
-          <button style={tabBtn(tab === "create")} onClick={() => setTab("create")}>➕ Tạo lịch mới</button>
-        </div>
-
-        {/* ── TAB: DANH SÁCH ── */}
-        {tab === "list" && (
-          <div style={body}>
-            {jobs.length === 0 ? (
-              <div style={empty}>
-                <div style={{ fontSize: 36 }}>🕐</div>
-                <div>Chưa có lịch nào. Nhấn "Tạo lịch mới" để bắt đầu.</div>
-              </div>
-            ) : (
-              jobs.map((job) => {
-                const s          = STATUS_LABEL[job.status] || STATUS_LABEL.active;
-                const history    = job.history || [];
-                const isExpanded = !!expandedHistory[job.id];
-                const jobAccs    = getJobAccounts(job);
-
-                return (
-                  <div key={job.id} style={jobCard}>
-                    <div style={jobTop}>
-                      <div style={jobName}>{job.name}</div>
-                      <span style={{ ...badge, background: s.color }}>{s.text}</span>
-                    </div>
-
-                    {/* ── Tiến độ từng acc ── */}
-                    <div style={accProgressList}>
-                      {jobAccs.map((accEntry) => {
-                        const accInfo  = (accounts || []).find((a) => a.accountId === accEntry.accountId);
-                        const accLabel = accInfo ? getAccountLabel(accInfo) : accEntry.accountId;
-                        const total    = accEntry.members?.length || 0;
-                        const offset   = accEntry.memberOffset || 0;
-                        const pct      = total > 0 ? Math.min(100, Math.round((offset / total) * 100)) : 0;
-                        const success  = accEntry.successCount || 0;
-                        const fail     = accEntry.failCount    || 0;
-                        const done     = accEntry.done         || false;
-
-                        return (
-                          <div key={accEntry.accountId} style={accProgressRow}>
-                            <div style={accProgressTop}>
-                              <span style={accProgressName}>📱 {accLabel}</span>
-                              <span style={{ fontSize: 11, color: done ? "#10b981" : "#9ca3af" }}>
-                                {done ? "✅ Xong" : `${offset}/${total}`}
-                              </span>
-                            </div>
-                            <div style={progressBarBg}>
-                              <div style={{ ...progressBarFill(pct), background: done ? "#10b981" : "#6366f1" }} />
-                            </div>
-                            <div style={accProgressStats}>
-                              <span style={{ color: "#34d399" }}>✅ {success}</span>
-                              <span style={{ color: "#f87171" }}>❌ {fail}</span>
-                              <span style={{ color: "#9ca3af" }}>({total} người)</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Actions của job */}
-                    {job.batchConfig && (
-                      <div style={jobBatchBadges}>
-                        {job.batchConfig.doAddFriend   && <span style={batchBadge("#3b82f6")}>🤝 Kết bạn</span>}
-                        {job.batchConfig.doSendMessage && <span style={batchBadge("#8b5cf6")}>💬 Nhắn tin</span>}
-                        {job.batchConfig.doSendImage   && <span style={batchBadge("#ec4899")}>🖼 Gửi ảnh</span>}
-                      </div>
-                    )}
-
-                    <div style={jobMeta}>
-                      <span>🔁 Đã chạy: {job.runCount || 0} lần</span>
-                      {job.scheduleType === "once"     && <span>⏰ Một lần lúc {job.runAt ? new Date(job.runAt).toLocaleString("vi-VN") : "—"}</span>}
-                      {job.scheduleType === "interval" && <span>🔄 Mỗi {job.intervalValue} {job.intervalUnit === "hours" ? "giờ" : job.intervalUnit === "minutes" ? "phút" : "ngày"}</span>}
-                      {job.scheduleType === "daily"    && <span>📅 Mỗi ngày lúc {job.dailyTime}</span>}
-                    </div>
-
-                    {job.nextRunAt && job.status !== "done" && (
-                      <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>
-                        ⏭ Lần tới: {new Date(job.nextRunAt).toLocaleString("vi-VN")}
-                      </div>
-                    )}
-
-                    {history.length > 0 && (
-                      <button style={historyToggleBtn} onClick={() => toggleHistory(job.id)}>
-                        📜 Lịch sử chạy ({history.length} lần) {isExpanded ? "▲" : "▼"}
-                      </button>
-                    )}
-
-                    {isExpanded && (
-                      <div style={historyBox}>
-                        {[...history].reverse().map((h, idx) => (
-                          <div key={idx} style={historyRow(!!h.error)}>
-                            <div style={historyRowTop}>
-                              <span style={historyTime}>🕐 {new Date(h.runAt).toLocaleString("vi-VN")}</span>
-                              {h.error ? (
-                                <span style={historyBadgeErr}>❌ Lỗi</span>
-                              ) : (
-                                <span style={historyBadgeOk}>✅ {h.successCount}/{h.total}</span>
-                              )}
-                            </div>
-                            {!h.error && (
-                              <div style={historyStats}>
-                                <span style={{ color: "#34d399" }}>✅ {h.successCount}</span>
-                                <span style={{ color: "#f87171" }}>❌ {h.failCount}</span>
-                                <span style={{ color: "#9ca3af" }}>📊 {h.total}</span>
-                              </div>
-                            )}
-                            {!h.error && h.perAccProgress?.length > 0 && (
-                              <div style={historyAccList}>
-                                {h.perAccProgress.map((ap) => {
-                                  const accInfo  = (accounts || []).find((a) => a.accountId === ap.accountId);
-                                  const accLabel = accInfo ? getAccountLabel(accInfo) : ap.accountId;
-                                  return (
-                                    <div key={ap.accountId} style={historyAccRow}>
-                                      <span style={{ color: "#9ca3af" }}>📱 {accLabel}</span>
-                                      <span style={{ color: "#34d399" }}>✅ {ap.successCount}</span>
-                                      <span style={{ color: "#f87171" }}>❌ {ap.failCount}</span>
-                                      <span style={{ color: "#6b7280" }}>{ap.progress}</span>
-                                      {ap.done && <span style={{ color: "#10b981" }}>✓ Xong</span>}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-                            {h.error && <div style={historyErrorMsg}>{h.error}</div>}
-                            {!h.error && h.errors?.length > 0 && (
-                              <div style={historyErrorList}>
-                                <div style={{ fontSize: 10, color: "#9ca3af", marginBottom: 4 }}>Chi tiết lỗi:</div>
-                                {h.errors.map((e, i) => (
-                                  <div key={i} style={historyErrorItem}>
-                                    <span style={{ color: "#f87171" }}>• {e.name}</span>
-                                    <span style={{ color: "#9ca3af", marginLeft: 6 }}>{e.error}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div style={jobActions}>
-                      {(job.status === "active" || job.status === "running") ? (
-                        <button style={btnGhost} onClick={() => handlePause(job.id)}>⏸ Tạm dừng</button>
-                      ) : job.status === "paused" ? (
-                        <button style={btnPrimary} onClick={() => handleResume(job.id)}>▶ Tiếp tục</button>
-                      ) : null}
-                      <button style={btnDanger} onClick={() => setConfirmId(job.id)}>🗑 Xóa</button>
-                    </div>
-
-                    {confirmId === job.id && (
-                      <div style={confirmBox}>
-                        <span style={{ fontSize: 13 }}>Xóa lịch "<b>{job.name}</b>"?</span>
-                        <div style={{ display: "flex", gap: 8 }}>
-                          <button style={btnGhost} onClick={() => setConfirmId(null)}>Hủy</button>
-                          <button style={btnDanger} onClick={() => handleDelete(job.id)}>Xóa</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-
-        {/* ── TAB: TẠO MỚI ── */}
-        {tab === "create" && (
-          <div style={body}>
-
-            {/* ✅ Hiển thị batchConfig hiện tại — cảnh báo nếu chưa có action */}
-            {batchSummary() ? (
-              <div style={{ ...infoBox, borderColor: "rgba(99,102,241,0.3)" }}>
-                <div style={{ fontSize: 12, color: "#9ca3af", marginBottom: 2 }}>⚙️ Hành động sẽ thực hiện:</div>
-                <div style={{ fontSize: 13, color: "#a5b4fc", fontWeight: 500 }}>{batchSummary()}</div>
-                {batchConfig?.delayMin && (
-                  <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>
-                    ⏱ Delay: {batchConfig.delayMin}–{batchConfig.delayMax}s · {batchConfig.skipLeaders ? "Bỏ qua trưởng/phó nhóm" : "Bao gồm tất cả"}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div style={{ ...infoBox, borderColor: "rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.06)" }}>
-                <div style={{ fontSize: 13, color: "#f87171", fontWeight: 500 }}>
-                  ⚠️ Chưa bật hành động nào!
-                </div>
-                <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
-                  Vui lòng bật Kết bạn / Nhắn tin / Gửi ảnh ở màn hình chính trước khi tạo lịch.
-                </div>
-              </div>
-            )}
-
-            {/* Tóm tắt members */}
-            <div style={infoBox}>
-              <div>
-                👥 Thành viên đã chọn: <b>{totalSelected}</b>
-                {totalAssigned > 0 && (
-                  <span style={{ marginLeft: 8, color: totalAssigned === totalSelected ? "#10b981" : "#f59e0b" }}>
-                    ({totalAssigned} đã gán{totalAssigned < totalSelected ? `, ${totalSelected - totalAssigned} chưa gán` : " ✓"})
-                  </span>
-                )}
-              </div>
-              <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>
-                Gán thành viên riêng cho từng tài khoản bên dưới
-              </div>
+        {/* ── Header ── */}
+        <div style={s.header}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={s.headerIcon}>🕐</div>
+            <div>
+              <div style={s.headerTitle}>Lên lịch tự động</div>
+              <div style={s.headerSub}>{jobs.length} lịch đang hoạt động</div>
             </div>
+          </div>
+          <button style={s.closeBtn} onClick={onClose}>✕</button>
+        </div>
 
-            {/* ── Gán thành viên theo từng acc ── */}
-            <div style={field}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <label style={label}>📱 Phân công tài khoản & thành viên</label>
-                {accountSlots.length > 1 && (
-                  <button style={linkBtn} onClick={distributeEvenly} type="button">
-                    ⚡ Chia đều
-                  </button>
-                )}
+        {/* ── Tabs ── */}
+        <div style={s.tabBar}>
+          <button style={s.tab(tab === "list")} onClick={() => setTab("list")}>
+            📋 Danh sách {jobs.length > 0 && <span style={s.tabBadge}>{jobs.length}</span>}
+          </button>
+          <button style={s.tab(tab === "create")} onClick={() => setTab("create")}>
+            ＋ Tạo lịch mới
+          </button>
+        </div>
+
+        {/* ══════════════ TAB: DANH SÁCH ══════════════ */}
+        {tab === "list" && (
+          <div style={s.body}>
+            {jobs.length === 0 ? (
+              <div style={s.emptyState}>
+                <div style={s.emptyIcon}>🕐</div>
+                <div style={s.emptyTitle}>Chưa có lịch nào</div>
+                <div style={s.emptySub}>Nhấn "Tạo lịch mới" để bắt đầu tự động hoá</div>
+                <button style={s.btnPrimary} onClick={() => setTab("create")}>＋ Tạo lịch ngay</button>
               </div>
-
-              {accountSlots.length === 0 ? (
-                <div style={emptySlot}>Chưa có tài khoản. Vui lòng chọn tài khoản ở màn hình chính.</div>
-              ) : (
-                accountSlots.map((slot) => {
-                  const accInfo  = (accounts || []).find((a) => a.accountId === slot.accountId);
-                  const accLabel = accInfo ? getAccountLabel(accInfo) : slot.accountId;
-                  const isOpen   = expandedSlot === slot.accountId;
-                  const count    = slot.memberIds.size;
-
-                  const availableMembers = members.filter(
-                    (m) => selectedMembers.includes(m.userId) &&
-                           (slot.memberIds.has(m.userId) || !assignedMemberIds.has(m.userId))
-                  );
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {jobs.map((job) => {
+                  const st = STATUS[job.status] || STATUS.active;
+                  const jobAccs = getJobAccounts(job);
+                  const isOpen = expandedJob === job.id;
+                  const totalDone = jobAccs.filter(a => a.done).length;
+                  const overallOffset = jobAccs.reduce((s, a) => s + (a.memberOffset || 0), 0);
+                  const overallTotal = jobAccs.reduce((s, a) => s + (a.members?.length || 0), 0);
+                  const overallPct = overallTotal > 0 ? Math.round((overallOffset / overallTotal) * 100) : 0;
 
                   return (
-                    <div key={slot.accountId} style={slotCard(count > 0)}>
-                      <div style={slotHeader} onClick={() => setExpandedSlot(isOpen ? null : slot.accountId)}>
-                        <div style={slotHeaderLeft}>
-                          <span style={slotDot(count > 0)} />
-                          <span style={slotName}>{accLabel}</span>
-                          <span style={slotCount(count > 0)}>
-                            {count > 0 ? `${count} người` : "Chưa gán"}
-                          </span>
+                    <div key={job.id} style={s.jobCard}>
+                      {/* Card top */}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                            <span style={s.jobName}>{job.name}</span>
+                            <span style={{ ...s.statusBadge, color: st.color, background: st.bg }}>
+                              {st.label}
+                            </span>
+                          </div>
+                          <div style={s.jobMeta}>
+                            <span>🔁 {scheduleDesc(job)}</span>
+                            <span>· Đã chạy {job.runCount || 0} lần</span>
+                          </div>
                         </div>
-                        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                          {count > 0 && (
-                            <button
-                              style={slotClearBtn}
-                              onClick={(e) => { e.stopPropagation(); clearSlot(slot.accountId); }}
-                              type="button"
-                            >
-                              ✕ Xóa
-                            </button>
+                        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                          {(job.status === "active" || job.status === "running") && (
+                            <button style={s.iconBtn} onClick={() => handlePause(job.id)} title="Tạm dừng">⏸</button>
                           )}
-                          <span style={{ fontSize: 10, color: "#6b7280" }}>{isOpen ? "▲" : "▼"}</span>
+                          {job.status === "paused" && (
+                            <button style={{ ...s.iconBtn, color: "#6366f1" }} onClick={() => handleResume(job.id)} title="Tiếp tục">▶</button>
+                          )}
+                          <button style={{ ...s.iconBtn, color: "#ef4444" }} onClick={() => setConfirmId(job.id)} title="Xóa">🗑</button>
                         </div>
                       </div>
 
-                      {isOpen && (
-                        <div style={slotPickerBox}>
-                          <div style={slotPickerHeader}>
-                            <span style={{ fontSize: 11, color: "#9ca3af" }}>
-                              {availableMembers.length} thành viên có thể chọn
+                      {/* Action badges */}
+                      {job.batchConfig && (
+                        <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                          {job.batchConfig.doAddFriend   && <span style={s.actionBadge("#6366f1")}>👥 Kết bạn</span>}
+                          {job.batchConfig.doSendMessage && <span style={s.actionBadge("#8b5cf6")}>💬 Nhắn tin</span>}
+                          {job.batchConfig.doSendImage   && <span style={s.actionBadge("#ec4899")}>🖼 Gửi ảnh</span>}
+                        </div>
+                      )}
+
+                      {/* Overall progress bar */}
+                      {overallTotal > 0 && (
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                            <span style={{ fontSize: 11, color: "#9ca3af" }}>Tổng tiến độ</span>
+                            <span style={{ fontSize: 11, color: overallPct === 100 ? "#10b981" : "#9ca3af" }}>
+                              {overallOffset}/{overallTotal} · {overallPct}%
                             </span>
-                            <button style={acLinkBtn} onClick={() => assignAllToSlot(slot.accountId)} type="button">
-                              Chọn tất cả chưa gán
-                            </button>
                           </div>
-                          <div style={slotPickerList}>
-                            {availableMembers.length === 0 ? (
-                              <div style={{ padding: "10px 12px", fontSize: 12, color: "#6b7280", textAlign: "center" }}>
-                                Không còn thành viên nào chưa được gán
+                          <div style={s.barBg}>
+                            <div style={{ ...s.barFill, width: `${overallPct}%`, background: overallPct === 100 ? "#10b981" : "#6366f1" }} />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Expand/collapse per-account details */}
+                      <button style={s.expandBtn} onClick={() => setExpandedJob(isOpen ? null : job.id)}>
+                        {isOpen ? "▲ Ẩn chi tiết" : `▼ Chi tiết ${jobAccs.length} tài khoản`}
+                      </button>
+
+                      {isOpen && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          {jobAccs.map((accEntry) => {
+                            const accInfo = (accounts || []).find((a) => a.accountId === accEntry.accountId);
+                            const accLabel = accInfo ? getAccLabel(accInfo) : accEntry.accountId;
+                            const total = accEntry.members?.length || 0;
+                            const offset = accEntry.memberOffset || 0;
+                            const pct = total > 0 ? Math.min(100, Math.round((offset / total) * 100)) : 0;
+
+                            return (
+                              <div key={accEntry.accountId} style={s.accRow}>
+                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                                  <span style={{ fontSize: 12, fontWeight: 500, color: "#e2e8f0" }}>📱 {accLabel}</span>
+                                  <span style={{ fontSize: 11, color: accEntry.done ? "#10b981" : "#9ca3af" }}>
+                                    {accEntry.done ? "✅ Hoàn tất" : `${offset}/${total}`}
+                                  </span>
+                                </div>
+                                <div style={s.barBg}>
+                                  <div style={{ ...s.barFill, width: `${pct}%`, background: accEntry.done ? "#10b981" : "#818cf8" }} />
+                                </div>
+                                <div style={{ display: "flex", gap: 12, fontSize: 11 }}>
+                                  <span style={{ color: "#34d399" }}>✅ {accEntry.successCount || 0}</span>
+                                  <span style={{ color: "#f87171" }}>❌ {accEntry.failCount || 0}</span>
+                                  <span style={{ color: "#6b7280" }}>{total} người</span>
+                                </div>
                               </div>
-                            ) : (
-                              availableMembers.map((m) => {
-                                const checked = slot.memberIds.has(m.userId);
-                                return (
-                                  <label key={m.userId} style={slotMemberItem(checked)}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={() => toggleSlotMember(slot.accountId, m.userId)}
-                                      style={{ display: "none" }}
-                                    />
-                                    <span style={acCheckbox(checked)}>
-                                      {checked && <span style={{ fontSize: 9 }}>✓</span>}
-                                    </span>
-                                    <span style={{ fontSize: 12, color: "var(--text,#eee)", flex: 1 }}>
-                                      {m.name || m.userId}
-                                    </span>
-                                    {m.role && (
-                                      <span style={{ fontSize: 10, color: "#6b7280" }}>{m.role}</span>
-                                    )}
-                                  </label>
-                                );
-                              })
-                            )}
+                            );
+                          })}
+
+                          {/* History */}
+                          {(job.history || []).length > 0 && (
+                            <div style={s.historySection}>
+                              <div style={{ fontSize: 11, color: "#6b7280", marginBottom: 6, fontWeight: 500 }}>LỊCH SỬ CHẠY</div>
+                              {[...job.history].reverse().slice(0, 5).map((h, idx) => (
+                                <div key={idx} style={s.historyItem(!!h.error)}>
+                                  <span style={{ fontSize: 11, color: "#9ca3af" }}>
+                                    {new Date(h.runAt).toLocaleString("vi-VN")}
+                                  </span>
+                                  {h.error
+                                    ? <span style={{ fontSize: 11, color: "#f87171" }}>❌ {h.error.slice(0, 60)}</span>
+                                    : <span style={{ fontSize: 11, color: "#34d399" }}>✅ {h.successCount}/{h.total} thành công</span>
+                                  }
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Next run */}
+                      {job.nextRunAt && job.status !== "done" && (
+                        <div style={{ fontSize: 11, color: "#6b7280" }}>
+                          ⏭ Lần tới: {new Date(job.nextRunAt).toLocaleString("vi-VN")}
+                        </div>
+                      )}
+
+                      {/* Confirm delete */}
+                      {confirmId === job.id && (
+                        <div style={s.confirmBox}>
+                          <span style={{ fontSize: 13, color: "#f87171" }}>Xóa lịch "{job.name}"?</span>
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <button style={s.btnGhost} onClick={() => setConfirmId(null)}>Hủy</button>
+                            <button style={s.btnDanger} onClick={() => handleDelete(job.id)}>Xóa</button>
                           </div>
                         </div>
                       )}
                     </div>
                   );
-                })
-              )}
-            </div>
-
-            {/* ── Tên lịch ── */}
-            <div style={field}>
-              <label style={label}>Tên lịch</label>
-              <input style={input} value={form.name} onChange={(e) => setF("name", e.target.value)} placeholder="VD: Kết bạn nhóm A mỗi ngày" />
-            </div>
-
-            {/* ── Kiểu lên lịch ── */}
-            <div style={field}>
-              <label style={label}>Kiểu lên lịch</label>
-              <div style={radioGroup}>
-                {[
-                  { value: "once",     icon: "⏰", text: "Chạy 1 lần" },
-                  { value: "interval", icon: "🔄", text: "Lặp lại sau X giờ" },
-                  { value: "daily",    icon: "📅", text: "Mỗi ngày 1 lần" },
-                ].map((opt) => (
-                  <label key={opt.value} style={radioLabel(form.scheduleType === opt.value)}>
-                    <input type="radio" name="scheduleType" value={opt.value}
-                      checked={form.scheduleType === opt.value}
-                      onChange={() => setF("scheduleType", opt.value)}
-                      style={{ display: "none" }}
-                    />
-                    {opt.icon} {opt.text}
-                  </label>
-                ))}
+                })}
               </div>
-            </div>
+            )}
+          </div>
+        )}
 
-            {form.scheduleType === "once" && (
-              <div style={field}>
-                <label style={label}>Thời điểm chạy</label>
-                <input style={input} type="datetime-local" value={form.runAt} onChange={(e) => setF("runAt", e.target.value)} />
+        {/* ══════════════ TAB: TẠO MỚI ══════════════ */}
+        {tab === "create" && (
+          <div style={s.body}>
+
+            {/* Batchconfig summary / warning */}
+            {batchActions().length > 0 ? (
+              <div style={s.infoCard}>
+                <div style={{ fontSize: 11, color: "#9ca3af", marginBottom: 6, fontWeight: 500, letterSpacing: "0.05em" }}>HÀNH ĐỘNG SẼ THỰC HIỆN</div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {batchActions().map((a) => (
+                    <span key={a.label} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 6, background: "rgba(99,102,241,0.15)", color: "#a5b4fc", fontWeight: 500 }}>
+                      {a.icon} {a.label}
+                    </span>
+                  ))}
+                </div>
+                {batchConfig?.delayMin && (
+                  <div style={{ fontSize: 11, color: "#6b7280", marginTop: 6 }}>
+                    ⏱ Delay {batchConfig.delayMin}–{batchConfig.delayMax}s giữa mỗi người
+                    {batchConfig.skipLeaders ? " · Bỏ qua trưởng/phó nhóm" : ""}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ ...s.infoCard, borderColor: "rgba(239,68,68,0.3)", background: "rgba(239,68,68,0.06)" }}>
+                <div style={{ fontSize: 13, color: "#f87171", fontWeight: 500 }}>⚠️ Chưa bật hành động nào</div>
+                <div style={{ fontSize: 12, color: "#9ca3af", marginTop: 4 }}>
+                  Vui lòng bật Kết bạn / Nhắn tin / Gửi ảnh ở màn hình chính trước khi tạo lịch.
+                </div>
               </div>
             )}
 
-            {form.scheduleType === "interval" && (
-              <div style={field}>
-                <label style={label}>Lặp lại sau mỗi</label>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                  <input style={{ ...input, width: 80 }} type="number" min={1} value={form.intervalValue} onChange={(e) => setF("intervalValue", +e.target.value)} />
-                  <select style={input} value={form.intervalUnit} onChange={(e) => setF("intervalUnit", e.target.value)}>
+            {/* Section: Tên lịch */}
+            <div style={s.formSection}>
+              <div style={s.sectionLabel}>TÊN LỊCH</div>
+              <input
+                style={s.input}
+                value={form.name}
+                onChange={(e) => setF("name", e.target.value)}
+                placeholder="VD: Kết bạn nhóm A mỗi ngày"
+              />
+            </div>
+
+            {/* Section: Kiểu lịch */}
+            <div style={s.formSection}>
+              <div style={s.sectionLabel}>KIỂU LÊN LỊCH</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                {[
+                  { value: "once",     icon: "⏰", label: "Một lần" },
+                  { value: "interval", icon: "🔄", label: "Lặp lại" },
+                  { value: "daily",    icon: "📅", label: "Hằng ngày" },
+                ].map((opt) => (
+                  <button
+                    key={opt.value}
+                    style={s.scheduleTypeBtn(form.scheduleType === opt.value)}
+                    onClick={() => setF("scheduleType", opt.value)}
+                  >
+                    <span style={{ fontSize: 16 }}>{opt.icon}</span>
+                    <span>{opt.label}</span>
+                  </button>
+                ))}
+              </div>
+
+              {form.scheduleType === "once" && (
+                <input
+                  style={{ ...s.input, marginTop: 8 }}
+                  type="datetime-local"
+                  value={form.runAt}
+                  onChange={(e) => setF("runAt", e.target.value)}
+                />
+              )}
+
+              {form.scheduleType === "interval" && (
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <input
+                    style={{ ...s.input, width: 90 }}
+                    type="number"
+                    min={1}
+                    value={form.intervalValue}
+                    onChange={(e) => setF("intervalValue", +e.target.value)}
+                  />
+                  <select style={s.input} value={form.intervalUnit} onChange={(e) => setF("intervalUnit", e.target.value)}>
                     <option value="minutes">Phút</option>
                     <option value="hours">Giờ</option>
                     <option value="days">Ngày</option>
                   </select>
                 </div>
-              </div>
-            )}
+              )}
 
-            {form.scheduleType === "daily" && (
-              <div style={field}>
-                <label style={label}>Chạy lúc (giờ mỗi ngày)</label>
-                <input style={{ ...input, width: 120 }} type="time" value={form.dailyTime} onChange={(e) => setF("dailyTime", e.target.value)} />
-              </div>
-            )}
+              {form.scheduleType === "daily" && (
+                <input
+                  style={{ ...s.input, width: 130, marginTop: 8 }}
+                  type="time"
+                  value={form.dailyTime}
+                  onChange={(e) => setF("dailyTime", e.target.value)}
+                />
+              )}
+            </div>
 
-            <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
-              <button style={btnGhost} onClick={() => setTab("list")}>← Quay lại</button>
+            {/* Section: Gán thành viên */}
+            <div style={s.formSection}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={s.sectionLabel}>GÁN THÀNH VIÊN</div>
+                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <span style={{ fontSize: 11, color: totalAssigned === totalSelected && totalSelected > 0 ? "#10b981" : "#9ca3af" }}>
+                    {totalAssigned}/{totalSelected} đã gán
+                  </span>
+                  {accountSlots.length > 1 && (
+                    <button style={s.linkBtn} onClick={distributeEvenly}>⚡ Chia đều</button>
+                  )}
+                </div>
+              </div>
+
+              {accountSlots.length === 0 ? (
+                <div style={s.emptySlot}>Chưa có tài khoản. Vui lòng chọn tài khoản ở màn hình chính.</div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  {accountSlots.map((slot) => {
+                    const accInfo  = (accounts || []).find((a) => a.accountId === slot.accountId);
+                    const accLabel = accInfo ? getAccLabel(accInfo) : slot.accountId;
+                    const isOpen   = expandedSlot === slot.accountId;
+                    const count    = slot.memberIds.size;
+
+                    const availableMembers = members.filter(
+                      (m) => selectedMembers.includes(m.userId) &&
+                             (slot.memberIds.has(m.userId) || !assignedMemberIds.has(m.userId))
+                    );
+
+                    return (
+                      <div key={slot.accountId} style={s.slotCard(count > 0)}>
+                        <div style={s.slotHeader} onClick={() => setExpandedSlot(isOpen ? null : slot.accountId)}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            <div style={{ width: 8, height: 8, borderRadius: "50%", background: count > 0 ? "#6366f1" : "#374151", flexShrink: 0 }} />
+                            <span style={{ fontSize: 13, fontWeight: 500, color: "#e2e8f0" }}>{accLabel}</span>
+                            <span style={{
+                              fontSize: 11, padding: "2px 8px", borderRadius: 10,
+                              background: count > 0 ? "rgba(99,102,241,0.2)" : "rgba(255,255,255,0.05)",
+                              color: count > 0 ? "#a5b4fc" : "#6b7280"
+                            }}>
+                              {count > 0 ? `${count} người` : "Chưa gán"}
+                            </span>
+                          </div>
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            {count > 0 && (
+                              <button
+                                style={{ fontSize: 11, color: "#f87171", background: "rgba(239,68,68,0.1)", border: "1px solid rgba(239,68,68,0.25)", borderRadius: 4, padding: "2px 7px", cursor: "pointer" }}
+                                onClick={(e) => { e.stopPropagation(); clearSlot(slot.accountId); }}
+                              >
+                                Xóa
+                              </button>
+                            )}
+                            <span style={{ fontSize: 10, color: "#4b5563" }}>{isOpen ? "▲" : "▼"}</span>
+                          </div>
+                        </div>
+
+                        {isOpen && (
+                          <div style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "7px 12px", background: "rgba(0,0,0,0.2)" }}>
+                              <span style={{ fontSize: 11, color: "#6b7280" }}>{availableMembers.length} thành viên</span>
+                              <button style={s.linkBtn} onClick={() => assignAllToSlot(slot.accountId)}>Chọn tất cả chưa gán</button>
+                            </div>
+                            <div style={{ maxHeight: 160, overflowY: "auto" }}>
+                              {availableMembers.length === 0 ? (
+                                <div style={{ padding: "12px", fontSize: 12, color: "#4b5563", textAlign: "center" }}>
+                                  Không còn thành viên nào chưa được gán
+                                </div>
+                              ) : (
+                                availableMembers.map((m) => {
+                                  const checked = slot.memberIds.has(m.userId);
+                                  return (
+                                    <label key={m.userId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 12px", cursor: "pointer", background: checked ? "rgba(99,102,241,0.08)" : "transparent" }}>
+                                      <input type="checkbox" checked={checked} onChange={() => toggleSlotMember(slot.accountId, m.userId)} style={{ display: "none" }} />
+                                      <div style={{ width: 16, height: 16, borderRadius: 4, flexShrink: 0, border: `1.5px solid ${checked ? "#6366f1" : "#374151"}`, background: checked ? "#6366f1" : "transparent", display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 10, transition: "all 0.15s" }}>
+                                        {checked && "✓"}
+                                      </div>
+                                      <span style={{ fontSize: 12, color: "#d1d5db", flex: 1 }}>{m.name || m.userId}</span>
+                                      {m.role && <span style={{ fontSize: 10, color: "#4b5563" }}>{m.role}</span>}
+                                    </label>
+                                  );
+                                })
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Actions */}
+            <div style={{ display: "flex", gap: 8, paddingTop: 4 }}>
+              <button style={s.btnGhost} onClick={() => setTab("list")}>← Quay lại</button>
               <button
-                style={{ ...btnPrimary, opacity: !batchSummary() ? 0.5 : 1 }}
+                style={{ ...s.btnPrimary, flex: 1, opacity: batchActions().length === 0 ? 0.45 : 1 }}
                 onClick={handleCreate}
-                disabled={saving}
+                disabled={saving || batchActions().length === 0}
               >
                 {saving ? "⏳ Đang tạo..." : "✓ Tạo lịch"}
               </button>
@@ -603,75 +565,183 @@ export function SchedulerModal({ onClose }) {
   );
 }
 
-// ── Base styles ────────────────────────────────────────────────────────────────
-const overlay    = { position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center" };
-const modal      = { background:"var(--bg,#1e1e2e)",border:"1px solid var(--border,#2e2e3e)",borderRadius:12,width:"100%",maxWidth:520,maxHeight:"85vh",display:"flex",flexDirection:"column",overflow:"hidden" };
-const header     = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"14px 18px",borderBottom:"1px solid var(--border,#2e2e3e)",fontWeight:600,fontSize:15 };
-const closeBtn   = { background:"none",border:"none",cursor:"pointer",fontSize:16,color:"var(--text,#ccc)" };
-const tabBar     = { display:"flex",gap:0,borderBottom:"1px solid var(--border,#2e2e3e)" };
-const tabBtn     = (a) => ({ flex:1,padding:"10px 0",border:"none",background:a?"var(--bg2,#2a2a3e)":"transparent",color:a?"var(--primary,#6366f1)":"var(--text2,#888)",fontWeight:a?600:400,cursor:"pointer",fontSize:13,borderBottom:a?"2px solid var(--primary,#6366f1)":"2px solid transparent" });
-const body       = { padding:16,overflowY:"auto",flex:1,display:"flex",flexDirection:"column",gap:10 };
-const empty      = { textAlign:"center",padding:"40px 0",color:"var(--text2,#888)",display:"flex",flexDirection:"column",alignItems:"center",gap:10 };
-const jobCard    = { background:"var(--bg2,#2a2a3e)",border:"1px solid var(--border,#2e2e3e)",borderRadius:8,padding:"12px 14px",display:"flex",flexDirection:"column",gap:6 };
-const jobTop     = { display:"flex",justifyContent:"space-between",alignItems:"center" };
-const jobName    = { fontWeight:600,fontSize:14 };
-const badge      = { fontSize:11,padding:"2px 8px",borderRadius:10,color:"#fff" };
-const jobMeta    = { display:"flex",gap:12,fontSize:12,color:"var(--text2,#888)",flexWrap:"wrap" };
-const jobActions = { display:"flex",gap:8,marginTop:4 };
-const confirmBox = { background:"rgba(239,68,68,0.1)",border:"1px solid #ef4444",borderRadius:6,padding:"10px 12px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap" };
-const infoBox    = { background:"var(--bg2,#2a2a3e)",border:"1px solid var(--border,#2e2e3e)",borderRadius:8,padding:"10px 14px",fontSize:13,display:"flex",flexDirection:"column",gap:4 };
-const field      = { display:"flex",flexDirection:"column",gap:6 };
-const label      = { fontSize:12,color:"var(--text2,#888)",fontWeight:500 };
-const input      = { padding:"7px 10px",borderRadius:6,border:"1px solid var(--border,#2e2e3e)",background:"var(--bg2,#2a2a3e)",color:"var(--text,#eee)",fontSize:13,outline:"none",width:"100%",boxSizing:"border-box" };
-const radioGroup = { display:"flex",gap:8,flexWrap:"wrap" };
-const radioLabel = (a) => ({ padding:"7px 14px",borderRadius:8,border:`1px solid ${a?"var(--primary,#6366f1)":"var(--border,#2e2e3e)"}`,cursor:"pointer",fontSize:13,background:a?"rgba(99,102,241,0.1)":"transparent",color:a?"var(--primary,#6366f1)":"var(--text,#eee)" });
-const btnPrimary = { padding:"7px 16px",borderRadius:6,border:"none",background:"var(--primary,#6366f1)",color:"#fff",cursor:"pointer",fontSize:13,fontWeight:500 };
-const btnGhost   = { padding:"7px 16px",borderRadius:6,border:"1px solid var(--border,#2e2e3e)",background:"transparent",color:"var(--text,#eee)",cursor:"pointer",fontSize:13 };
-const btnDanger  = { padding:"7px 16px",borderRadius:6,border:"none",background:"#ef4444",color:"#fff",cursor:"pointer",fontSize:13 };
-const linkBtn    = { background:"none",border:"none",cursor:"pointer",fontSize:11,color:"var(--primary,#6366f1)",padding:0 };
-
-// ── Batch badges (trong job card) ──────────────────────────────────────────────
-const jobBatchBadges = { display:"flex",gap:5,flexWrap:"wrap" };
-const batchBadge     = (color) => ({ fontSize:10,padding:"2px 7px",borderRadius:10,background:`${color}22`,color,border:`1px solid ${color}44`,fontWeight:500 });
-
-// ── Slot styles ────────────────────────────────────────────────────────────────
-const slotCard       = (hasMembers) => ({ border:`1px solid ${hasMembers?"rgba(99,102,241,0.4)":"var(--border,#2e2e3e)"}`,borderRadius:8,overflow:"hidden",background:hasMembers?"rgba(99,102,241,0.04)":"transparent" });
-const slotHeader     = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 12px",cursor:"pointer",userSelect:"none" };
-const slotHeaderLeft = { display:"flex",alignItems:"center",gap:8 };
-const slotDot        = (active) => ({ width:8,height:8,borderRadius:"50%",background:active?"#6366f1":"#4b5563",flexShrink:0 });
-const slotName       = { fontSize:13,fontWeight:500,color:"var(--text,#eee)" };
-const slotCount      = (hasMembers) => ({ fontSize:11,padding:"1px 7px",borderRadius:10,background:hasMembers?"rgba(99,102,241,0.2)":"rgba(255,255,255,0.06)",color:hasMembers?"var(--primary,#6366f1)":"#6b7280" });
-const slotClearBtn   = { background:"rgba(239,68,68,0.1)",border:"1px solid rgba(239,68,68,0.3)",borderRadius:4,padding:"2px 7px",fontSize:10,color:"#f87171",cursor:"pointer" };
-const slotPickerBox  = { borderTop:"1px solid var(--border,#2e2e3e)" };
-const slotPickerHeader = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 12px",background:"rgba(0,0,0,0.15)",borderBottom:"1px solid var(--border,#2e2e3e)" };
-const slotPickerList   = { maxHeight:180,overflowY:"auto" };
-const slotMemberItem   = (checked) => ({ display:"flex",alignItems:"center",gap:8,padding:"6px 12px",cursor:"pointer",background:checked?"rgba(99,102,241,0.08)":"transparent" });
-const emptySlot      = { fontSize:12,color:"#6b7280",textAlign:"center",padding:"12px",border:"1px dashed var(--border,#2e2e3e)",borderRadius:8 };
-
-// ── Account progress styles ────────────────────────────────────────────────────
-const accProgressList  = { display:"flex",flexDirection:"column",gap:6 };
-const accProgressRow   = { display:"flex",flexDirection:"column",gap:3,background:"rgba(0,0,0,0.12)",borderRadius:6,padding:"7px 10px" };
-const accProgressTop   = { display:"flex",justifyContent:"space-between",alignItems:"center" };
-const accProgressName  = { fontSize:12,color:"var(--text,#eee)",fontWeight:500 };
-const accProgressStats = { display:"flex",gap:10,fontSize:11 };
-const progressBarBg    = { height:4,borderRadius:2,background:"rgba(255,255,255,0.08)",overflow:"hidden" };
-const progressBarFill  = (pct) => ({ height:"100%",width:`${pct}%`,borderRadius:2,transition:"width 0.4s ease" });
-
-// ── Checkbox styles ────────────────────────────────────────────────────────────
-const acCheckbox = (checked) => ({ width:16,height:16,borderRadius:4,flexShrink:0,border:`1.5px solid ${checked?"var(--primary,#6366f1)":"#4b5563"}`,background:checked?"var(--primary,#6366f1)":"transparent",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",transition:"all 0.15s" });
-const acLinkBtn  = { background:"none",border:"none",cursor:"pointer",fontSize:11,color:"var(--primary,#6366f1)",padding:0 };
-
-// ── History styles ─────────────────────────────────────────────────────────────
-const historyToggleBtn = { background:"rgba(99,102,241,0.08)",border:"1px solid rgba(99,102,241,0.2)",borderRadius:6,padding:"5px 10px",fontSize:11,color:"var(--primary,#6366f1)",cursor:"pointer",textAlign:"left",width:"100%" };
-const historyBox       = { display:"flex",flexDirection:"column",gap:6,maxHeight:280,overflowY:"auto",paddingRight:2 };
-const historyRow       = (isErr) => ({ background:isErr?"rgba(239,68,68,0.05)":"rgba(16,185,129,0.05)",border:`1px solid ${isErr?"rgba(239,68,68,0.2)":"rgba(16,185,129,0.2)"}`,borderRadius:6,padding:"8px 10px",display:"flex",flexDirection:"column",gap:4 });
-const historyRowTop    = { display:"flex",justifyContent:"space-between",alignItems:"center" };
-const historyTime      = { fontSize:11,color:"#9ca3af" };
-const historyBadgeOk   = { fontSize:11,color:"#34d399",fontWeight:600 };
-const historyBadgeErr  = { fontSize:11,color:"#f87171",fontWeight:600 };
-const historyStats     = { display:"flex",gap:12,fontSize:11 };
-const historyErrorMsg  = { fontSize:11,color:"#f87171",marginTop:2 };
-const historyErrorList = { background:"rgba(0,0,0,0.15)",borderRadius:4,padding:"6px 8px",display:"flex",flexDirection:"column",gap:3 };
-const historyErrorItem = { fontSize:10,display:"flex",flexWrap:"wrap" };
-const historyAccList   = { display:"flex",flexDirection:"column",gap:3,background:"rgba(0,0,0,0.1)",borderRadius:4,padding:"6px 8px",marginTop:2 };
-const historyAccRow    = { display:"flex",gap:10,fontSize:11,flexWrap:"wrap",alignItems:"center" };
+// ── Styles ──────────────────────────────────────────────────────────────────────
+const s = {
+  overlay: {
+    position: "fixed", inset: 0,
+    background: "rgba(0,0,0,0.6)",
+    backdropFilter: "blur(4px)",
+    zIndex: 1000,
+    display: "flex", alignItems: "center", justifyContent: "center",
+    padding: "16px",
+  },
+  modal: {
+    background: "#0f1117",
+    border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: 16,
+    width: "100%", maxWidth: 500,
+    maxHeight: "88vh",
+    display: "flex", flexDirection: "column",
+    overflow: "hidden",
+    boxShadow: "0 24px 64px rgba(0,0,0,0.5)",
+  },
+  header: {
+    display: "flex", justifyContent: "space-between", alignItems: "center",
+    padding: "16px 18px",
+    borderBottom: "1px solid rgba(255,255,255,0.06)",
+    background: "rgba(99,102,241,0.05)",
+  },
+  headerIcon: {
+    width: 36, height: 36, borderRadius: 10,
+    background: "rgba(99,102,241,0.2)",
+    display: "flex", alignItems: "center", justifyContent: "center",
+    fontSize: 18,
+  },
+  headerTitle: { fontSize: 15, fontWeight: 600, color: "#f1f5f9" },
+  headerSub:   { fontSize: 11, color: "#6b7280", marginTop: 1 },
+  closeBtn: {
+    background: "rgba(255,255,255,0.06)", border: "none",
+    cursor: "pointer", fontSize: 14, color: "#6b7280",
+    width: 30, height: 30, borderRadius: 8,
+    display: "flex", alignItems: "center", justifyContent: "center",
+  },
+  tabBar: {
+    display: "flex",
+    borderBottom: "1px solid rgba(255,255,255,0.06)",
+    background: "rgba(0,0,0,0.2)",
+  },
+  tab: (active) => ({
+    flex: 1, padding: "11px 0", border: "none",
+    background: "transparent",
+    color: active ? "#a5b4fc" : "#4b5563",
+    fontWeight: active ? 600 : 400,
+    fontSize: 13, cursor: "pointer",
+    borderBottom: active ? "2px solid #6366f1" : "2px solid transparent",
+    display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+    transition: "all 0.15s",
+  }),
+  tabBadge: {
+    fontSize: 10, padding: "1px 6px", borderRadius: 10,
+    background: "rgba(99,102,241,0.25)", color: "#a5b4fc",
+  },
+  body: {
+    padding: 16, overflowY: "auto", flex: 1,
+    display: "flex", flexDirection: "column", gap: 12,
+  },
+  emptyState: {
+    textAlign: "center", padding: "48px 20px",
+    display: "flex", flexDirection: "column", alignItems: "center", gap: 10,
+  },
+  emptyIcon:  { fontSize: 48, opacity: 0.3 },
+  emptyTitle: { fontSize: 15, fontWeight: 600, color: "#6b7280" },
+  emptySub:   { fontSize: 13, color: "#374151" },
+  jobCard: {
+    background: "rgba(255,255,255,0.03)",
+    border: "1px solid rgba(255,255,255,0.07)",
+    borderRadius: 12, padding: "14px",
+    display: "flex", flexDirection: "column", gap: 10,
+    transition: "border-color 0.15s",
+  },
+  jobName:    { fontSize: 14, fontWeight: 600, color: "#f1f5f9" },
+  jobMeta:    { fontSize: 11, color: "#6b7280", display: "flex", gap: 6, flexWrap: "wrap" },
+  statusBadge: {
+    fontSize: 10, padding: "2px 8px", borderRadius: 20,
+    fontWeight: 600, flexShrink: 0,
+  },
+  actionBadge: (color) => ({
+    fontSize: 10, padding: "3px 8px", borderRadius: 6,
+    background: `${color}18`, color,
+    border: `1px solid ${color}30`, fontWeight: 500,
+  }),
+  iconBtn: {
+    background: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.08)",
+    borderRadius: 7, padding: "5px 9px", cursor: "pointer",
+    fontSize: 14, color: "#9ca3af",
+  },
+  barBg:   { height: 4, borderRadius: 2, background: "rgba(255,255,255,0.07)", overflow: "hidden" },
+  barFill: { height: "100%", borderRadius: 2, transition: "width 0.4s ease" },
+  expandBtn: {
+    background: "none", border: "none", cursor: "pointer",
+    fontSize: 11, color: "#4b5563", padding: 0, textAlign: "left",
+  },
+  accRow: {
+    background: "rgba(0,0,0,0.2)", borderRadius: 8, padding: "10px 12px",
+    display: "flex", flexDirection: "column", gap: 6,
+  },
+  historySection: {
+    borderTop: "1px solid rgba(255,255,255,0.05)",
+    paddingTop: 10, marginTop: 2,
+  },
+  historyItem: (isErr) => ({
+    display: "flex", justifyContent: "space-between", alignItems: "center",
+    padding: "5px 0",
+    borderBottom: "1px solid rgba(255,255,255,0.04)",
+  }),
+  confirmBox: {
+    background: "rgba(239,68,68,0.08)",
+    border: "1px solid rgba(239,68,68,0.25)",
+    borderRadius: 8, padding: "10px 12px",
+    display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
+  },
+  infoCard: {
+    background: "rgba(99,102,241,0.07)",
+    border: "1px solid rgba(99,102,241,0.2)",
+    borderRadius: 10, padding: "12px 14px",
+  },
+  formSection: { display: "flex", flexDirection: "column", gap: 8 },
+  sectionLabel: {
+    fontSize: 10, fontWeight: 600, letterSpacing: "0.08em",
+    color: "#4b5563",
+  },
+  input: {
+    padding: "9px 12px", borderRadius: 8,
+    border: "1px solid rgba(255,255,255,0.08)",
+    background: "rgba(255,255,255,0.04)",
+    color: "#e2e8f0", fontSize: 13, outline: "none",
+    width: "100%", boxSizing: "border-box",
+  },
+  scheduleTypeBtn: (active) => ({
+    flex: 1, padding: "10px 8px",
+    display: "flex", flexDirection: "column", alignItems: "center", gap: 4,
+    border: `1px solid ${active ? "rgba(99,102,241,0.5)" : "rgba(255,255,255,0.07)"}`,
+    borderRadius: 10, cursor: "pointer",
+    background: active ? "rgba(99,102,241,0.12)" : "rgba(255,255,255,0.03)",
+    color: active ? "#a5b4fc" : "#6b7280",
+    fontSize: 12, fontWeight: active ? 600 : 400,
+    transition: "all 0.15s",
+  }),
+  slotCard: (hasMembers) => ({
+    border: `1px solid ${hasMembers ? "rgba(99,102,241,0.3)" : "rgba(255,255,255,0.06)"}`,
+    borderRadius: 10, overflow: "hidden",
+    background: hasMembers ? "rgba(99,102,241,0.05)" : "rgba(255,255,255,0.02)",
+  }),
+  slotHeader: {
+    display: "flex", justifyContent: "space-between", alignItems: "center",
+    padding: "10px 12px", cursor: "pointer", userSelect: "none",
+  },
+  emptySlot: {
+    fontSize: 12, color: "#4b5563", textAlign: "center",
+    padding: "14px", border: "1px dashed rgba(255,255,255,0.08)", borderRadius: 8,
+  },
+  linkBtn: {
+    background: "none", border: "none", cursor: "pointer",
+    fontSize: 11, color: "#6366f1", padding: 0, fontWeight: 500,
+  },
+  btnPrimary: {
+    padding: "10px 20px", borderRadius: 8,
+    border: "none", background: "#6366f1",
+    color: "#fff", cursor: "pointer", fontSize: 13, fontWeight: 600,
+    transition: "opacity 0.15s",
+  },
+  btnGhost: {
+    padding: "10px 16px", borderRadius: 8,
+    border: "1px solid rgba(255,255,255,0.08)",
+    background: "transparent", color: "#9ca3af",
+    cursor: "pointer", fontSize: 13,
+  },
+  btnDanger: {
+    padding: "7px 14px", borderRadius: 7,
+    border: "none", background: "#ef4444",
+    color: "#fff", cursor: "pointer", fontSize: 12,
+  },
+};
