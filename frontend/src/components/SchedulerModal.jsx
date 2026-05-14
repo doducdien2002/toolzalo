@@ -33,25 +33,21 @@ export function SchedulerModal({ onClose }) {
   });
 
   // ── Per-account member assignment ──────────────────────────────────────────
-  // accountSlots: [{ accountId, memberIds: Set }]
   const [accountSlots, setAccountSlots] = useState([]);
-  const [expandedSlot, setExpandedSlot] = useState(null); // accountId đang mở picker
+  const [expandedSlot, setExpandedSlot] = useState(null);
 
-  // Khởi tạo slots khi modal mở
   useEffect(() => {
     const ids = selectedAccountIds || [];
     setAccountSlots(
       ids.map((id) => ({
         accountId: id,
-        memberIds: new Set(), // chưa gán ai
+        memberIds: new Set(),
       }))
     );
   }, [selectedAccountIds]);
 
-  // Members đã được gán (để check duplicate)
   const assignedMemberIds = new Set(accountSlots.flatMap((s) => [...s.memberIds]));
 
-  // Toggle member vào 1 slot cụ thể
   const toggleSlotMember = (accountId, memberId) => {
     setAccountSlots((prev) =>
       prev.map((s) => {
@@ -63,7 +59,6 @@ export function SchedulerModal({ onClose }) {
     );
   };
 
-  // Gán tất cả selectedMembers chưa được gán vào 1 slot
   const assignAllToSlot = (accountId) => {
     const unassigned = selectedMembers.filter((id) => !assignedMemberIds.has(id));
     setAccountSlots((prev) =>
@@ -75,7 +70,6 @@ export function SchedulerModal({ onClose }) {
     );
   };
 
-  // Bỏ tất cả member khỏi 1 slot
   const clearSlot = (accountId) => {
     setAccountSlots((prev) =>
       prev.map((s) =>
@@ -84,7 +78,6 @@ export function SchedulerModal({ onClose }) {
     );
   };
 
-  // Chia đều tất cả selectedMembers cho các slots
   const distributeEvenly = () => {
     const allIds = selectedMembers;
     const n      = accountSlots.length;
@@ -111,6 +104,14 @@ export function SchedulerModal({ onClose }) {
 
   useEffect(() => { fetchJobs(); }, [fetchJobs]);
 
+  // ✅ Auto-refresh khi có job đang chạy (bù cho socket disconnect)
+  useEffect(() => {
+    const hasRunning = jobs.some((j) => j.status === "running" || j.status === "active");
+    if (!hasRunning) return;
+    const interval = setInterval(() => fetchJobs(), 4000);
+    return () => clearInterval(interval);
+  }, [jobs, fetchJobs]);
+
   const toggleHistory = (jobId) =>
     setExpandedHistory((prev) => ({ ...prev, [jobId]: !prev[jobId] }));
 
@@ -118,6 +119,22 @@ export function SchedulerModal({ onClose }) {
   const handleCreate = async () => {
     if (!user?.uid) return alert("Bạn chưa đăng nhập");
     if (!accountSlots.length) return alert("Chưa có tài khoản nào. Vui lòng chọn tài khoản ở màn hình chính.");
+
+    // ✅ Validate batchConfig — phải có ít nhất 1 action
+    const { doAddFriend, doSendMessage, doSendImage } = batchConfig || {};
+    if (!doAddFriend && !doSendMessage && !doSendImage) {
+      return alert(
+        "⚠️ Chưa bật hành động nào!\n\n" +
+        "Vui lòng bật ít nhất một trong các hành động:\n" +
+        "• Kết bạn\n• Nhắn tin\n• Gửi ảnh\n\n" +
+        "ở màn hình chính trước khi tạo lịch."
+      );
+    }
+
+    // ✅ Validate imageSources nếu chọn Gửi ảnh
+    if (doSendImage && !batchConfig.imageSources?.length) {
+      return alert("⚠️ Bạn đã bật Gửi ảnh nhưng chưa upload ảnh nào!\nVui lòng upload ảnh ở màn hình chính trước.");
+    }
 
     // Kiểm tra mỗi slot phải có ít nhất 1 member
     const empty = accountSlots.find((s) => s.memberIds.size === 0);
@@ -132,11 +149,16 @@ export function SchedulerModal({ onClose }) {
       let runAt = form.runAt;
       if (runAt) runAt = form.runAt + ":00+07:00";
 
-      // Tạo accounts array theo cấu trúc mới
       const accountsPayload = accountSlots.map((s) => ({
         accountId: s.accountId,
         members:   members.filter((m) => s.memberIds.has(m.userId)),
       }));
+
+      // ✅ Log để debug
+      console.log("[SchedulerModal] accountsPayload:", JSON.stringify(
+        accountsPayload.map(a => ({ accountId: a.accountId, membersCount: a.members.length }))
+      ));
+      console.log("[SchedulerModal] batchConfig:", JSON.stringify(batchConfig));
 
       const { data } = await axios.post(API, {
         uid: user.uid,
@@ -170,15 +192,11 @@ export function SchedulerModal({ onClose }) {
 
   const getAccountLabel = (acc) => acc.name || acc.phone || acc.accountId || "Tài khoản";
 
-  // ── Tổng thành viên đã gán ──────────────────────────────────────────────────
-  const totalAssigned  = accountSlots.reduce((s, a) => s + a.memberIds.size, 0);
-  const totalSelected  = selectedMembers.length;
+  const totalAssigned = accountSlots.reduce((s, a) => s + a.memberIds.size, 0);
+  const totalSelected = selectedMembers.length;
 
-  // ── Helpers cho job card ────────────────────────────────────────────────────
   const getJobAccounts = (job) => {
-    // Cấu trúc mới
     if (Array.isArray(job.accounts)) return job.accounts;
-    // Cấu trúc cũ fallback
     return (job.accountIds || []).map((id) => ({
       accountId:    id,
       members:      job.members || [],
@@ -187,6 +205,15 @@ export function SchedulerModal({ onClose }) {
       failCount:    job.lastResult?.failCount    || 0,
       done:         job.status === "done",
     }));
+  };
+
+  // ── Tóm tắt batchConfig hiện tại ────────────────────────────────────────────
+  const batchSummary = () => {
+    const actions = [];
+    if (batchConfig?.doAddFriend)   actions.push("🤝 Kết bạn");
+    if (batchConfig?.doSendMessage) actions.push("💬 Nhắn tin");
+    if (batchConfig?.doSendImage)   actions.push("🖼 Gửi ảnh");
+    return actions.length > 0 ? actions.join(" · ") : null;
   };
 
   return (
@@ -247,13 +274,9 @@ export function SchedulerModal({ onClose }) {
                                 {done ? "✅ Xong" : `${offset}/${total}`}
                               </span>
                             </div>
-
-                            {/* Progress bar */}
                             <div style={progressBarBg}>
                               <div style={{ ...progressBarFill(pct), background: done ? "#10b981" : "#6366f1" }} />
                             </div>
-
-                            {/* Success / fail counts */}
                             <div style={accProgressStats}>
                               <span style={{ color: "#34d399" }}>✅ {success}</span>
                               <span style={{ color: "#f87171" }}>❌ {fail}</span>
@@ -263,6 +286,15 @@ export function SchedulerModal({ onClose }) {
                         );
                       })}
                     </div>
+
+                    {/* Actions của job */}
+                    {job.batchConfig && (
+                      <div style={jobBatchBadges}>
+                        {job.batchConfig.doAddFriend   && <span style={batchBadge("#3b82f6")}>🤝 Kết bạn</span>}
+                        {job.batchConfig.doSendMessage && <span style={batchBadge("#8b5cf6")}>💬 Nhắn tin</span>}
+                        {job.batchConfig.doSendImage   && <span style={batchBadge("#ec4899")}>🖼 Gửi ảnh</span>}
+                      </div>
+                    )}
 
                     <div style={jobMeta}>
                       <span>🔁 Đã chạy: {job.runCount || 0} lần</span>
@@ -302,7 +334,6 @@ export function SchedulerModal({ onClose }) {
                                 <span style={{ color: "#9ca3af" }}>📊 {h.total}</span>
                               </div>
                             )}
-                            {/* Tiến độ từng acc trong history */}
                             {!h.error && h.perAccProgress?.length > 0 && (
                               <div style={historyAccList}>
                                 {h.perAccProgress.map((ap) => {
@@ -366,7 +397,29 @@ export function SchedulerModal({ onClose }) {
         {tab === "create" && (
           <div style={body}>
 
-            {/* Tóm tắt */}
+            {/* ✅ Hiển thị batchConfig hiện tại — cảnh báo nếu chưa có action */}
+            {batchSummary() ? (
+              <div style={{ ...infoBox, borderColor: "rgba(99,102,241,0.3)" }}>
+                <div style={{ fontSize: 12, color: "#9ca3af", marginBottom: 2 }}>⚙️ Hành động sẽ thực hiện:</div>
+                <div style={{ fontSize: 13, color: "#a5b4fc", fontWeight: 500 }}>{batchSummary()}</div>
+                {batchConfig?.delayMin && (
+                  <div style={{ fontSize: 11, color: "#6b7280", marginTop: 2 }}>
+                    ⏱ Delay: {batchConfig.delayMin}–{batchConfig.delayMax}s · {batchConfig.skipLeaders ? "Bỏ qua trưởng/phó nhóm" : "Bao gồm tất cả"}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ ...infoBox, borderColor: "rgba(239,68,68,0.4)", background: "rgba(239,68,68,0.06)" }}>
+                <div style={{ fontSize: 13, color: "#f87171", fontWeight: 500 }}>
+                  ⚠️ Chưa bật hành động nào!
+                </div>
+                <div style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
+                  Vui lòng bật Kết bạn / Nhắn tin / Gửi ảnh ở màn hình chính trước khi tạo lịch.
+                </div>
+              </div>
+            )}
+
+            {/* Tóm tắt members */}
             <div style={infoBox}>
               <div>
                 👥 Thành viên đã chọn: <b>{totalSelected}</b>
@@ -401,7 +454,6 @@ export function SchedulerModal({ onClose }) {
                   const isOpen   = expandedSlot === slot.accountId;
                   const count    = slot.memberIds.size;
 
-                  // Members có thể gán: đã có trong slot này HOẶC chưa được gán bởi acc khác
                   const availableMembers = members.filter(
                     (m) => selectedMembers.includes(m.userId) &&
                            (slot.memberIds.has(m.userId) || !assignedMemberIds.has(m.userId))
@@ -409,7 +461,6 @@ export function SchedulerModal({ onClose }) {
 
                   return (
                     <div key={slot.accountId} style={slotCard(count > 0)}>
-                      {/* Slot header */}
                       <div style={slotHeader} onClick={() => setExpandedSlot(isOpen ? null : slot.accountId)}>
                         <div style={slotHeaderLeft}>
                           <span style={slotDot(count > 0)} />
@@ -432,7 +483,6 @@ export function SchedulerModal({ onClose }) {
                         </div>
                       </div>
 
-                      {/* Member picker */}
                       {isOpen && (
                         <div style={slotPickerBox}>
                           <div style={slotPickerHeader}>
@@ -538,7 +588,11 @@ export function SchedulerModal({ onClose }) {
 
             <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
               <button style={btnGhost} onClick={() => setTab("list")}>← Quay lại</button>
-              <button style={btnPrimary} onClick={handleCreate} disabled={saving}>
+              <button
+                style={{ ...btnPrimary, opacity: !batchSummary() ? 0.5 : 1 }}
+                onClick={handleCreate}
+                disabled={saving}
+              >
                 {saving ? "⏳ Đang tạo..." : "✓ Tạo lịch"}
               </button>
             </div>
@@ -576,7 +630,11 @@ const btnGhost   = { padding:"7px 16px",borderRadius:6,border:"1px solid var(--b
 const btnDanger  = { padding:"7px 16px",borderRadius:6,border:"none",background:"#ef4444",color:"#fff",cursor:"pointer",fontSize:13 };
 const linkBtn    = { background:"none",border:"none",cursor:"pointer",fontSize:11,color:"var(--primary,#6366f1)",padding:0 };
 
-// ── Slot (per-account member picker) styles ────────────────────────────────────
+// ── Batch badges (trong job card) ──────────────────────────────────────────────
+const jobBatchBadges = { display:"flex",gap:5,flexWrap:"wrap" };
+const batchBadge     = (color) => ({ fontSize:10,padding:"2px 7px",borderRadius:10,background:`${color}22`,color,border:`1px solid ${color}44`,fontWeight:500 });
+
+// ── Slot styles ────────────────────────────────────────────────────────────────
 const slotCard       = (hasMembers) => ({ border:`1px solid ${hasMembers?"rgba(99,102,241,0.4)":"var(--border,#2e2e3e)"}`,borderRadius:8,overflow:"hidden",background:hasMembers?"rgba(99,102,241,0.04)":"transparent" });
 const slotHeader     = { display:"flex",justifyContent:"space-between",alignItems:"center",padding:"9px 12px",cursor:"pointer",userSelect:"none" };
 const slotHeaderLeft = { display:"flex",alignItems:"center",gap:8 };
@@ -590,7 +648,7 @@ const slotPickerList   = { maxHeight:180,overflowY:"auto" };
 const slotMemberItem   = (checked) => ({ display:"flex",alignItems:"center",gap:8,padding:"6px 12px",cursor:"pointer",background:checked?"rgba(99,102,241,0.08)":"transparent" });
 const emptySlot      = { fontSize:12,color:"#6b7280",textAlign:"center",padding:"12px",border:"1px dashed var(--border,#2e2e3e)",borderRadius:8 };
 
-// ── Account progress (in job card) styles ─────────────────────────────────────
+// ── Account progress styles ────────────────────────────────────────────────────
 const accProgressList  = { display:"flex",flexDirection:"column",gap:6 };
 const accProgressRow   = { display:"flex",flexDirection:"column",gap:3,background:"rgba(0,0,0,0.12)",borderRadius:6,padding:"7px 10px" };
 const accProgressTop   = { display:"flex",justifyContent:"space-between",alignItems:"center" };
@@ -599,7 +657,7 @@ const accProgressStats = { display:"flex",gap:10,fontSize:11 };
 const progressBarBg    = { height:4,borderRadius:2,background:"rgba(255,255,255,0.08)",overflow:"hidden" };
 const progressBarFill  = (pct) => ({ height:"100%",width:`${pct}%`,borderRadius:2,transition:"width 0.4s ease" });
 
-// ── Account selector shared styles ────────────────────────────────────────────
+// ── Checkbox styles ────────────────────────────────────────────────────────────
 const acCheckbox = (checked) => ({ width:16,height:16,borderRadius:4,flexShrink:0,border:`1.5px solid ${checked?"var(--primary,#6366f1)":"#4b5563"}`,background:checked?"var(--primary,#6366f1)":"transparent",display:"flex",alignItems:"center",justifyContent:"center",color:"#fff",transition:"all 0.15s" });
 const acLinkBtn  = { background:"none",border:"none",cursor:"pointer",fontSize:11,color:"var(--primary,#6366f1)",padding:0 };
 
