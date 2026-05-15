@@ -977,11 +977,14 @@ function Toast({ toast, onClose }) {
   const cfg      = TOAST_CFG[toast.type] || TOAST_CFG.info;
 
   // Auto-dismiss
-  useEffect(() => {
-    const t = setTimeout(() => handleClose(), duration);
-    return () => clearTimeout(t);
-  }, []);
-
+// Auto-dismiss
+useEffect(() => {
+  const t = setTimeout(() => {
+    setExiting(true);
+    setTimeout(onClose, 260);
+  }, duration);
+  return () => clearTimeout(t);
+}, [duration, onClose]);
   const handleClose = () => {
     if (exiting) return;
     setExiting(true);
