@@ -243,9 +243,7 @@ export function GroupInteraction() {
   const { user } = useAuth();
 
   const {
-    // ── group links (store) ──────────────────────────────────────────────────
-    groupLinks, setGroupLinks,   // ← dùng store thay local state
-    // ────────────────────────────────────────────────────────────────────────
+    groupLink, setGroupLink,
     fetchMembers, loadingMembers,
     members, selectedMembers,
     toggleSelectMember, toggleSelectAllMembers,
@@ -256,14 +254,17 @@ export function GroupInteraction() {
     sentUserIds, sentDetails,
   } = useStore();
 
-  // Khi user thay đổi links → lưu thẳng vào store (sync groupLink đầu tiên tự động)
+  const [groupLinks, setGroupLinks] = useState(groupLink ? [groupLink] : []);
+
   const handleGroupLinksChange = (links) => {
     setGroupLinks(links);
+    setGroupLink(links[0] || "");
   };
 
   const handleFetchMembers = () => {
-    // store.fetchMembers đã tự đọc groupLinks từ store nếu không truyền tham số
-    fetchMembers(groupLinks);
+    if (typeof fetchMembers === "function") {
+      fetchMembers(groupLinks.length > 1 ? groupLinks : undefined);
+    }
   };
 
   const [activeTab, setActiveTab]         = useState("members");
@@ -412,9 +413,9 @@ export function GroupInteraction() {
                   padding: "4px 10px", borderRadius: 20, fontSize: 12, fontWeight: 500,
                   cursor: "pointer", border: "1px solid",
                   transition: "all 0.15s",
-                  background:   active ? "var(--primary,#3b82f6)" : "var(--bg2)",
-                  borderColor:  active ? "var(--primary,#3b82f6)" : "var(--border)",
-                  color:        active ? "#fff" : "var(--text2)",
+                  background: active ? "var(--primary,#3b82f6)" : "var(--bg2)",
+                  borderColor: active ? "var(--primary,#3b82f6)" : "var(--border)",
+                  color: active ? "#fff" : "var(--text2)",
                 }}
               >
                 {f.label}
@@ -503,7 +504,8 @@ function MemberTable({
   );
 
   const afterRole = filterByRole(members, roleFilter, sentUserIds);
-  const filtered  = afterRole.filter((m) => {
+
+  const filtered = afterRole.filter((m) => {
     const q = (searchText || "").toLowerCase();
     return m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
@@ -533,7 +535,7 @@ function MemberTable({
     if (e.shiftKey && lastClickedIndexRef.current !== null) {
       const from = Math.min(lastClickedIndexRef.current, index);
       const to   = Math.max(lastClickedIndexRef.current, index);
-      const rangeIds     = filtered.slice(from, to + 1).map(m => m.userId);
+      const rangeIds    = filtered.slice(from, to + 1).map(m => m.userId);
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
       rangeIds.forEach(id => {
         const isSel = selectedMembers.includes(id);
@@ -546,7 +548,7 @@ function MemberTable({
     }
   };
 
-  const sentCount   = filtered.filter(m => sentUserIds?.has(m.userId)).length;
+  const sentCount  = filtered.filter(m => sentUserIds?.has(m.userId)).length;
   const filterLabel = ROLE_FILTERS.find(f => f.value === roleFilter)?.label || "";
 
   return (
@@ -888,139 +890,254 @@ function LogPanel({ logs }) {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
-   Toast + ToastContainer
+   Toast + ToastContainer  —  đẹp, có hiệu ứng, tối đa 5 toast
 ══════════════════════════════════════════════════════════════════════════════ */
 
-const TOAST_CONFIG = {
+const TOAST_CFG = {
   success: {
-    bg:      "#0e1f14",
-    border:  "#1a4026",
-    iconBg:  "#1a4026",
-    iconClr: "#4ade80",
-    titleClr:"#86efac",
-    bar:     "#22c55e",
-    icon:    "✓",
+    bg:       "linear-gradient(135deg,#0a1f12 0%,#0d2518 100%)",
+    border:   "#1f5c34",
+    glow:     "rgba(34,197,94,0.12)",
+    iconBg:   "linear-gradient(135deg,#166534,#15803d)",
+    iconClr:  "#86efac",
+    titleClr: "#bbf7d0",
+    bar:      "linear-gradient(90deg,#16a34a,#4ade80)",
+    icon:     "✓",
+    dot:      "#22c55e",
   },
   error: {
-    bg:      "#1f0e0e",
-    border:  "#401a1a",
-    iconBg:  "#401a1a",
-    iconClr: "#f87171",
-    titleClr:"#fca5a5",
-    bar:     "#ef4444",
-    icon:    "✕",
+    bg:       "linear-gradient(135deg,#1f0a0a 0%,#250d0d 100%)",
+    border:   "#7f1d1d",
+    glow:     "rgba(239,68,68,0.12)",
+    iconBg:   "linear-gradient(135deg,#7f1d1d,#991b1b)",
+    iconClr:  "#fca5a5",
+    titleClr: "#fecaca",
+    bar:      "linear-gradient(90deg,#dc2626,#f87171)",
+    icon:     "✕",
+    dot:      "#ef4444",
   },
   warning: {
-    bg:      "#1e180a",
-    border:  "#3d2f0a",
-    iconBg:  "#3d2f0a",
-    iconClr: "#fbbf24",
-    titleClr:"#fcd34d",
-    bar:     "#f59e0b",
-    icon:    "⚠",
+    bg:       "linear-gradient(135deg,#1c1505 0%,#231a06 100%)",
+    border:   "#713f12",
+    glow:     "rgba(234,179,8,0.12)",
+    iconBg:   "linear-gradient(135deg,#713f12,#92400e)",
+    iconClr:  "#fcd34d",
+    titleClr: "#fef08a",
+    bar:      "linear-gradient(90deg,#d97706,#fbbf24)",
+    icon:     "!",
+    dot:      "#f59e0b",
   },
   info: {
-    bg:      "#0d1829",
-    border:  "#1a3060",
-    iconBg:  "#1a3060",
-    iconClr: "#60a5fa",
-    titleClr:"#93c5fd",
-    bar:     "#3b82f6",
-    icon:    "i",
+    bg:       "linear-gradient(135deg,#050f1f 0%,#071428 100%)",
+    border:   "#1e3a5f",
+    glow:     "rgba(59,130,246,0.12)",
+    iconBg:   "linear-gradient(135deg,#1e3a5f,#1d4ed8)",
+    iconClr:  "#93c5fd",
+    titleClr: "#bfdbfe",
+    bar:      "linear-gradient(90deg,#2563eb,#60a5fa)",
+    icon:     "i",
+    dot:      "#3b82f6",
   },
 };
 
+// Singleton style injection — chỉ inject 1 lần
+let _stylesInjected = false;
+function injectToastStyles() {
+  if (_stylesInjected) return;
+  _stylesInjected = true;
+  const el = document.createElement("style");
+  el.textContent = `
+    @keyframes _toastIn {
+      0%   { opacity:0; transform:translateX(28px) scale(0.92); }
+      60%  { opacity:1; transform:translateX(-4px) scale(1.01); }
+      100% { opacity:1; transform:translateX(0)    scale(1);    }
+    }
+    @keyframes _toastOut {
+      0%   { opacity:1; transform:translateX(0)    scale(1);    max-height:120px; margin-bottom:7px; }
+      40%  { opacity:0; transform:translateX(24px) scale(0.93); }
+      100% { opacity:0; transform:translateX(32px) scale(0.88); max-height:0;   margin-bottom:0;  }
+    }
+    @keyframes _barShrink {
+      from { width:100%; }
+      to   { width:0%;   }
+    }
+    @keyframes _dotPulse {
+      0%,100% { box-shadow:0 0 0 0 var(--_dot-clr,#3b82f6); }
+      50%     { box-shadow:0 0 0 5px transparent; }
+    }
+    ._toast-enter  { animation: _toastIn  0.38s cubic-bezier(.16,1,.3,1) both; }
+    ._toast-exit   { animation: _toastOut 0.28s cubic-bezier(.4,0,1,1)   both; }
+  `;
+  document.head.appendChild(el);
+}
+
 function Toast({ toast, onClose }) {
-  const duration = toast.duration || 4000;
+  const [exiting, setExiting] = useState(false);
+  const duration = toast.duration ?? 4000;
+  const cfg      = TOAST_CFG[toast.type] || TOAST_CFG.info;
 
+  // Auto-dismiss
   useEffect(() => {
-    const t = setTimeout(onClose, duration);
+    const t = setTimeout(() => handleClose(), duration);
     return () => clearTimeout(t);
-  }, [onClose, duration]);
+  }, []);
 
-  const cfg = TOAST_CONFIG[toast.type] || TOAST_CONFIG.info;
+  const handleClose = () => {
+    if (exiting) return;
+    setExiting(true);
+    setTimeout(onClose, 260); // wait for exit anim
+  };
 
   const parts   = (toast.message || "").split("\n");
   const title   = parts[0];
-  const subtext = parts.slice(1).join(" ").trim();
+  const subtext = parts.slice(1).join("\n").trim();
 
   return (
     <div
-      onClick={onClose}
+      className={exiting ? "_toast-exit" : "_toast-enter"}
+      onClick={handleClose}
       style={{
         position:     "relative",
         display:      "flex",
         alignItems:   "flex-start",
         gap:          10,
-        padding:      "9px 13px 11px 11px",
-        borderRadius: 9,
+        padding:      "10px 14px 13px 11px",
+        borderRadius: 11,
         background:   cfg.bg,
-        border:       `0.5px solid ${cfg.border}`,
-        minWidth:     220,
-        maxWidth:     300,
+        border:       `1px solid ${cfg.border}`,
+        boxShadow:    `0 0 0 1px ${cfg.glow}, 0 8px 24px rgba(0,0,0,0.4), 0 2px 8px rgba(0,0,0,0.3)`,
+        minWidth:     230,
+        maxWidth:     310,
         cursor:       "pointer",
         userSelect:   "none",
         overflow:     "hidden",
-        animation:    "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
+        backdropFilter: "blur(12px)",
       }}
     >
+      {/* Icon */}
       <div style={{
-        width: 22, height: 22, borderRadius: "50%",
-        background: cfg.iconBg, color: cfg.iconClr,
-        display: "flex", alignItems: "center", justifyContent: "center",
-        fontSize: 11, fontWeight: 700, flexShrink: 0, marginTop: 1,
+        width:        26, height: 26, borderRadius: "50%",
+        background:   cfg.iconBg,
+        color:        cfg.iconClr,
+        display:      "flex", alignItems: "center", justifyContent: "center",
+        fontSize:     12, fontWeight: 800, flexShrink: 0, marginTop: 1,
+        boxShadow:    `0 0 10px ${cfg.glow}`,
       }}>
         {cfg.icon}
       </div>
 
+      {/* Text */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 12.5, fontWeight: 500, color: cfg.titleClr, lineHeight: 1.35, wordBreak: "break-word" }}>
+        <div style={{
+          fontSize: 13, fontWeight: 600,
+          color: cfg.titleClr, lineHeight: 1.4,
+          wordBreak: "break-word",
+        }}>
           {title}
         </div>
         {subtext && (
-          <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.38)", marginTop: 2, lineHeight: 1.3, wordBreak: "break-word" }}>
+          <div style={{
+            fontSize: 11.5,
+            color: "rgba(255,255,255,0.42)",
+            marginTop: 3, lineHeight: 1.45,
+            wordBreak: "break-word",
+            whiteSpace: "pre-line",
+          }}>
             {subtext}
           </div>
         )}
       </div>
 
-      <div style={{ fontSize: 12, color: "rgba(255,255,255,0.2)", flexShrink: 0, marginTop: 2, lineHeight: 1 }}>✕</div>
-
+      {/* Close X */}
       <div style={{
-        position: "absolute", bottom: 0, left: 0, height: 2,
-        background: cfg.bar, borderRadius: "0 0 9px 9px",
-        animation: `toastProgress ${duration}ms linear forwards`,
+        fontSize: 11, color: "rgba(255,255,255,0.18)",
+        flexShrink: 0, marginTop: 3, lineHeight: 1,
+        transition: "color 0.15s",
+      }}>✕</div>
+
+      {/* Progress bar */}
+      <div style={{
+        position: "absolute", bottom: 0, left: 0, right: 0,
+        height: 2.5, overflow: "hidden",
+        borderRadius: "0 0 11px 11px",
+      }}>
+        <div style={{
+          height: "100%",
+          background: cfg.bar,
+          animation: `_barShrink ${duration}ms linear forwards`,
+          transformOrigin: "left",
+        }} />
+      </div>
+
+      {/* Left accent line */}
+      <div style={{
+        position:     "absolute",
+        left:         0, top: 8, bottom: 8,
+        width:        3,
+        borderRadius: "0 3px 3px 0",
+        background:   cfg.bar,
+        opacity:      0.8,
       }} />
     </div>
   );
 }
 
 export function ToastContainer() {
-  const { toasts, removeToast } = useStore();
+  const { toasts, removeToast, clearAllToasts } = useStore();
+
+  useEffect(() => { injectToastStyles(); }, []);
+
+  const MAX_VISIBLE = 5;
+  const hidden  = Math.max(0, toasts.length - MAX_VISIBLE);
+  const visible = toasts.slice(-MAX_VISIBLE);
 
   return (
-    <>
-      <style>{`
-        @keyframes toastSlideIn {
-          from { opacity: 0; transform: translateX(16px) scale(0.97); }
-          to   { opacity: 1; transform: translateX(0)    scale(1);    }
-        }
-        @keyframes toastProgress {
-          from { width: 100%; }
-          to   { width: 0%;   }
-        }
-      `}</style>
-      <div style={{
-        position: "fixed", bottom: 72, right: 16, zIndex: 9998,
-        display: "flex", flexDirection: "column", alignItems: "flex-end",
-        gap: 7, pointerEvents: "none",
-      }}>
-        {toasts.map((t) => (
-          <div key={t.id} style={{ pointerEvents: "auto" }}>
-            <Toast toast={t} onClose={() => removeToast(t.id)} />
-          </div>
-        ))}
-      </div>
-    </>
+    <div style={{
+      position:      "fixed",
+      bottom:        72,
+      right:         16,
+      zIndex:        9998,
+      display:       "flex",
+      flexDirection: "column",
+      alignItems:    "flex-end",
+      gap:           7,
+      pointerEvents: "none",
+    }}>
+      {/* "Xóa tất cả" khi có toast bị ẩn */}
+      {hidden > 0 && (
+        <div
+          style={{
+            pointerEvents:  "auto",
+            background:     "rgba(15,18,30,0.92)",
+            border:         "1px solid rgba(255,255,255,0.08)",
+            backdropFilter: "blur(10px)",
+            color:          "rgba(255,255,255,0.55)",
+            borderRadius:   8,
+            padding:        "5px 13px",
+            fontSize:       12,
+            cursor:         "pointer",
+            display:        "flex",
+            alignItems:     "center",
+            gap:            7,
+            transition:     "all 0.15s",
+            animation:      "_toastIn 0.25s ease both",
+          }}
+          onClick={clearAllToasts}
+        >
+          <span style={{
+            background: "#3b82f6", color: "#fff",
+            borderRadius: 10, padding: "1px 7px",
+            fontSize: 11, fontWeight: 700,
+          }}>+{hidden}</span>
+          thông báo khác —&nbsp;<b style={{ color: "#ef4444" }}>Xóa tất cả</b>
+        </div>
+      )}
+
+      {visible.map((t) => (
+        <div key={t.id} style={{ pointerEvents: "auto" }}>
+          <Toast toast={t} onClose={() => removeToast(t.id)} />
+        </div>
+      ))}
+    </div>
   );
 }

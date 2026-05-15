@@ -17,12 +17,60 @@ const DEFAULT_FORM = {
   interval2Loop: 5,
 };
 
+// ── Copy to clipboard với feedback ──
+function CopyBtn({ text }) {
+  const [copied, setCopied] = useState(false);
+  if (!text) return <span style={{ color: "var(--text3)", fontSize: 11 }}>—</span>;
+  const handle = (e) => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
+  return (
+    <button
+      onClick={handle}
+      title={text}
+      style={{
+        background:   copied ? "rgba(34,197,94,0.15)" : "var(--bg2)",
+        border:       `1px solid ${copied ? "#22c55e44" : "var(--border)"}`,
+        borderRadius: 5,
+        color:        copied ? "#4ade80" : "var(--text2)",
+        cursor:       "pointer",
+        fontSize:     10,
+        fontFamily:   "monospace",
+        padding:      "2px 6px",
+        maxWidth:     130,
+        overflow:     "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace:   "nowrap",
+        display:      "inline-flex",
+        alignItems:   "center",
+        gap:          4,
+        transition:   "all 0.15s",
+      }}
+    >
+      {copied ? "✓ Đã copy" : `📋 ${text.length > 16 ? text.slice(0, 14) + "…" : text}`}
+    </button>
+  );
+}
+
+// ── Filter tabs ──
+const FILTER_OPTIONS = [
+  { value: "all",      label: "Tất cả" },
+  { value: "hasLink",  label: "🔗 Có link" },
+  { value: "noLink",   label: "❌ Không link" },
+];
+
 export function MessageByGroup({ socket }) {
   const accounts = useStore((s) => s.accounts);
 
   const [form, setForm]                     = useState(DEFAULT_FORM);
   const [selAccIds, setSelAccIds]           = useState([]);
   const [groups, setGroups]                 = useState([]);
+  const [groupFilter, setGroupFilter]       = useState("all");
+  const [groupSearch, setGroupSearch]       = useState("");
   const [selectedGroup, setSelectedGroup]   = useState(null);
   const [loadingGroups, setLoadingGroups]   = useState(false);
   const [members, setMembers]               = useState([]);
@@ -54,7 +102,10 @@ export function MessageByGroup({ socket }) {
       setGroups(data || []);
       setLoadingGroups(false);
       if (!data?.length) addLog("⚠️ Không tìm thấy nhóm nào", "warn");
-      else addLog(`📋 Đã tải ${data.length} nhóm`, "info");
+      else {
+        const hasLink = (data || []).filter(g => g.groupLink).length;
+        addLog(`📋 Đã tải ${data.length} nhóm (${hasLink} có link, ${data.length - hasLink} chỉ có ID)`, "info");
+      }
     };
 
     const onGroupMembers = data => {
@@ -107,6 +158,8 @@ export function MessageByGroup({ socket }) {
     setSelectedGroup(null);
     setMembers([]);
     setSelMemberIds([]);
+    setGroupSearch("");
+    setGroupFilter("all");
     addLog("🔄 Đang tải danh sách nhóm...", "info");
     socket.emit("get:groups", { accountIds: selAccIds });
   };
@@ -133,6 +186,25 @@ export function MessageByGroup({ socket }) {
     const q = searchText.toLowerCase();
     return !q || m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
+
+  // ── Lọc + tìm kiếm nhóm ──
+  const filteredGroups = groups.filter(g => {
+    const matchFilter =
+      groupFilter === "all"     ? true :
+      groupFilter === "hasLink" ? !!g.groupLink :
+      groupFilter === "noLink"  ? !g.groupLink  : true;
+
+    const q = groupSearch.toLowerCase();
+    const matchSearch = !q ||
+      g.name?.toLowerCase().includes(q) ||
+      g.groupId?.toLowerCase().includes(q) ||
+      g.groupLink?.toLowerCase().includes(q);
+
+    return matchFilter && matchSearch;
+  });
+
+  const hasLinkCount = groups.filter(g => g.groupLink).length;
+  const noLinkCount  = groups.filter(g => !g.groupLink).length;
 
   const allFiltered = filteredMembers.length > 0 && filteredMembers.every(m => selMemberIds.includes(m.userId));
 
@@ -253,53 +325,146 @@ export function MessageByGroup({ socket }) {
           <div className={styles.rightSection}>
             <div className={styles.rightSectionTitle}>
               Bước 1 — Chọn nhóm
-              {groups.length > 0 && <span className={styles.selCount}>{groups.length} nhóm</span>}
+              {groups.length > 0 && (
+                <span className={styles.selCount}>
+                  {filteredGroups.length}/{groups.length} nhóm
+                </span>
+              )}
               <button className={styles.btnAction} onClick={handleLoadGroups}
                 disabled={loadingGroups || !socket || !selAccIds.length}>
                 {loadingGroups ? "⏳ Đang tải..." : "📋 Tải nhóm"}
               </button>
             </div>
 
+            {/* Thống kê nhanh */}
+            {groups.length > 0 && (
+              <div style={{
+                display: "flex", gap: 8, padding: "6px 0 4px",
+                flexWrap: "wrap", alignItems: "center",
+              }}>
+                {/* Filter tabs */}
+                {FILTER_OPTIONS.map(f => {
+                  const count = f.value === "all" ? groups.length
+                    : f.value === "hasLink" ? hasLinkCount : noLinkCount;
+                  const active = groupFilter === f.value;
+                  return (
+                    <button key={f.value} onClick={() => setGroupFilter(f.value)} style={{
+                      padding: "3px 10px", borderRadius: 14, fontSize: 11, fontWeight: 500,
+                      cursor: "pointer", border: "1px solid",
+                      background: active ? "var(--primary,#3b82f6)" : "var(--bg2)",
+                      borderColor: active ? "var(--primary,#3b82f6)" : "var(--border)",
+                      color: active ? "#fff" : "var(--text2)",
+                      display: "flex", alignItems: "center", gap: 4,
+                    }}>
+                      {f.label}
+                      <span style={{
+                        background: active ? "rgba(255,255,255,0.2)" : "var(--bg)",
+                        borderRadius: 8, padding: "0 5px", fontSize: 10, fontWeight: 700,
+                        color: active ? "#fff" : "var(--text3)",
+                      }}>{count}</span>
+                    </button>
+                  );
+                })}
+
+                {/* Search box */}
+                <input
+                  type="text"
+                  placeholder="🔍 Tìm tên / ID / link..."
+                  value={groupSearch}
+                  onChange={e => setGroupSearch(e.target.value)}
+                  style={{
+                    flex: 1, minWidth: 160,
+                    padding: "4px 9px", borderRadius: 6, fontSize: 12,
+                    border: "1px solid var(--border)", background: "var(--bg2)",
+                    color: "var(--text)", outline: "none",
+                  }}
+                />
+              </div>
+            )}
+
             <div className={styles.friendsTableWrap}>
               <table className={styles.table}>
                 <thead><tr>
                   <th style={{ width: 32 }}></th>
                   <th>Tên nhóm</th>
-                  <th>Link</th>
-                  <th style={{ width: 60 }}>SL</th>
+                  <th style={{ width: 150 }}>Group ID</th>
+                  <th style={{ width: 150 }}>Link nhóm</th>
+                  <th style={{ width: 52 }}>SL</th>
                 </tr></thead>
                 <tbody>
                   {groups.length === 0
-                    ? <tr><td colSpan={4} className={styles.emptyCell}>
+                    ? <tr><td colSpan={5} className={styles.emptyCell}>
                         <div className={styles.emptyIcon}>📋</div>
                         <div>Chọn tài khoản rồi nhấn "Tải nhóm"</div>
                       </td></tr>
-                    : groups.map(g => (
-                      <tr key={g.groupId}
-                        className={selectedGroup?.groupId === g.groupId ? styles.rowSel : ""}
-                        onClick={() => setSelectedGroup(g)} style={{ cursor: "pointer" }}>
-                        <td><input type="radio" readOnly checked={selectedGroup?.groupId === g.groupId} /></td>
-                        <td>
-                          <div className={styles.accCell}>
-                            {g.avatar
-                              ? <img src={g.avatar} alt="" className={styles.avatarSmall} />
-                              : <div className={styles.avatarPH}>{g.name?.[0] || "?"}</div>}
-                            <span className={styles.accName}>{g.name}</span>
-                          </div>
-                        </td>
-                        <td style={{ fontSize: 11, color: "var(--text3)" }}>{g.groupLink ? "🔗 Có link" : "—"}</td>
-                        <td style={{ fontFamily: "monospace", fontSize: 11 }}>{g.totalMember || "—"}</td>
-                      </tr>
-                    ))}
+                    : filteredGroups.length === 0
+                      ? <tr><td colSpan={5} className={styles.emptyCell}>
+                          <div style={{ fontSize: 13, color: "var(--text3)" }}>Không tìm thấy nhóm khớp</div>
+                        </td></tr>
+                      : filteredGroups.map(g => (
+                        <tr key={g.groupId}
+                          className={selectedGroup?.groupId === g.groupId ? styles.rowSel : ""}
+                          onClick={() => setSelectedGroup(g)} style={{ cursor: "pointer" }}>
+                          <td><input type="radio" readOnly checked={selectedGroup?.groupId === g.groupId} /></td>
+                          <td>
+                            <div className={styles.accCell}>
+                              {g.avatar
+                                ? <img src={g.avatar} alt="" className={styles.avatarSmall} />
+                                : <div className={styles.avatarPH}>{g.name?.[0] || "?"}</div>}
+                              <span className={styles.accName}>{g.name}</span>
+                            </div>
+                          </td>
+                          {/* Group ID + copy */}
+                          <td onClick={e => e.stopPropagation()}>
+                            <CopyBtn text={g.groupId} />
+                          </td>
+                          {/* Link + copy */}
+                          <td onClick={e => e.stopPropagation()}>
+                            {g.groupLink
+                              ? <CopyBtn text={g.groupLink} />
+                              : <span style={{
+                                  fontSize: 10, color: "var(--text3)",
+                                  background: "var(--bg2)",
+                                  border: "1px solid var(--border)",
+                                  borderRadius: 4, padding: "2px 6px",
+                                }}>Không có link</span>
+                            }
+                          </td>
+                          <td style={{ fontFamily: "monospace", fontSize: 11, textAlign: "center" }}>
+                            {g.totalMember || "—"}
+                          </td>
+                        </tr>
+                      ))
+                  }
                 </tbody>
               </table>
             </div>
 
             {selectedGroup && (
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 4 }}>
-                <span style={{ fontSize: 13 }}>✅ Đã chọn: <b>{selectedGroup.name}</b></span>
+              <div style={{
+                display: "flex", alignItems: "center", gap: 10,
+                marginTop: 6, padding: "8px 10px",
+                background: "var(--bg2)", borderRadius: 8,
+                border: "1px solid var(--border)",
+              }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 600 }}>
+                    ✅ {selectedGroup.name}
+                  </div>
+                  <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 2, display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <span>ID: <b style={{ fontFamily: "monospace", color: "var(--text2)" }}>{selectedGroup.groupId}</b></span>
+                    {selectedGroup.groupLink && (
+                      <span>Link: <b style={{ fontFamily: "monospace", color: "var(--text2)" }}>
+                        {selectedGroup.groupLink.replace("https://zalo.me/g/", "")}
+                      </b></span>
+                    )}
+                    {!selectedGroup.groupLink && (
+                      <span style={{ color: "#f59e0b" }}>⚠ Nhóm không có link — sẽ quét bằng ID</span>
+                    )}
+                  </div>
+                </div>
                 <button className={styles.btnAction} onClick={handleGetMembers}
-                  disabled={loadingMembers || !socket} style={{ marginLeft: "auto" }}>
+                  disabled={loadingMembers || !socket} style={{ flexShrink: 0 }}>
                   {loadingMembers ? "⏳ Đang tải..." : "👥 Lấy thành viên"}
                 </button>
               </div>

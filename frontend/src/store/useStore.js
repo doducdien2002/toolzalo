@@ -213,8 +213,6 @@ export const useStore = create((set, get) => {
           : `✅ Hoàn thành! Đã xử lý ${processed} thành viên.`,
         timestamp: new Date().toISOString(),
       });
-
-      // ✅ KHÔNG lưu Firestore ở đây — đã lưu từng người ngay trong action:result rồi
     }, 500);
   });
 
@@ -223,15 +221,24 @@ export const useStore = create((set, get) => {
 
   return {
 
+    // ── Toast system ──────────────────────────────────────────────────────────
     toasts: [],
 
     addToast: ({ type = "info", message, duration = 4000 }) => {
       const id = Date.now() + Math.random();
-      set((s) => ({ toasts: [...s.toasts, { id, type, message, duration }] }));
+      set((s) => {
+        const next = [...s.toasts, { id, type, message, duration }];
+        // Giữ tối đa 5 toast mới nhất, xóa cũ nếu vượt
+        return { toasts: next.slice(-5) };
+      });
     },
 
     removeToast: (id) => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+    },
+
+    clearAllToasts: () => {
+      set({ toasts: [] });
     },
 
     // ── Sent tracking ─────────────────────────────────────────────────────────
@@ -353,7 +360,7 @@ export const useStore = create((set, get) => {
     setGroupLink: (v) => set({ groupLink: v }),
 
     setGroupLinks: (links) => {
-      saveGroupLinks(links);                      // ← lưu vào localStorage
+      saveGroupLinks(links);
       set({ groupLinks: links, groupLink: links[0] || "" });
     },
     // ─────────────────────────────────────────────────────────────────────────
@@ -388,8 +395,13 @@ export const useStore = create((set, get) => {
         sentDetails:    {},
       });
 
+      // Xóa toast cũ trước khi quét để tránh đống thông báo cũ
+      get().clearAllToasts();
+
       try {
         let allMembers = [];
+        const errors   = [];
+        const successes = [];
 
         for (const link of allLinks) {
           try {
@@ -403,23 +415,22 @@ export const useStore = create((set, get) => {
                 _groupLink: link,
               }));
               allMembers = [...allMembers, ...membersWithSource];
-              get().addToast({
-                type:    "info",
-                message: `✅ Nhóm ${link.split("/").pop()}: ${data.members.length} thành viên`,
-                duration: 3000,
-              });
+              successes.push({ link, count: data.members.length });
             } else {
-              get().addToast({
-                type:    "error",
-                message: `❌ Nhóm ${link.split("/").pop()}: ${data.error || "Quét thất bại"}`,
-              });
+              errors.push(`${link.split("/").pop()}: ${data.error || "Quét thất bại"}`);
             }
           } catch (err) {
-            get().addToast({
-              type:    "error",
-              message: `❌ Lỗi quét ${link.split("/").pop()}: ${err.message}`,
-            });
+            errors.push(`${link.split("/").pop()}: ${err.message}`);
           }
+        }
+
+        // Chỉ 1 toast lỗi tổng hợp nếu có lỗi
+        if (errors.length) {
+          get().addToast({
+            type:    "error",
+            message: `❌ ${errors.length} nhóm lỗi:\n${errors.slice(0, 3).join("\n")}${errors.length > 3 ? `\n...+${errors.length - 3} nữa` : ""}`,
+            duration: 6000,
+          });
         }
 
         if (!allMembers.length) {
@@ -427,13 +438,18 @@ export const useStore = create((set, get) => {
           return;
         }
 
-        const deduped    = [...new Map(allMembers.map(m => [m.userId, m])).values()];
-        const reindexed  = deduped.map((m, i) => ({ ...m, stt: i + 1 }));
+        const deduped   = [...new Map(allMembers.map(m => [m.userId, m])).values()];
+        const reindexed = deduped.map((m, i) => ({ ...m, stt: i + 1 }));
 
         set({ members: reindexed });
+
+        // 1 toast tổng kết duy nhất
         get().addToast({
           type:    "success",
-          message: `✅ Tổng: ${reindexed.length} thành viên từ ${allLinks.length} nhóm`,
+          message: allLinks.length > 1
+            ? `✅ Tổng: ${reindexed.length} thành viên từ ${successes.length}/${allLinks.length} nhóm`
+            : `✅ Quét xong: ${reindexed.length} thành viên`,
+          duration: 4000,
         });
 
         let mergedIds     = new Set();
@@ -445,6 +461,7 @@ export const useStore = create((set, get) => {
         }
         if (mergedIds.size > 0) {
           set({ sentUserIds: mergedIds, sentDetails: mergedDetails });
+          // 1 toast "đã nhắn trước đó"
           get().addToast({
             type:    "info",
             message: `📬 ${mergedIds.size} thành viên đã được nhắn tin trước đó`,

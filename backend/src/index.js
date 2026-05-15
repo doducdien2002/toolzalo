@@ -476,12 +476,29 @@ io.on("connection", (socket) => {
           try {
             const infoResult  = await api.getGroupInfo(groupIds.slice(i, i + 50));
             const gridInfoMap = infoResult?.gridInfoMap || {};
-            Object.values(gridInfoMap).forEach(g => {
+
+            // ── FIX: lấy link nhóm qua getGroupLinkDetail (chỉ đọc, không tạo mới) ──
+            const groupEntries = Object.values(gridInfoMap);
+            const linkResults  = await Promise.allSettled(
+              groupEntries.map(g => api.getGroupLinkDetail(g.groupId))
+            );
+linkResults.forEach((r, idx) => {
+  const gid = groupEntries[idx]?.groupId;
+  if (r.status === "fulfilled") {
+    console.log(`[link] groupId=${gid}`, JSON.stringify(r.value));
+  } else {
+    console.log(`[link] groupId=${gid} ERROR:`, r.reason?.message);
+  }
+});
+            groupEntries.forEach((g, idx) => {
+              const linkData  = linkResults[idx].status === "fulfilled" ? linkResults[idx].value : null;
+              const groupLink = (linkData?.enabled === 1 && linkData?.link) ? linkData.link : "";
+
               result.push({
                 accountId:   accId,
                 ownerName:   accName,
                 groupId:     g.groupId,
-                groupLink:   g.linkJoin || "",
+                groupLink,
                 name:        g.name || "Không tên",
                 avatar:      g.avt || "",
                 totalMember: g.totalMem || g.memVerList?.length || g.memberIds?.length || 0,
