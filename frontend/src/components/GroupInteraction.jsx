@@ -92,11 +92,160 @@ function useCountdown(running, delayMin, delayMax) {
   return countdown;
 }
 
+// ── Multi-link input component ──
+function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selectedAccountIds }) {
+  const [expanded, setExpanded] = useState(false);
+  const textareaRef = useRef(null);
+
+  const parseLinks = (raw) =>
+    [...new Set(raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean))];
+
+  const raw = groupLinks.join("\n");
+
+  const handleTextareaChange = (e) => {
+    onChange(parseLinks(e.target.value));
+  };
+
+  const linkCount = groupLinks.filter(Boolean).length;
+
+  if (!expanded) {
+    return (
+      <div className={styles.groupInput} style={{ flexWrap: "wrap", gap: 6 }}>
+        <span className={styles.inputLabel}>Link nhóm</span>
+        <div style={{ flex: 1, position: "relative", minWidth: 180 }}>
+          <input
+            className={styles.linkInput}
+            placeholder="https://zalo.me/g/xxxxxx"
+            value={groupLinks[0] || ""}
+            onChange={(e) => {
+              const newLinks = [...groupLinks];
+              newLinks[0] = e.target.value;
+              onChange(newLinks.filter(Boolean));
+            }}
+            style={{ paddingRight: 80 }}
+          />
+          {linkCount > 1 && (
+            <span
+              style={{
+                position: "absolute", right: 38, top: "50%", transform: "translateY(-50%)",
+                background: "var(--primary,#3b82f6)", color: "#fff",
+                borderRadius: 12, padding: "1px 7px", fontSize: 11, fontWeight: 700,
+                cursor: "pointer", userSelect: "none",
+              }}
+              onClick={() => setExpanded(true)}
+              title="Xem tất cả link"
+            >
+              +{linkCount - 1}
+            </span>
+          )}
+        </div>
+        <button
+          className="btn btn-ghost btn-sm"
+          onClick={() => setExpanded(true)}
+          title="Thêm nhiều link"
+          style={{ whiteSpace: "nowrap", fontSize: 12 }}
+        >
+          ➕ Nhiều link
+        </button>
+        <button
+          className="btn btn-primary btn-sm"
+          onClick={onFetch}
+          disabled={loadingMembers || !selectedAccountIds.length || !linkCount}
+          title="Quét thành viên"
+        >
+          {loadingMembers ? "⏳ Đang quét..." : "🔍 Quét"}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>Link nhóm</span>
+        <span style={{ fontSize: 12, color: "var(--text2)" }}>
+          Mỗi link một dòng — đã có <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> link
+        </span>
+        <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => setExpanded(false)}>
+          ✕ Thu gọn
+        </button>
+      </div>
+      <textarea
+        ref={textareaRef}
+        className={styles.linkInput}
+        placeholder={"https://zalo.me/g/xxxxxx\nhttps://zalo.me/g/yyyyyy\nhttps://zalo.me/g/zzzzzz"}
+        value={raw}
+        onChange={handleTextareaChange}
+        rows={4}
+        style={{
+          resize: "vertical", fontFamily: "monospace", fontSize: 12,
+          lineHeight: 1.6, padding: "8px 10px", width: "100%", boxSizing: "border-box",
+        }}
+      />
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        {linkCount > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 4, flex: 1 }}>
+            {groupLinks.filter(Boolean).map((lnk, i) => (
+              <span key={i} style={{
+                background: "var(--bg2)", border: "1px solid var(--border)",
+                borderRadius: 6, padding: "2px 8px", fontSize: 11,
+                display: "flex", alignItems: "center", gap: 4, maxWidth: 220,
+              }}>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  🔗 {lnk.replace("https://zalo.me/g/", "")}
+                </span>
+                <span
+                  style={{ cursor: "pointer", color: "#ef4444", fontWeight: 700, flexShrink: 0 }}
+                  onClick={() => onChange(groupLinks.filter((_, j) => j !== i))}
+                >✕</span>
+              </span>
+            ))}
+          </div>
+        )}
+        <button
+          className="btn btn-primary btn-sm"
+          onClick={onFetch}
+          disabled={loadingMembers || !selectedAccountIds.length || !linkCount}
+          style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+        >
+          {loadingMembers ? "⏳ Đang quét..." : `🔍 Quét ${linkCount > 1 ? `(${linkCount} nhóm)` : ""}`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── Member filter options ──
+const ROLE_FILTERS = [
+  { value: "all",      label: "👥 Tất cả",       title: "Hiển thị tất cả thành viên" },
+  { value: "leader",   label: "👑 Trưởng nhóm",   title: "Chỉ hiển thị Trưởng nhóm" },
+  { value: "deputy",   label: "⭐ Phó nhóm",       title: "Chỉ hiển thị Phó nhóm" },
+  { value: "admin",    label: "🛡 Admin (TN+PN)",  title: "Hiển thị Trưởng nhóm & Phó nhóm" },
+  { value: "member",   label: "🙋 Thành viên",     title: "Chỉ hiển thị thành viên thường" },
+  { value: "sent",     label: "📬 Đã nhắn",        title: "Chỉ hiển thị người đã được nhắn tin" },
+  { value: "unsent",   label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
+];
+
+function filterByRole(members, roleFilter, sentUserIds) {
+  switch (roleFilter) {
+    case "leader":  return members.filter(m => m.role === "Trưởng nhóm");
+    case "deputy":  return members.filter(m => m.role === "Phó nhóm");
+    case "admin":   return members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm");
+    case "member":  return members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
+    case "sent":    return members.filter(m => sentUserIds?.has(m.userId));
+    case "unsent":  return members.filter(m => !sentUserIds?.has(m.userId));
+    default:        return members;
+  }
+}
+
+
 export function GroupInteraction() {
   const { user } = useAuth();
 
   const {
-    groupLink, setGroupLink,
+    // ── group links (store) ──────────────────────────────────────────────────
+    groupLinks, setGroupLinks,   // ← dùng store thay local state
+    // ────────────────────────────────────────────────────────────────────────
     fetchMembers, loadingMembers,
     members, selectedMembers,
     toggleSelectMember, toggleSelectAllMembers,
@@ -107,10 +256,21 @@ export function GroupInteraction() {
     sentUserIds, sentDetails,
   } = useStore();
 
+  // Khi user thay đổi links → lưu thẳng vào store (sync groupLink đầu tiên tự động)
+  const handleGroupLinksChange = (links) => {
+    setGroupLinks(links);
+  };
+
+  const handleFetchMembers = () => {
+    // store.fetchMembers đã tự đọc groupLinks từ store nếu không truyền tham số
+    fetchMembers(groupLinks);
+  };
+
   const [activeTab, setActiveTab]         = useState("members");
   const [showConfig, setShowConfig]       = useState(false);
   const [showScheduler, setShowScheduler] = useState(false);
   const [searchText, setSearchText]       = useState("");
+  const [roleFilter, setRoleFilter]       = useState("all");
   const [saving, setSaving]               = useState(false);
   const countdown = useCountdown(running, batchConfig.delayMin, batchConfig.delayMax);
 
@@ -133,33 +293,38 @@ export function GroupInteraction() {
     }
   };
 
+  const roleFilterCounts = {
+    all:    members.length,
+    leader: members.filter(m => m.role === "Trưởng nhóm").length,
+    deputy: members.filter(m => m.role === "Phó nhóm").length,
+    admin:  members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm").length,
+    member: members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm").length,
+    sent:   sentUserIds?.size || 0,
+    unsent: members.filter(m => !sentUserIds?.has(m.userId)).length,
+  };
+
   return (
     <div className={styles.wrap}>
 
-      {/* ── Top Bar: link + quét + stats ── */}
+      {/* ── Top Bar ── */}
       <div className={styles.topBar}>
-        <div className={styles.groupInput}>
-          <span className={styles.inputLabel}>Link nhóm</span>
-          <input
-            className={styles.linkInput}
-            placeholder="https://zalo.me/g/xxxxxx"
-            value={groupLink}
-            onChange={(e) => setGroupLink(e.target.value)}
-          />
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={fetchMembers}
-            disabled={loadingMembers || !selectedAccountIds.length || !groupLink}
-            title="Quét thành viên"
-          >
-            {loadingMembers ? "⏳ Đang quét..." : "🔍 Quét"}
-          </button>
-        </div>
+        <MultiLinkInput
+          groupLinks={groupLinks}
+          onChange={handleGroupLinksChange}
+          onFetch={handleFetchMembers}
+          loadingMembers={loadingMembers}
+          selectedAccountIds={selectedAccountIds}
+        />
 
         <div className={styles.stats}>
           <div className={styles.statChip}>🔵 Bôi đen: <b>{selectedMembers.length}</b></div>
           <div className={styles.statChip}>👥 Tổng: <b>{members.length}</b></div>
-          {sentUserIds.size > 0 && (
+          {groupLinks.length > 1 && (
+            <div className={styles.statChip} style={{ color: "var(--primary,#3b82f6)" }}>
+              🔗 Nhóm: <b>{groupLinks.length}</b>
+            </div>
+          )}
+          {sentUserIds?.size > 0 && (
             <div className={styles.statChip} style={{ color: "#10b981" }}>
               📬 Đã nhắn: <b>{sentUserIds.size}</b>
             </div>
@@ -170,7 +335,7 @@ export function GroupInteraction() {
         </div>
       </div>
 
-      {/* ── Action Bar: chạy + cấu hình + lên lịch (căn trái) ── */}
+      {/* ── Action Bar ── */}
       <div className={styles.actionBar}>
         {!running ? (
           <button
@@ -226,11 +391,55 @@ export function GroupInteraction() {
         </button>
       </div>
 
+      {/* ── Role Filter Bar ── */}
+      {activeTab === "members" && members.length > 0 && (
+        <div style={{
+          display: "flex", overflowX: "auto", gap: 6, padding: "8px 12px",
+          borderBottom: "1px solid var(--border)", background: "var(--bg)",
+          scrollbarWidth: "none",
+        }}>
+          {ROLE_FILTERS.map(f => {
+            const count  = roleFilterCounts[f.value];
+            const active = roleFilter === f.value;
+            return (
+              <button
+                key={f.value}
+                title={f.title}
+                onClick={() => setRoleFilter(f.value)}
+                style={{
+                  whiteSpace: "nowrap", flexShrink: 0,
+                  display: "flex", alignItems: "center", gap: 5,
+                  padding: "4px 10px", borderRadius: 20, fontSize: 12, fontWeight: 500,
+                  cursor: "pointer", border: "1px solid",
+                  transition: "all 0.15s",
+                  background:   active ? "var(--primary,#3b82f6)" : "var(--bg2)",
+                  borderColor:  active ? "var(--primary,#3b82f6)" : "var(--border)",
+                  color:        active ? "#fff" : "var(--text2)",
+                }}
+              >
+                {f.label}
+                {count !== undefined && (
+                  <span style={{
+                    background: active ? "rgba(255,255,255,0.25)" : "var(--bg)",
+                    borderRadius: 10, padding: "0 5px", fontSize: 10, fontWeight: 700,
+                    color: active ? "#fff" : "var(--text2)",
+                    minWidth: 18, textAlign: "center",
+                  }}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* ── Content ── */}
       <div className={styles.content}>
         {activeTab === "members" && (
           <MemberTable
             members={members}
+            roleFilter={roleFilter}
             selectedMembers={selectedMembers}
             onToggle={toggleSelectMember}
             onToggleAll={toggleSelectAllMembers}
@@ -277,7 +486,11 @@ export function GroupInteraction() {
 /* ══════════════════════════════════════════════════════════════════════════════
    MemberTable
 ══════════════════════════════════════════════════════════════════════════════ */
-function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelectRange, onClearRange, loading, searchText, setSearchText, sentUserIds, sentDetails }) {
+function MemberTable({
+  members, roleFilter, selectedMembers, onToggle, onToggleAll,
+  onSelectRange, onClearRange, loading, searchText, setSearchText,
+  sentUserIds, sentDetails,
+}) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
   const [toStt, setToStt]     = useState("");
@@ -289,7 +502,8 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
     <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div></div>
   );
 
-  const filtered = members.filter((m) => {
+  const afterRole = filterByRole(members, roleFilter, sentUserIds);
+  const filtered  = afterRole.filter((m) => {
     const q = (searchText || "").toLowerCase();
     return m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
@@ -319,7 +533,7 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
     if (e.shiftKey && lastClickedIndexRef.current !== null) {
       const from = Math.min(lastClickedIndexRef.current, index);
       const to   = Math.max(lastClickedIndexRef.current, index);
-      const rangeIds    = filtered.slice(from, to + 1).map(m => m.userId);
+      const rangeIds     = filtered.slice(from, to + 1).map(m => m.userId);
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
       rangeIds.forEach(id => {
         const isSel = selectedMembers.includes(id);
@@ -332,7 +546,8 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
     }
   };
 
-  const sentCount = filtered.filter(m => sentUserIds?.has(m.userId)).length;
+  const sentCount   = filtered.filter(m => sentUserIds?.has(m.userId)).length;
+  const filterLabel = ROLE_FILTERS.find(f => f.value === roleFilter)?.label || "";
 
   return (
     <div className={styles.tableWrap}>
@@ -345,11 +560,14 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
           style={{ width: "100%", padding: "6px 10px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg2)", color: "var(--text)", fontSize: 13, outline: "none", boxSizing: "border-box" }}
         />
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4, flexWrap: "wrap", gap: 4 }}>
-          {searchText && (
-            <div style={{ fontSize: 11, color: "var(--text2)" }}>
-              Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
-            </div>
-          )}
+          <div style={{ fontSize: 11, color: "var(--text2)" }}>
+            {roleFilter !== "all"
+              ? <><b style={{ color: "var(--primary,#3b82f6)" }}>{filterLabel}</b>: {filtered.length} / {members.length} thành viên</>
+              : searchText
+                ? <>Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên</>
+                : null
+            }
+          </div>
           {sentCount > 0 && (
             <div style={{ fontSize: 11, color: "#10b981" }}>
               📬 <b>{sentCount}</b> người đã được nhắn tin
@@ -385,41 +603,49 @@ function MemberTable({ members, selectedMembers, onToggle, onToggleAll, onSelect
           </tr>
         </thead>
         <tbody>
-          {filtered.map((m, idx) => {
-            const sel        = selectedMembers.includes(m.userId);
-            const isSent     = sentUserIds?.has(m.userId);
-            const sentDetail = sentDetails?.[m.userId] || null;
-            return (
-              <tr
-                key={m.userId || m.stt}
-                className={`${sel ? styles.rowSelected : ""} ${(m.statusObj || isSent) ? styles.rowDone : ""}`}
-                onClick={(e) => handleRowClick(m.userId, idx, e)}
-                style={{ userSelect: "none" }}
-              >
-                <td onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" checked={sel} onChange={() => {
-                    onToggle(m.userId);
-                    lastClickedIndexRef.current = idx;
-                  }} />
-                </td>
-                <td className={styles.mono}>{m.stt}</td>
-                <td>
-                  {m.avatar
-                    ? <img src={m.avatar} alt="" className={styles.memberAvatar} referrerPolicy="no-referrer" onError={(e) => { e.target.style.display = "none"; }} />
-                    : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
-                  }
-                </td>
-                <td className={styles.memberName}>{m.name}</td>
-                <td className={styles.mono}>{m.gender}</td>
-                <td className={styles.mono}>{m.dob || "—"}</td>
-                <td className={styles.mono}>{m.phone || "—"}</td>
-                <td>{roleLabel(m.role)}</td>
-                <td className={styles.statusCell}>
-                  <StatusCell statusObj={m.statusObj} isSent={isSent} sentDetail={sentDetail} />
-                </td>
-              </tr>
-            );
-          })}
+          {filtered.length === 0 ? (
+            <tr>
+              <td colSpan={9} style={{ textAlign: "center", padding: "24px 0", color: "var(--text2)", fontSize: 13 }}>
+                Không có thành viên nào khớp với bộ lọc
+              </td>
+            </tr>
+          ) : (
+            filtered.map((m, idx) => {
+              const sel        = selectedMembers.includes(m.userId);
+              const isSent     = sentUserIds?.has(m.userId);
+              const sentDetail = sentDetails?.[m.userId] || null;
+              return (
+                <tr
+                  key={m.userId || m.stt}
+                  className={`${sel ? styles.rowSelected : ""} ${(m.statusObj || isSent) ? styles.rowDone : ""}`}
+                  onClick={(e) => handleRowClick(m.userId, idx, e)}
+                  style={{ userSelect: "none" }}
+                >
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" checked={sel} onChange={() => {
+                      onToggle(m.userId);
+                      lastClickedIndexRef.current = idx;
+                    }} />
+                  </td>
+                  <td className={styles.mono}>{m.stt}</td>
+                  <td>
+                    {m.avatar
+                      ? <img src={m.avatar} alt="" className={styles.memberAvatar} referrerPolicy="no-referrer" onError={(e) => { e.target.style.display = "none"; }} />
+                      : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
+                    }
+                  </td>
+                  <td className={styles.memberName}>{m.name}</td>
+                  <td className={styles.mono}>{m.gender}</td>
+                  <td className={styles.mono}>{m.dob || "—"}</td>
+                  <td className={styles.mono}>{m.phone || "—"}</td>
+                  <td>{roleLabel(m.role)}</td>
+                  <td className={styles.statusCell}>
+                    <StatusCell statusObj={m.statusObj} isSent={isSent} sentDetail={sentDetail} />
+                  </td>
+                </tr>
+              );
+            })
+          )}
         </tbody>
       </table>
     </div>

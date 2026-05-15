@@ -24,9 +24,9 @@ const AUTH_KEYWORDS = [
 ];
 
 const ACTION_LABEL = {
-  addFriend:   "🤝 Kết bạn",
+  addFriend:   "➕ Kết bạn",
   sendMessage: "💬 Nhắn tin",
-  sendImage:   "🖼 Gửi ảnh",
+  sendImage:   "📩 Gửi ảnh",
 };
 
 // ── Helper: groupLink → Firestore-safe key ────────────────────────────────────
@@ -116,6 +116,23 @@ function handleActionResult(result, store) {
   }
 }
 
+// ── localStorage helpers ──────────────────────────────────────────────────────
+function loadGroupLinks() {
+  try {
+    const saved = localStorage.getItem("groupLinks");
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveGroupLinks(links) {
+  try {
+    localStorage.setItem("groupLinks", JSON.stringify(links));
+  } catch {}
+}
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const useStore = create((set, get) => {
 
   socket.on("account:added",   () => get().fetchAccounts());
@@ -201,6 +218,9 @@ export const useStore = create((set, get) => {
     }, 500);
   });
 
+  // ── Đọc groupLinks từ localStorage khi khởi tạo store ────────────────────
+  const _initLinks = loadGroupLinks();
+
   return {
 
     toasts: [],
@@ -216,7 +236,6 @@ export const useStore = create((set, get) => {
 
     // ── Sent tracking ─────────────────────────────────────────────────────────
     sentUserIds: new Set(),
-    // Chi tiết badges cho từng userId đã gửi (để hiển thị khi quét lại)
     sentDetails: {},
 
     addSentUserIds: (ids) => {
@@ -327,46 +346,112 @@ export const useStore = create((set, get) => {
       }));
     },
 
-    groupLink:       "",
+    // ── Group links (persist localStorage) ───────────────────────────────────
+    groupLink:  _initLinks[0] || "",
+    groupLinks: _initLinks,
+
+    setGroupLink: (v) => set({ groupLink: v }),
+
+    setGroupLinks: (links) => {
+      saveGroupLinks(links);                      // ← lưu vào localStorage
+      set({ groupLinks: links, groupLink: links[0] || "" });
+    },
+    // ─────────────────────────────────────────────────────────────────────────
+
     members:         [],
     selectedMembers: [],
     loadingMembers:  false,
 
-    setGroupLink: (v) => set({ groupLink: v }),
+    fetchMembers: async (links) => {
+      const { selectedAccountIds, groupLink, groupLinks: storedLinks, _currentUid } = get();
 
-    fetchMembers: async () => {
-      const { selectedAccountIds, groupLink, _currentUid } = get();
+      const allLinks = (links && links.length > 0)
+        ? links
+        : (storedLinks && storedLinks.length > 0)
+          ? storedLinks
+          : (groupLink ? [groupLink] : []);
+
       if (!selectedAccountIds.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn tài khoản trước!" });
         return;
       }
-      if (!groupLink) {
+      if (!allLinks.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng nhập link nhóm!" });
         return;
       }
-      set({ loadingMembers: true, members: [], selectedMembers: [], sentUserIds: new Set(), sentDetails: {} });
-      try {
-        const { data } = await axios.post(`${API}/groups/members`, {
-          accountId: selectedAccountIds[0],
-          groupLink,
-        });
-        if (data.success) {
-          set({ members: data.members });
-          get().addToast({ type: "success", message: `✅ Quét được ${data.members.length} thành viên` });
 
-          // ✅ Load sentLog từ Firestore — có cả chi tiết badges
-          const { ids: sentSet, details: sentDetails } = await loadSentFromFirestore(_currentUid, groupLink);
-          if (sentSet.size > 0) {
-            set({ sentUserIds: sentSet, sentDetails });
+      set({
+        loadingMembers: true,
+        members:        [],
+        selectedMembers:[],
+        sentUserIds:    new Set(),
+        sentDetails:    {},
+      });
+
+      try {
+        let allMembers = [];
+
+        for (const link of allLinks) {
+          try {
+            const { data } = await axios.post(`${API}/groups/members`, {
+              accountId: selectedAccountIds[0],
+              groupLink: link,
+            });
+            if (data.success) {
+              const membersWithSource = data.members.map(m => ({
+                ...m,
+                _groupLink: link,
+              }));
+              allMembers = [...allMembers, ...membersWithSource];
+              get().addToast({
+                type:    "info",
+                message: `✅ Nhóm ${link.split("/").pop()}: ${data.members.length} thành viên`,
+                duration: 3000,
+              });
+            } else {
+              get().addToast({
+                type:    "error",
+                message: `❌ Nhóm ${link.split("/").pop()}: ${data.error || "Quét thất bại"}`,
+              });
+            }
+          } catch (err) {
             get().addToast({
-              type:    "info",
-              message: `📬 ${sentSet.size} thành viên đã được nhắn tin trước đó`,
-              duration: 4000,
+              type:    "error",
+              message: `❌ Lỗi quét ${link.split("/").pop()}: ${err.message}`,
             });
           }
-        } else {
-          get().addToast({ type: "error", message: `❌ ${data.error || "Quét thành viên thất bại"}` });
         }
+
+        if (!allMembers.length) {
+          get().addToast({ type: "warning", message: "⚠️ Không quét được thành viên nào!" });
+          return;
+        }
+
+        const deduped    = [...new Map(allMembers.map(m => [m.userId, m])).values()];
+        const reindexed  = deduped.map((m, i) => ({ ...m, stt: i + 1 }));
+
+        set({ members: reindexed });
+        get().addToast({
+          type:    "success",
+          message: `✅ Tổng: ${reindexed.length} thành viên từ ${allLinks.length} nhóm`,
+        });
+
+        let mergedIds     = new Set();
+        let mergedDetails = {};
+        for (const link of allLinks) {
+          const { ids, details } = await loadSentFromFirestore(_currentUid, link);
+          ids.forEach(id => mergedIds.add(id));
+          mergedDetails = { ...mergedDetails, ...details };
+        }
+        if (mergedIds.size > 0) {
+          set({ sentUserIds: mergedIds, sentDetails: mergedDetails });
+          get().addToast({
+            type:    "info",
+            message: `📬 ${mergedIds.size} thành viên đã được nhắn tin trước đó`,
+            duration: 4000,
+          });
+        }
+
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Lỗi quét nhóm: ${err.message}` });
       } finally {

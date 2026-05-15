@@ -385,6 +385,119 @@ export class ZaloManager {
     return rawError;
   }
 
+  // ─────────────────────────────────────────────
+  // joinGroup — Tham gia nhóm qua link
+  // ─────────────────────────────────────────────
+  async joinGroup(accountId, link) {
+    const api = this.getApi(accountId);
+    const accInfo = this.getAccounts().find((a) => a.accountId === accountId);
+    const accName = accInfo?.name || accountId;
+
+    if (!api) {
+      return {
+        success:   false,
+        authError: true,
+        error:     `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+      };
+    }
+
+    try {
+      // Thử lấy thông tin nhóm trước để check đã là member chưa
+      let groupInfo = null;
+      try {
+        groupInfo = await api.getGroupLinkInfo({ link, memberPage: 1 });
+      } catch (_) {
+        // Bỏ qua — cứ thử join
+      }
+
+      // Nếu đã là thành viên
+      if (groupInfo?.isMember === true || groupInfo?.joined === true) {
+        console.log(`[joinGroup] ℹ️ accId=${accountId} đã là member của: ${link}`);
+        return {
+          success:       true,
+          alreadyMember: true,
+          message:       "Tài khoản đã là thành viên của nhóm này.",
+          groupName:     groupInfo?.name || "",
+          groupId:       groupInfo?.groupId || "",
+        };
+      }
+
+      console.log(`[joinGroup] 🔗 accId=${accountId} đang join: ${link}`);
+      const result = await api.joinGroupLink(link);
+      console.log(`[joinGroup] ✅ accId=${accountId} join thành công: ${link}`);
+
+      return {
+        success:       true,
+        alreadyMember: false,
+        message:       "Đã tham gia nhóm thành công.",
+        raw:           result,
+      };
+    } catch (err) {
+      const msg = err?.message || String(err) || "";
+      const low = msg.toLowerCase();
+
+      console.error(`[joinGroup] ❌ accId=${accountId} link=${link} error:`, msg);
+
+      // Đã là thành viên (Zalo trả lỗi)
+      if (
+        low.includes("already") || low.includes("member") ||
+        low.includes("đã là") || low.includes("joined") ||
+        low.includes("tham gia")
+      ) {
+        return {
+          success:       true,
+          alreadyMember: true,
+          message:       "Tài khoản đã là thành viên của nhóm này.",
+        };
+      }
+
+      // Link hết hạn / không tồn tại
+      if (
+        low.includes("not found") || low.includes("invalid") ||
+        low.includes("expired") || low.includes("404") ||
+        low.includes("không tồn tại") || low.includes("hết hạn") ||
+        low.includes("invalid link")
+      ) {
+        return {
+          success: false,
+          error:   "Link nhóm không hợp lệ hoặc đã hết hạn.",
+        };
+      }
+
+      // Nhóm đầy / bị hạn chế / bị chặn
+      if (
+        low.includes("full") || low.includes("limit") ||
+        low.includes("restricted") || low.includes("block") ||
+        low.includes("banned") || low.includes("spam") ||
+        low.includes("429")
+      ) {
+        return {
+          success: false,
+          error:   "Nhóm đã đầy hoặc tài khoản bị hạn chế tham gia nhóm.",
+        };
+      }
+
+      // Lỗi auth / session
+      if (
+        low.includes("login") || low.includes("session") ||
+        low.includes("token") || low.includes("unauthorized") ||
+        low.includes("unauthenticated") || low.includes("403") ||
+        low.includes("cookie") || low.includes("hết phiên")
+      ) {
+        return {
+          success:   false,
+          authError: true,
+          error:     `Tài khoản "${accName}" hết phiên đăng nhập. Vui lòng đăng nhập lại.`,
+        };
+      }
+
+      return {
+        success: false,
+        error:   msg || "Lỗi không xác định khi tham gia nhóm.",
+      };
+    }
+  }
+
   async runBatchAction({
     accountIds, members,
     doAddFriend = false, doSendMessage = false, doSendImage = false,
