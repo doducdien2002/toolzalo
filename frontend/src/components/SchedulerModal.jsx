@@ -222,7 +222,6 @@ export function SchedulerModal({ onClose }) {
                   const st = STATUS[job.status] || STATUS.active;
                   const jobAccs = getJobAccounts(job);
                   const isOpen = expandedJob === job.id;
-                  const totalDone = jobAccs.filter(a => a.done).length;
                   const overallOffset = jobAccs.reduce((s, a) => s + (a.memberOffset || 0), 0);
                   const overallTotal = jobAccs.reduce((s, a) => s + (a.members?.length || 0), 0);
                   const overallPct = overallTotal > 0 ? Math.round((overallOffset / overallTotal) * 100) : 0;
