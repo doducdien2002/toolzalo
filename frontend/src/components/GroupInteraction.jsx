@@ -92,7 +92,12 @@ function useCountdown(running, delayMin, delayMax) {
   return countdown;
 }
 
-// ── Multi-link input component ──
+// ── Helper: phân loại input là link hay groupId ──
+function isGroupLink(val) {
+  return val.includes("zalo.me") || val.startsWith("http");
+}
+
+// ── Multi-link/ID input component ──
 function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selectedAccountIds }) {
   const [expanded, setExpanded] = useState(false);
   const textareaRef = useRef(null);
@@ -108,14 +113,21 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
 
   const linkCount = groupLinks.filter(Boolean).length;
 
+  // Hiển thị badge phân loại cho từng entry
+  const renderEntryBadge = (val) => {
+    if (isGroupLink(val)) return "🔗";
+    if (/^\d{10,}$/.test(val)) return "🆔";
+    return "❓";
+  };
+
   if (!expanded) {
     return (
       <div className={styles.groupInput} style={{ flexWrap: "wrap", gap: 6 }}>
-        <span className={styles.inputLabel}>Link nhóm</span>
+        <span className={styles.inputLabel}>Link / ID nhóm</span>
         <div style={{ flex: 1, position: "relative", minWidth: 180 }}>
           <input
             className={styles.linkInput}
-            placeholder="https://zalo.me/g/xxxxxx"
+            placeholder="https://zalo.me/g/xxxxxx hoặc Group ID"
             value={groupLinks[0] || ""}
             onChange={(e) => {
               const newLinks = [...groupLinks];
@@ -133,7 +145,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
                 cursor: "pointer", userSelect: "none",
               }}
               onClick={() => setExpanded(true)}
-              title="Xem tất cả link"
+              title="Xem tất cả"
             >
               +{linkCount - 1}
             </span>
@@ -142,10 +154,10 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => setExpanded(true)}
-          title="Thêm nhiều link"
+          title="Thêm nhiều link/ID"
           style={{ whiteSpace: "nowrap", fontSize: 12 }}
         >
-          ➕ Nhiều link
+          ➕ Nhiều nhóm
         </button>
         <button
           className="btn btn-primary btn-sm"
@@ -162,9 +174,9 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>Link nhóm</span>
+        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>Link / ID nhóm</span>
         <span style={{ fontSize: 12, color: "var(--text2)" }}>
-          Mỗi link một dòng — đã có <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> link
+          Mỗi dòng một link hoặc Group ID — đã có <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> nhóm
         </span>
         <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => setExpanded(false)}>
           ✕ Thu gọn
@@ -173,7 +185,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
       <textarea
         ref={textareaRef}
         className={styles.linkInput}
-        placeholder={"https://zalo.me/g/xxxxxx\nhttps://zalo.me/g/yyyyyy\nhttps://zalo.me/g/zzzzzz"}
+        placeholder={"https://zalo.me/g/xxxxxx\n892075604681650409\nhttps://zalo.me/g/yyyyyy"}
         value={raw}
         onChange={handleTextareaChange}
         rows={4}
@@ -185,14 +197,15 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         {linkCount > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4, flex: 1 }}>
-            {groupLinks.filter(Boolean).map((lnk, i) => (
+            {groupLinks.filter(Boolean).map((val, i) => (
               <span key={i} style={{
                 background: "var(--bg2)", border: "1px solid var(--border)",
                 borderRadius: 6, padding: "2px 8px", fontSize: 11,
-                display: "flex", alignItems: "center", gap: 4, maxWidth: 220,
+                display: "flex", alignItems: "center", gap: 4, maxWidth: 240,
               }}>
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  🔗 {lnk.replace("https://zalo.me/g/", "")}
+                  {renderEntryBadge(val)}{" "}
+                  {isGroupLink(val) ? val.replace("https://zalo.me/g/", "") : val}
                 </span>
                 <span
                   style={{ cursor: "pointer", color: "#ef4444", fontWeight: 700, flexShrink: 0 }}
@@ -500,7 +513,7 @@ function MemberTable({
     <div className={styles.loadingWrap}><div className={styles.spinner} /><span>Đang quét thành viên nhóm...</span></div>
   );
   if (!members.length) return (
-    <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div></div>
+    <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link hoặc Group ID rồi nhấn "Quét" để bắt đầu</div></div>
   );
 
   const afterRole = filterByRole(members, roleFilter, sentUserIds);
@@ -535,7 +548,7 @@ function MemberTable({
     if (e.shiftKey && lastClickedIndexRef.current !== null) {
       const from = Math.min(lastClickedIndexRef.current, index);
       const to   = Math.max(lastClickedIndexRef.current, index);
-      const rangeIds    = filtered.slice(from, to + 1).map(m => m.userId);
+      const rangeIds     = filtered.slice(from, to + 1).map(m => m.userId);
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
       rangeIds.forEach(id => {
         const isSel = selectedMembers.includes(id);
@@ -890,257 +903,139 @@ function LogPanel({ logs }) {
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
-   Toast + ToastContainer  —  đẹp, có hiệu ứng, tối đa 5 toast
+   Toast + ToastContainer
 ══════════════════════════════════════════════════════════════════════════════ */
 
-const TOAST_CFG = {
+const TOAST_CONFIG = {
   success: {
-    bg:       "linear-gradient(135deg,#0a1f12 0%,#0d2518 100%)",
-    border:   "#1f5c34",
-    glow:     "rgba(34,197,94,0.12)",
-    iconBg:   "linear-gradient(135deg,#166534,#15803d)",
-    iconClr:  "#86efac",
-    titleClr: "#bbf7d0",
-    bar:      "linear-gradient(90deg,#16a34a,#4ade80)",
-    icon:     "✓",
-    dot:      "#22c55e",
+    bg:      "#0e1f14",
+    border:  "#1a4026",
+    iconBg:  "#1a4026",
+    iconClr: "#4ade80",
+    titleClr:"#86efac",
+    bar:     "#22c55e",
+    icon:    "✓",
   },
   error: {
-    bg:       "linear-gradient(135deg,#1f0a0a 0%,#250d0d 100%)",
-    border:   "#7f1d1d",
-    glow:     "rgba(239,68,68,0.12)",
-    iconBg:   "linear-gradient(135deg,#7f1d1d,#991b1b)",
-    iconClr:  "#fca5a5",
-    titleClr: "#fecaca",
-    bar:      "linear-gradient(90deg,#dc2626,#f87171)",
-    icon:     "✕",
-    dot:      "#ef4444",
+    bg:      "#1f0e0e",
+    border:  "#401a1a",
+    iconBg:  "#401a1a",
+    iconClr: "#f87171",
+    titleClr:"#fca5a5",
+    bar:     "#ef4444",
+    icon:    "✕",
   },
   warning: {
-    bg:       "linear-gradient(135deg,#1c1505 0%,#231a06 100%)",
-    border:   "#713f12",
-    glow:     "rgba(234,179,8,0.12)",
-    iconBg:   "linear-gradient(135deg,#713f12,#92400e)",
-    iconClr:  "#fcd34d",
-    titleClr: "#fef08a",
-    bar:      "linear-gradient(90deg,#d97706,#fbbf24)",
-    icon:     "!",
-    dot:      "#f59e0b",
+    bg:      "#1e180a",
+    border:  "#3d2f0a",
+    iconBg:  "#3d2f0a",
+    iconClr: "#fbbf24",
+    titleClr:"#fcd34d",
+    bar:     "#f59e0b",
+    icon:    "⚠",
   },
   info: {
-    bg:       "linear-gradient(135deg,#050f1f 0%,#071428 100%)",
-    border:   "#1e3a5f",
-    glow:     "rgba(59,130,246,0.12)",
-    iconBg:   "linear-gradient(135deg,#1e3a5f,#1d4ed8)",
-    iconClr:  "#93c5fd",
-    titleClr: "#bfdbfe",
-    bar:      "linear-gradient(90deg,#2563eb,#60a5fa)",
-    icon:     "i",
-    dot:      "#3b82f6",
+    bg:      "#0d1829",
+    border:  "#1a3060",
+    iconBg:  "#1a3060",
+    iconClr: "#60a5fa",
+    titleClr:"#93c5fd",
+    bar:     "#3b82f6",
+    icon:    "i",
   },
 };
 
-// Singleton style injection — chỉ inject 1 lần
-let _stylesInjected = false;
-function injectToastStyles() {
-  if (_stylesInjected) return;
-  _stylesInjected = true;
-  const el = document.createElement("style");
-  el.textContent = `
-    @keyframes _toastIn {
-      0%   { opacity:0; transform:translateX(28px) scale(0.92); }
-      60%  { opacity:1; transform:translateX(-4px) scale(1.01); }
-      100% { opacity:1; transform:translateX(0)    scale(1);    }
-    }
-    @keyframes _toastOut {
-      0%   { opacity:1; transform:translateX(0)    scale(1);    max-height:120px; margin-bottom:7px; }
-      40%  { opacity:0; transform:translateX(24px) scale(0.93); }
-      100% { opacity:0; transform:translateX(32px) scale(0.88); max-height:0;   margin-bottom:0;  }
-    }
-    @keyframes _barShrink {
-      from { width:100%; }
-      to   { width:0%;   }
-    }
-    @keyframes _dotPulse {
-      0%,100% { box-shadow:0 0 0 0 var(--_dot-clr,#3b82f6); }
-      50%     { box-shadow:0 0 0 5px transparent; }
-    }
-    ._toast-enter  { animation: _toastIn  0.38s cubic-bezier(.16,1,.3,1) both; }
-    ._toast-exit   { animation: _toastOut 0.28s cubic-bezier(.4,0,1,1)   both; }
-  `;
-  document.head.appendChild(el);
-}
-
 function Toast({ toast, onClose }) {
-  const [exiting, setExiting] = useState(false);
-  const duration = toast.duration ?? 4000;
-  const cfg      = TOAST_CFG[toast.type] || TOAST_CFG.info;
+  const duration = toast.duration || 4000;
 
-  // Auto-dismiss
-// Auto-dismiss
-useEffect(() => {
-  const t = setTimeout(() => {
-    setExiting(true);
-    setTimeout(onClose, 260);
-  }, duration);
-  return () => clearTimeout(t);
-}, [duration, onClose]);
-  const handleClose = () => {
-    if (exiting) return;
-    setExiting(true);
-    setTimeout(onClose, 260); // wait for exit anim
-  };
+  useEffect(() => {
+    const t = setTimeout(onClose, duration);
+    return () => clearTimeout(t);
+  }, [onClose, duration]);
+
+  const cfg = TOAST_CONFIG[toast.type] || TOAST_CONFIG.info;
 
   const parts   = (toast.message || "").split("\n");
   const title   = parts[0];
-  const subtext = parts.slice(1).join("\n").trim();
+  const subtext = parts.slice(1).join(" ").trim();
 
   return (
     <div
-      className={exiting ? "_toast-exit" : "_toast-enter"}
-      onClick={handleClose}
+      onClick={onClose}
       style={{
         position:     "relative",
         display:      "flex",
         alignItems:   "flex-start",
         gap:          10,
-        padding:      "10px 14px 13px 11px",
-        borderRadius: 11,
+        padding:      "9px 13px 11px 11px",
+        borderRadius: 9,
         background:   cfg.bg,
-        border:       `1px solid ${cfg.border}`,
-        boxShadow:    `0 0 0 1px ${cfg.glow}, 0 8px 24px rgba(0,0,0,0.4), 0 2px 8px rgba(0,0,0,0.3)`,
-        minWidth:     230,
-        maxWidth:     310,
+        border:       `0.5px solid ${cfg.border}`,
+        minWidth:     220,
+        maxWidth:     300,
         cursor:       "pointer",
         userSelect:   "none",
         overflow:     "hidden",
-        backdropFilter: "blur(12px)",
+        animation:    "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
       }}
     >
-      {/* Icon */}
       <div style={{
-        width:        26, height: 26, borderRadius: "50%",
-        background:   cfg.iconBg,
-        color:        cfg.iconClr,
-        display:      "flex", alignItems: "center", justifyContent: "center",
-        fontSize:     12, fontWeight: 800, flexShrink: 0, marginTop: 1,
-        boxShadow:    `0 0 10px ${cfg.glow}`,
+        width: 22, height: 22, borderRadius: "50%",
+        background: cfg.iconBg, color: cfg.iconClr,
+        display: "flex", alignItems: "center", justifyContent: "center",
+        fontSize: 11, fontWeight: 700, flexShrink: 0, marginTop: 1,
       }}>
         {cfg.icon}
       </div>
 
-      {/* Text */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{
-          fontSize: 13, fontWeight: 600,
-          color: cfg.titleClr, lineHeight: 1.4,
-          wordBreak: "break-word",
-        }}>
+        <div style={{ fontSize: 12.5, fontWeight: 500, color: cfg.titleClr, lineHeight: 1.35, wordBreak: "break-word" }}>
           {title}
         </div>
         {subtext && (
-          <div style={{
-            fontSize: 11.5,
-            color: "rgba(255,255,255,0.42)",
-            marginTop: 3, lineHeight: 1.45,
-            wordBreak: "break-word",
-            whiteSpace: "pre-line",
-          }}>
+          <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.38)", marginTop: 2, lineHeight: 1.3, wordBreak: "break-word" }}>
             {subtext}
           </div>
         )}
       </div>
 
-      {/* Close X */}
-      <div style={{
-        fontSize: 11, color: "rgba(255,255,255,0.18)",
-        flexShrink: 0, marginTop: 3, lineHeight: 1,
-        transition: "color 0.15s",
-      }}>✕</div>
+      <div style={{ fontSize: 12, color: "rgba(255,255,255,0.2)", flexShrink: 0, marginTop: 2, lineHeight: 1 }}>✕</div>
 
-      {/* Progress bar */}
       <div style={{
-        position: "absolute", bottom: 0, left: 0, right: 0,
-        height: 2.5, overflow: "hidden",
-        borderRadius: "0 0 11px 11px",
-      }}>
-        <div style={{
-          height: "100%",
-          background: cfg.bar,
-          animation: `_barShrink ${duration}ms linear forwards`,
-          transformOrigin: "left",
-        }} />
-      </div>
-
-      {/* Left accent line */}
-      <div style={{
-        position:     "absolute",
-        left:         0, top: 8, bottom: 8,
-        width:        3,
-        borderRadius: "0 3px 3px 0",
-        background:   cfg.bar,
-        opacity:      0.8,
+        position: "absolute", bottom: 0, left: 0, height: 2,
+        background: cfg.bar, borderRadius: "0 0 9px 9px",
+        animation: `toastProgress ${duration}ms linear forwards`,
       }} />
     </div>
   );
 }
 
 export function ToastContainer() {
-  const { toasts, removeToast, clearAllToasts } = useStore();
-
-  useEffect(() => { injectToastStyles(); }, []);
-
-  const MAX_VISIBLE = 5;
-  const hidden  = Math.max(0, toasts.length - MAX_VISIBLE);
-  const visible = toasts.slice(-MAX_VISIBLE);
+  const { toasts, removeToast } = useStore();
 
   return (
-    <div style={{
-      position:      "fixed",
-      bottom:        72,
-      right:         16,
-      zIndex:        9998,
-      display:       "flex",
-      flexDirection: "column",
-      alignItems:    "flex-end",
-      gap:           7,
-      pointerEvents: "none",
-    }}>
-      {/* "Xóa tất cả" khi có toast bị ẩn */}
-      {hidden > 0 && (
-        <div
-          style={{
-            pointerEvents:  "auto",
-            background:     "rgba(15,18,30,0.92)",
-            border:         "1px solid rgba(255,255,255,0.08)",
-            backdropFilter: "blur(10px)",
-            color:          "rgba(255,255,255,0.55)",
-            borderRadius:   8,
-            padding:        "5px 13px",
-            fontSize:       12,
-            cursor:         "pointer",
-            display:        "flex",
-            alignItems:     "center",
-            gap:            7,
-            transition:     "all 0.15s",
-            animation:      "_toastIn 0.25s ease both",
-          }}
-          onClick={clearAllToasts}
-        >
-          <span style={{
-            background: "#3b82f6", color: "#fff",
-            borderRadius: 10, padding: "1px 7px",
-            fontSize: 11, fontWeight: 700,
-          }}>+{hidden}</span>
-          thông báo khác —&nbsp;<b style={{ color: "#ef4444" }}>Xóa tất cả</b>
-        </div>
-      )}
-
-      {visible.map((t) => (
-        <div key={t.id} style={{ pointerEvents: "auto" }}>
-          <Toast toast={t} onClose={() => removeToast(t.id)} />
-        </div>
-      ))}
-    </div>
+    <>
+      <style>{`
+        @keyframes toastSlideIn {
+          from { opacity: 0; transform: translateX(16px) scale(0.97); }
+          to   { opacity: 1; transform: translateX(0)    scale(1);    }
+        }
+        @keyframes toastProgress {
+          from { width: 100%; }
+          to   { width: 0%;   }
+        }
+      `}</style>
+      <div style={{
+        position: "fixed", bottom: 72, right: 16, zIndex: 9998,
+        display: "flex", flexDirection: "column", alignItems: "flex-end",
+        gap: 7, pointerEvents: "none",
+      }}>
+        {toasts.map((t) => (
+          <div key={t.id} style={{ pointerEvents: "auto" }}>
+            <Toast toast={t} onClose={() => removeToast(t.id)} />
+          </div>
+        ))}
+      </div>
+    </>
   );
 }

@@ -7,23 +7,37 @@ const API = `${import.meta.env?.VITE_BACKEND_URL || "https://toolzalo.onrender.c
 const sleep  = (ms)       => new Promise((r) => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
+function normalizeLink(raw) {
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.startsWith("https://zalo.me/g/")) return s;
+  if (s.startsWith("http://zalo.me/g/"))  return s.replace("http://", "https://");
+  if (s.startsWith("zalo.me/g/"))         return `https://${s}`;
+  if (/^[a-zA-Z0-9]+$/.test(s))           return `https://zalo.me/g/${s}`;
+  return null;
+}
+
 function parseLinks(raw) {
   return raw
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && (l.startsWith("http") || l.startsWith("zalo")));
+    .filter(Boolean)
+    .map(normalizeLink)
+    .filter(Boolean);
 }
 
 function StatusBadge({ status }) {
   const map = {
-    pending: { bg: "#e2e8f0", color: "#64748b", label: "Chờ" },
-    loading: { bg: "#dbeafe", color: "#1d4ed8", label: "⏳ Đang vào..." },
-    success: { bg: "#dcfce7", color: "#15803d", label: "✓ Thành công" },
-    exists:  { bg: "#d1fae5", color: "#047857", label: "✓ Đã trong nhóm" },
-    error:   { bg: "#fee2e2", color: "#dc2626", label: "✗ Thất bại" },
+    pending: { bg: "#f1f5f9", color: "#64748b",  label: "Chờ" },
+    loading: { bg: "#dbeafe", color: "#1d4ed8",  label: "⏳ Đang vào..." },
+    success: { bg: "#dcfce7", color: "#15803d",  label: "✓ Thành công" },
+    exists:  { bg: "#d1fae5", color: "#047857",  label: "✓ Đã trong nhóm" },
+    error:   { bg: "#fee2e2", color: "#dc2626",  label: "✗ Thất bại" },
+    auth:    { bg: "#fef3c7", color: "#92400e",  label: "🔐 Cần đăng nhập" },
+    rate:    { bg: "#fce7f3", color: "#9d174d",  label: "🚫 Bị giới hạn" },
+    pending_approval: { bg: "#fef9c3", color: "#854d0e",  label: "⏳ Chờ duyệt" },
   };
-  const s = map[status];
-  if (!s) return null;
+  const s = map[status] || map.pending;
   return (
     <span style={{
       display: "inline-block", padding: "2px 10px", borderRadius: 12,
@@ -38,7 +52,8 @@ function StatusBadge({ status }) {
 function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, setDelayMax, mode, setMode, disabled }) {
   const [raw, setRaw] = useState("");
   if (!open) return null;
-  const count = parseLinks(raw).length;
+  const links = parseLinks(raw);
+  const count = links.length;
 
   const handleSave = () => { onSave(raw); setRaw(""); onClose(); };
 
@@ -49,8 +64,9 @@ function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, s
     }}>
       <div style={{
         background: "var(--bg)", border: "1px solid var(--border)", borderRadius: 12,
-        width: 520, maxWidth: "95vw", boxShadow: "0 20px 60px rgba(0,0,0,0.25)",
+        width: 540, maxWidth: "95vw", boxShadow: "0 20px 60px rgba(0,0,0,0.25)",
       }}>
+        {/* Header */}
         <div style={{
           padding: "13px 18px", borderBottom: "1px solid var(--border)",
           display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -60,6 +76,7 @@ function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, s
         </div>
 
         <div style={{ padding: 18, display: "flex", flexDirection: "column", gap: 16 }}>
+          {/* Mode */}
           <div>
             <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text2)", marginBottom: 8 }}>Chế độ tham gia</div>
             <div style={{ display: "flex", gap: 8 }}>
@@ -81,14 +98,17 @@ function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, s
             </div>
           </div>
 
+          {/* Links */}
           <div>
             <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text2)", marginBottom: 4 }}>
-              Link nhóm {count > 0 && <span style={{ color: "#2563eb", fontWeight: 400 }}>({count} link)</span>}
+              Link nhóm {count > 0 && <span style={{ color: "#2563eb", fontWeight: 400 }}>({count} link hợp lệ)</span>}
             </div>
-            <div style={{ fontSize: 11, color: "var(--text3)", marginBottom: 6 }}>Mỗi dòng một link. VD: https://zalo.me/g/abcxxx</div>
+            <div style={{ fontSize: 11, color: "var(--text3)", marginBottom: 6 }}>
+              Mỗi dòng một link. VD: https://zalo.me/g/abcxxx hoặc chỉ code: abcxxx
+            </div>
             <textarea
               rows={8} value={raw} onChange={(e) => setRaw(e.target.value)}
-              placeholder={"https://zalo.me/g/abcxxx\nhttps://zalo.me/g/defyyy"}
+              placeholder={"https://zalo.me/g/abcxxx\nhttps://zalo.me/g/defyyy\nabcxxx"}
               style={{
                 width: "100%", padding: "8px 10px", borderRadius: 7,
                 border: "1px solid var(--border)", background: "var(--bg2)",
@@ -98,6 +118,7 @@ function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, s
             />
           </div>
 
+          {/* Delay */}
           <div>
             <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text2)", marginBottom: 8 }}>Delay ngẫu nhiên (giây)</div>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -111,6 +132,7 @@ function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, s
           </div>
         </div>
 
+        {/* Footer */}
         <div style={{
           padding: "12px 18px", borderTop: "1px solid var(--border)",
           display: "flex", justifyContent: "flex-end", gap: 8,
@@ -121,7 +143,7 @@ function ConfigModal({ open, onClose, onSave, delayMin, delayMax, setDelayMin, s
           }}>Hủy</button>
           <button onClick={handleSave} disabled={count === 0} style={{
             padding: "7px 16px", borderRadius: 7, border: "none",
-            background: count > 0 ? "#2563eb" : "var(--bg2)",
+            background: count > 0 ? "#2563eb" : "#e2e8f0",
             color: count > 0 ? "#fff" : "var(--text3)",
             fontSize: 13, fontWeight: 600, cursor: count > 0 ? "pointer" : "not-allowed",
           }}>
@@ -141,11 +163,69 @@ const numInputStyle = {
 };
 
 const TH = {
-  padding: "9px 12px", textAlign: "left", fontWeight: 500,
-  color: "var(--text2)", fontSize: 12,
-  borderBottom: "1px solid var(--border)", background: "var(--bg2)", whiteSpace: "nowrap",
+  padding: "9px 12px", textAlign: "left", fontWeight: 600,
+  color: "#6b7280", fontSize: 11, textTransform: "uppercase",
+  letterSpacing: "0.06em",
+  borderBottom: "1px solid var(--border)", background: "var(--bg2)",
+  whiteSpace: "nowrap", position: "sticky", top: 0,
 };
 const TD = { padding: "8px 12px", fontSize: 13, color: "var(--text)", verticalAlign: "middle" };
+
+/* ── Hàm tạo nội dung chi tiết cho từng link ── */
+function buildDetailText(rows, link) {
+  const rel = rows.filter(r => r.link === link);
+  if (rel.length === 0) return "";
+
+  const loading   = rel.filter(r => r.status === "loading");
+  const success   = rel.filter(r => r.status === "success");
+  const exists    = rel.filter(r => r.status === "exists");
+  const pendingApproval = rel.filter(r => r.status === "pending_approval");
+  const authFail  = rel.filter(r => r.status === "auth");
+  const rateFail  = rel.filter(r => r.status === "rate");
+  const errFail   = rel.filter(r => r.status === "error");
+
+  if (loading.length > 0) return "Đang xử lý...";
+
+  const parts = [];
+
+  const okTotal = success.length + exists.length;
+  if (okTotal > 0) {
+    const names = [...success, ...exists].map(r => r.accName).join(", ");
+    parts.push({ text: `✓ Tham gia thành công: ${names}`, color: "#15803d" });
+  }
+
+  if (pendingApproval.length > 0) {
+    const names = pendingApproval.map(r => r.accName).join(", ");
+    parts.push({ text: `⏳ Chờ duyệt (nhóm bật duyệt thành viên): ${names}`, color: "#854d0e" });
+  }
+
+  if (authFail.length > 0) {
+    const names = authFail.map(r => r.accName).join(", ");
+    parts.push({ text: `🔐 Cần đăng nhập lại: ${names}`, color: "#92400e" });
+  }
+  if (rateFail.length > 0) {
+    const names = rateFail.map(r => r.accName).join(", ");
+    parts.push({ text: `🚫 Bị giới hạn tốc độ: ${names}`, color: "#9d174d" });
+  }
+  if (errFail.length > 0) {
+    // Phân loại lỗi link hỏng vs lỗi khác
+    const invalidLink = errFail.filter(r =>
+      /invalid|not found|không tồn tại|hết hạn|expired|không hợp lệ/i.test(r.message)
+    );
+    const otherErr = errFail.filter(r =>
+      !/invalid|not found|không tồn tại|hết hạn|expired|không hợp lệ/i.test(r.message)
+    );
+    if (invalidLink.length > 0) {
+      parts.push({ text: `🔗 Link hỏng / hết hạn`, color: "#dc2626" });
+    }
+    if (otherErr.length > 0) {
+      const names = otherErr.map(r => r.accName).join(", ");
+      parts.push({ text: `✗ Lỗi: ${names}`, color: "#dc2626" });
+    }
+  }
+
+  return parts;
+}
 
 /* ════════════════════════════════════════════════════
    MAIN COMPONENT
@@ -153,7 +233,6 @@ const TD = { padding: "8px 12px", fontSize: 13, color: "var(--text)", verticalAl
 export function JoinGroup({ socket }) {
   const accounts = useStore((s) => s.accounts);
 
-  /* ── Local account selection ── */
   const [selAccIds, setSelAccIds] = useState([]);
   const allAccSel    = accounts.length > 0 && selAccIds.length === accounts.length;
   const toggleAcc    = (id) => setSelAccIds((p) => p.includes(id) ? p.filter((x) => x !== id) : [...p, id]);
@@ -164,9 +243,8 @@ export function JoinGroup({ socket }) {
   const [delayMin,  setDelayMin]  = useState(3);
   const [delayMax,  setDelayMax]  = useState(8);
   const [running,   setRunning]   = useState(false);
-  const [taskRows,  setTaskRows]  = useState([]);
+  const [rows,      setRows]      = useState([]); // { accId, accName, link, status, message }
   const [modalOpen, setModalOpen] = useState(false);
-  const [selIdx,    setSelIdx]    = useState([]);
 
   const stopRef = useRef(false);
 
@@ -178,88 +256,145 @@ export function JoinGroup({ socket }) {
       ? `Chế độ 1-1 cần số link (${links.length}) = số tài khoản (${accList.length})`
       : null;
 
+  const totalTasks = mode === "all-to-one"
+    ? accList.length * links.length
+    : Math.min(accList.length, links.length);
+
   const canRun = !running && accList.length > 0 && links.length > 0 && !modeError;
 
-  const handleSaveLinks = (raw) => { setLinksRaw(raw); setTaskRows([]); setSelIdx([]); };
+  const handleSaveLinks = (raw) => { setLinksRaw(raw); setRows([]); };
 
-  /* ── Link checkbox helpers ── */
-  const allSel     = links.length > 0 && selIdx.length === links.length;
-  const toggleLink = (i) => setSelIdx((p) => p.includes(i) ? p.filter((x) => x !== i) : [...p, i]);
-  const toggleAll  = ()  => setSelIdx(allSel ? [] : links.map((_, i) => i));
-
-  /* ── Build tasks ── */
+  /* ── Build task list ── */
   function buildTasks() {
     if (mode === "all-to-one") {
       return accList.flatMap((acc) =>
-        links.map((link) => ({ accId: acc.accountId, accName: acc.name || acc.accountId, link, status: "pending", message: "" }))
+        links.map((link) => ({
+          accId:   acc.accountId,
+          accName: acc.name || acc.accountId,
+          link,
+          status:  "pending",
+          message: "",
+        }))
       );
     }
-    return accList.map((acc, i) => ({
-      accId: acc.accountId, accName: acc.name || acc.accountId,
-      link: links[i], status: "pending", message: "",
+    return accList.slice(0, links.length).map((acc, i) => ({
+      accId:   acc.accountId,
+      accName: acc.name || acc.accountId,
+      link:    links[i],
+      status:  "pending",
+      message: "",
     }));
   }
 
-  /* ── Run ── */
+  /* ── Chạy tuần tự từng task ── */
   async function handleRun() {
     if (!canRun) return;
     stopRef.current = false;
+
     const tasks = buildTasks();
-    setTaskRows(tasks.map((t) => ({ ...t })));
+    setRows(tasks.map(t => ({ ...t })));
     setRunning(true);
 
     for (let i = 0; i < tasks.length; i++) {
-      if (stopRef.current) break;
-      setTaskRows((prev) => prev.map((r, idx) => idx === i ? { ...r, status: "loading" } : r));
+      if (stopRef.current) {
+        setRows(prev => prev.map((r, idx) => idx >= i ? { ...r, status: "pending", message: "Đã dừng" } : r));
+        break;
+      }
+
+      setRows(prev => prev.map((r, idx) => idx === i ? { ...r, status: "loading", message: "Đang xử lý..." } : r));
+
       const task = tasks[i];
       try {
+        const controller = new AbortController();
+        const fetchTimeout = setTimeout(() => controller.abort(), 60000); // 60s timeout
         const res  = await fetch(`${API}/groups/join`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ accountId: task.accId, link: task.link }),
         });
+        clearTimeout(fetchTimeout);
         const data = await res.json();
-        let status = "error", message = data.error || "Thất bại";
-        if (data.success)           { status = "success"; message = data.message || "Đã tham gia nhóm"; }
-        else if (data.alreadyMember){ status = "exists";  message = "Đã là thành viên"; }
-        setTaskRows((prev) => prev.map((r, idx) => idx === i ? { ...r, status, message } : r));
+
+        let status = "error";
+        console.log("[JoinGroup] response:", JSON.stringify(data), "httpStatus:", res.status);
+        let message = data.error || data.message || "Thất bại";
+
+        const isInvalidLink = /invalid|not found|không tồn tại|hết hạn|expired|không hợp lệ|link.*hỏng|group.*not/i.test(message);
+
+        if (data.success && data.alreadyMember) {
+          status  = "exists";
+          message = "Đã là thành viên";
+        } else if (data.success && (data.pendingApproval || data.waitingApproval || /chờ duyệt|pending|duyệt|approval/i.test(data.message || ""))) {
+          status  = "pending_approval";
+          message = data.message || "Đã gửi yêu cầu, chờ admin duyệt";
+        } else if (data.success) {
+          status  = "success";
+          message = data.message || "Đã tham gia thành công";
+        } else if (data.authError) {
+          status  = "auth";
+          message = data.error || "Cần đăng nhập lại";
+        } else if (res.status === 429) {
+          status  = "rate";
+          message = data.error || "Bị giới hạn tốc độ";
+        } else if (!isInvalidLink) {
+          // Không phải link hỏng → khả năng cao là nhóm bật duyệt thành viên
+          status  = "pending_approval";
+          message = "Chờ duyệt";
+        }
+
+        setRows(prev => prev.map((r, idx) => idx === i ? { ...r, status, message } : r));
+
+        if (status === "rate") {
+          stopRef.current = true;
+          break;
+        }
+
       } catch (err) {
-        setTaskRows((prev) => prev.map((r, idx) => idx === i
-          ? { ...r, status: "error", message: err.message || "Lỗi kết nối" } : r));
+        setRows(prev => prev.map((r, idx) => idx === i
+          ? { ...r, status: "error", message: err.name === "AbortError" ? "Timeout (>60s)" : err.message || "Lỗi kết nối" } : r));
       }
-      if (!stopRef.current && i < tasks.length - 1) await sleep(random(delayMin, delayMax) * 1000);
+
+      if (!stopRef.current && i < tasks.length - 1) {
+        await sleep(random(delayMin, delayMax) * 1000);
+      }
     }
+
     setRunning(false);
   }
 
   const handleStop  = () => { stopRef.current = true; };
-  const handleClear = () => { setTaskRows([]); setLinksRaw(""); setSelIdx([]); };
+  const handleClear = () => { setRows([]); setLinksRaw(""); };
 
-  /* ── Aggregate per-link status ── */
-  function getLinkStatus(link) {
-    const rel = taskRows.filter((r) => r.link === link);
-    if (!rel.length) return "pending";
-    if (rel.some((r)  => r.status === "loading"))                           return "loading";
-    if (rel.every((r) => r.status === "success" || r.status === "exists"))  return "success";
-    if (rel.some((r)  => r.status === "error"))                             return "error";
-    return "pending";
-  }
+  // Thống kê
+  const doneCount    = rows.filter(r => r.status !== "pending" && r.status !== "loading").length;
+  const successCount = rows.filter(r => r.status === "success" || r.status === "exists").length;
+  const failCount    = rows.filter(r => r.status === "error" || r.status === "auth" || r.status === "rate").length;
+  const progressPct  = rows.length ? Math.round((doneCount / rows.length) * 100) : 0;
 
-  function getLinkMessage(link) {
-    const rel     = taskRows.filter((r) => r.link === link);
-    if (!rel.length) return "";
-    if (rel.some((r) => r.status === "loading")) return "Đang xử lý...";
-    const ok   = rel.filter((r) => r.status === "success" || r.status === "exists").length;
-    const fail = rel.filter((r) => r.status === "error").length;
-    const parts = [];
-    if (ok)   parts.push(`✓ ${ok} tài khoản`);
-    if (fail) parts.push(`✗ ${fail} thất bại`);
-    return parts.join("  ");
-  }
+  // Group rows theo link
+  const linkSummary = links.map(link => {
+    const rel = rows.filter(r => r.link === link);
+    const loadingCount   = rel.filter(r => r.status === "loading").length;
+    const okCount        = rel.filter(r => r.status === "success" || r.status === "exists").length;
+    const errorCount     = rel.filter(r => r.status === "error").length;
+    const failCnt        = rel.filter(r => r.status === "auth" || r.status === "rate").length;
+    const pendingCount   = rel.filter(r => r.status === "pending").length;
+    const approvalCount  = rel.filter(r => r.status === "pending_approval").length;
 
-  const doneCount    = taskRows.filter((r) => ["success", "exists", "error"].includes(r.status)).length;
-  const successCount = taskRows.filter((r) => r.status === "success" || r.status === "exists").length;
-  const failCount    = taskRows.filter((r) => r.status === "error").length;
-  const progressPct  = taskRows.length ? Math.round((doneCount / taskRows.length) * 100) : 0;
+    let aggStatus = "pending";
+    if (rel.length === 0 || pendingCount === rel.length) aggStatus = "pending";
+    else if (loadingCount > 0) aggStatus = "loading";
+    else if (errorCount > 0 && okCount === 0 && approvalCount === 0) aggStatus = "error";
+    else if (failCnt > 0 && okCount === 0) aggStatus = "error";
+    else if (approvalCount > 0 && okCount === 0) aggStatus = "pending_approval";
+    else if (okCount > 0) aggStatus = "success";
+    else aggStatus = "pending_approval";
+
+    const detail = buildDetailText(rows, link);
+
+    return { link, aggStatus, detail };
+  });
 
   return (
     <div className={styles.page}>
@@ -274,8 +409,15 @@ export function JoinGroup({ socket }) {
             <button className={styles.btnStop} onClick={handleStop}>⏹ Dừng</button>
           ) : (
             <button className={styles.btnStart} onClick={handleRun} disabled={!canRun}>
-              ▶ Chạy ({canRun ? (mode === "all-to-one" ? accList.length * links.length : links.length) : 0})
+              ▶ Chạy ({canRun ? totalTasks : 0} lượt)
             </button>
+          )}
+          {!running && rows.length > 0 && (
+            <button onClick={handleClear} style={{
+              padding: "7px 14px", borderRadius: 7, fontSize: 13,
+              border: "1px solid var(--border)", background: "var(--bg2)",
+              color: "var(--text2)", cursor: "pointer",
+            }}>🗑 Xóa kết quả</button>
           )}
         </div>
       </div>
@@ -295,71 +437,95 @@ export function JoinGroup({ socket }) {
               Danh sách tài khoản
               <span className={styles.selCount}>{selAccIds.length}/{accounts.length} đã chọn</span>
             </div>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th style={{ ...TH, width: 36 }}>
-                    <input
-                      type="checkbox"
-                      checked={allAccSel && accounts.length > 0}
-                      onChange={toggleAllAcc}
-                      disabled={running || accounts.length === 0}
-                    />
-                  </th>
-                  <th style={TH}>Tên</th>
-                  <th style={TH}>Số điện thoại</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accounts.length === 0 ? (
-                  <tr><td colSpan={3} className={styles.emptyCell}>
-                    <div className={styles.emptyIcon}>👤</div>
-                    <div>Chưa có tài khoản</div>
-                  </td></tr>
-                ) : accounts.map((a) => (
-                  <tr
-                    key={a.accountId}
-                    className={selAccIds.includes(a.accountId) ? styles.rowSel : ""}
-                    onClick={() => !running && toggleAcc(a.accountId)}
-                    style={{ cursor: running ? "default" : "pointer", borderBottom: "1px solid var(--border)" }}
-                  >
-                    <td style={{ ...TD, width: 36 }} onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={selAccIds.includes(a.accountId)}
-                        onChange={() => toggleAcc(a.accountId)}
-                        disabled={running}
+
+            <div style={{ overflowX: "auto", maxHeight: 220, overflowY: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr>
+                    <th style={{ ...TH, width: 36 }}>
+                      <input type="checkbox"
+                        checked={allAccSel && accounts.length > 0}
+                        onChange={toggleAllAcc}
+                        disabled={running || accounts.length === 0}
+                        style={{ accentColor: "#3b82f6" }}
                       />
-                    </td>
-                    <td style={TD}>
-                      <div className={styles.accCell}>
-                        {a.avatar
-                          ? <img src={a.avatar} alt="" className={styles.avatarSmall} />
-                          : <div className={styles.avatarPH}>{a.name?.[0] || "?"}</div>}
-                        <span className={styles.accName}>{a.name}</span>
-                      </div>
-                    </td>
-                    <td style={TD}>{a.phone || "—"}</td>
+                    </th>
+                    <th style={{ ...TH, width: 40 }}>STT</th>
+                    <th style={{ ...TH, width: 44 }}>Avatar</th>
+                    <th style={TH}>Tên</th>
+                    <th style={TH}>Số điện thoại</th>
+                    <th style={TH}>Tình trạng</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {accounts.length === 0 ? (
+                    <tr><td colSpan={6} className={styles.emptyCell}>
+                      <div className={styles.emptyIcon}>👤</div>
+                      <div>Chưa có tài khoản</div>
+                    </td></tr>
+                  ) : accounts.map((a, i) => {
+                    const isSel = selAccIds.includes(a.accountId);
+                    return (
+                      <tr key={a.accountId}
+                        onClick={() => !running && toggleAcc(a.accountId)}
+                        style={{
+                          cursor: running ? "default" : "pointer",
+                          background: isSel ? "#eff6ff" : undefined,
+                          borderBottom: "1px solid #f3f4f6",
+                        }}
+                      >
+                        <td style={{ ...TD, width: 36 }} onClick={e => e.stopPropagation()}>
+                          <input type="checkbox" checked={isSel}
+                            onChange={() => toggleAcc(a.accountId)} disabled={running}
+                            style={{ accentColor: "#3b82f6" }} />
+                        </td>
+                        <td style={{ ...TD, color: "#9ca3af", fontSize: 12 }}>{i + 1}</td>
+                        <td style={TD}>
+                          {a.avatar
+                            ? <img src={a.avatar} alt="" style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover" }} />
+                            : <div style={{
+                                width: 28, height: 28, borderRadius: "50%",
+                                background: "#dbeafe", border: "1px solid #2563eb55",
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                fontSize: 10, fontWeight: 700, color: "#2563eb",
+                              }}>{a.name?.[0] || "?"}</div>
+                          }
+                        </td>
+                        <td style={{ ...TD, fontWeight: 500 }}>{a.name || "—"}</td>
+                        <td style={{ ...TD, fontFamily: "monospace", fontSize: 11 }}>{a.phone || "—"}</td>
+                        <td style={TD}>
+                          <span style={{
+                            background: "#f0fdf4", color: "#16a34a",
+                            border: "1px solid #bbf7d0", borderRadius: 10,
+                            padding: "1px 8px", fontSize: 10, fontWeight: 500,
+                          }}>
+                            {a.status || "Live"}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div style={{
+              background: "#f9fafb", borderTop: "1px solid #f3f4f6",
+              padding: "6px 12px", fontSize: 11, color: "#9ca3af", display: "flex", gap: 16,
+            }}>
+              <span>Đã chọn: <b style={{ color: "#2563eb" }}>{selAccIds.length}</b></span>
+              <span>Tất cả: <b style={{ color: "#2563eb" }}>{accounts.length}</b></span>
+            </div>
           </div>
 
           {/* ─── Danh sách link nhóm ─── */}
           <div className={styles.rightSection}>
             <div className={styles.rightSectionTitle}>
               Danh sách link nhóm
-              <span className={styles.selCount}>{selIdx.length}/{links.length} đã chọn</span>
-              {links.length > 0 && !running && (
-                <button onClick={handleClear} style={{
-                  marginLeft: 8, padding: "2px 10px", borderRadius: 6, fontSize: 11,
-                  border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text3)", cursor: "pointer",
-                }}>🗑 Xóa</button>
-              )}
+              <span className={styles.selCount}>{links.length} link</span>
             </div>
 
-            {/* Warnings */}
+            {/* Cảnh báo */}
             {modeError && (
               <div style={{
                 margin: "8px 14px 4px", padding: "7px 12px", borderRadius: 7,
@@ -372,77 +538,71 @@ export function JoinGroup({ socket }) {
                 background: "#fffbeb", border: "1px solid #fcd34d", fontSize: 12, color: "#92400e",
               }}>⚠️ Chưa chọn tài khoản nào</div>
             )}
+            {links.length === 0 && (
+              <div style={{ fontSize: 12, color: "var(--text3)", padding: "8px 14px" }}>
+                Nhấn <b>⚙ Cấu hình tham gia nhóm</b> để thêm link nhóm.
+              </div>
+            )}
 
             {/* Progress bar */}
-            {running && taskRows.length > 0 && (
+            {rows.length > 0 && (
               <div style={{ padding: "8px 14px", borderBottom: "1px solid var(--border)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text2)", marginBottom: 5 }}>
-                  <span>Đang chạy... {doneCount}/{taskRows.length} lượt</span>
-                  <span>✓ {successCount} &nbsp; ✗ {failCount}</span>
+                  <span>{running ? "Đang chạy..." : "Hoàn tất"} — {doneCount}/{rows.length} lượt</span>
+                  <span style={{ color: "#16a34a" }}>✓ {successCount}</span>
+                  <span style={{ color: "#dc2626" }}>✗ {failCount}</span>
+                  <span>{progressPct}%</span>
                 </div>
-                <div style={{ height: 4, background: "var(--border)", borderRadius: 2, overflow: "hidden" }}>
-                  <div style={{ height: "100%", width: `${progressPct}%`, background: "#2563eb", borderRadius: 2, transition: "width 0.4s" }} />
+                <div style={{ height: 5, background: "#e5e7eb", borderRadius: 3, overflow: "hidden" }}>
+                  <div style={{
+                    height: "100%", width: `${progressPct}%`,
+                    background: failCount > 0 ? "#f59e0b" : "#2563eb",
+                    borderRadius: 3, transition: "width 0.3s",
+                  }} />
                 </div>
               </div>
             )}
 
-            {links.length === 0 && (
-              <div style={{ fontSize: 11, color: "var(--text3)", padding: "6px 14px 4px" }}>
-                Nhấn "⚙ Cấu hình tham gia nhóm" để thêm link nhóm.
-              </div>
-            )}
-
+            {/* Bảng link */}
             <div className={styles.friendsTableWrap}>
-              <table className={styles.table}>
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr>
-                    <th style={{ ...TH, width: 36 }}>
-                      <input type="checkbox"
-                        checked={allSel && links.length > 0}
-                        onChange={toggleAll}
-                        disabled={links.length === 0 || running}
-                      />
-                    </th>
                     <th style={{ ...TH, width: 40 }}>#</th>
                     <th style={TH}>Link nhóm</th>
-                    <th style={{ ...TH, width: 150 }}>Trạng thái</th>
+                    <th style={{ ...TH, width: 140 }}>Trạng thái</th>
                     <th style={TH}>Chi tiết</th>
                   </tr>
                 </thead>
                 <tbody>
                   {links.length === 0 ? (
-                    <tr><td colSpan={5} className={styles.emptyCell}>
+                    <tr><td colSpan={4} className={styles.emptyCell}>
                       <div className={styles.emptyIcon}>🚪</div>
                       <div>Trống</div>
                     </td></tr>
-                  ) : links.map((link, i) => {
-                    const st  = taskRows.length ? getLinkStatus(link)  : "pending";
-                    const msg = taskRows.length ? getLinkMessage(link) : "";
+                  ) : linkSummary.map((item, i) => {
+                    const detailParts = Array.isArray(item.detail) ? item.detail : [];
+                    const detailStr   = typeof item.detail === "string" ? item.detail : "";
                     return (
-                      <tr key={i}
-                        className={selIdx.includes(i) ? styles.rowSel : ""}
-                        style={{
-                          borderBottom: "1px solid var(--border)",
-                          background: st === "loading" ? "rgba(37,99,235,0.04)" : "transparent",
-                          cursor: running ? "default" : "pointer",
-                          transition: "background 0.2s",
-                        }}
-                        onClick={() => !running && toggleLink(i)}
-                      >
-                        <td style={{ ...TD, width: 36 }} onClick={(e) => e.stopPropagation()}>
-                          <input type="checkbox" checked={selIdx.includes(i)}
-                            onChange={() => toggleLink(i)} disabled={running} />
-                        </td>
-                        <td style={{ ...TD, color: "var(--text3)", fontFamily: "monospace", fontSize: 12 }}>{i + 1}</td>
-                        <td style={{ ...TD, fontFamily: "monospace", fontSize: 12, maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          <a href={link} target="_blank" rel="noreferrer"
-                            style={{ color: "#2563eb", textDecoration: "none" }}
-                            onClick={(e) => e.stopPropagation()}>
-                            {link}
+                      <tr key={i} style={{ borderBottom: "1px solid #f3f4f6" }}>
+                        <td style={{ ...TD, color: "#9ca3af", fontSize: 12, fontFamily: "monospace" }}>{i + 1}</td>
+                        <td style={{ ...TD, fontFamily: "monospace", fontSize: 12, maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <a href={item.link} target="_blank" rel="noreferrer"
+                            style={{ color: "#2563eb", textDecoration: "none" }}>
+                            {item.link}
                           </a>
                         </td>
-                        <td style={{ ...TD, width: 150 }}><StatusBadge status={st} /></td>
-                        <td style={{ ...TD, fontSize: 11, color: "var(--text3)" }}>{msg}</td>
+                        <td style={{ ...TD, width: 140 }}>
+                          <StatusBadge status={item.aggStatus} />
+                        </td>
+                        <td style={{ ...TD, fontSize: 11 }}>
+                          {detailStr && (
+                            <span style={{ color: "#6b7280" }}>{detailStr}</span>
+                          )}
+                          {detailParts.map((p, j) => (
+                            <div key={j} style={{ color: p.color, lineHeight: 1.6 }}>{p.text}</div>
+                          ))}
+                        </td>
                       </tr>
                     );
                   })}

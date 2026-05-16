@@ -164,20 +164,19 @@ export function MessageByGroup({ socket }) {
     socket.emit("get:groups", { accountIds: selAccIds });
   };
 
-  const handleGetMembers = () => {
-    if (!socket || !selectedGroup) return;
-    setMembers([]);
-    setSelMemberIds([]);
-    setLoadingMembers(true);
-    addLog(`🔄 Đang tải thành viên nhóm "${selectedGroup.name}"...`, "info");
-    socket.emit("get:group-members", {
-      accountId:  selectedGroup.accountId,
-      groupLink:  selectedGroup.groupLink,
-      groupId:    selectedGroup.groupId,
-      skipLeader: form.skipLeaders,
-    });
-  };
-
+const handleGetMembers = () => {
+  if (!socket || !selectedGroup) return;
+  setMembers([]);
+  setSelMemberIds([]);
+  setLoadingMembers(true);
+  addLog(`🔄 Đang tải thành viên nhóm "${selectedGroup.name}"...`, "info");
+  socket.emit("get:group-members", {
+    accountId:  selectedGroup.accountId,
+    groupLink:  selectedGroup.groupLink || null,  // ← đổi "" thành null
+    groupId:    selectedGroup.groupId,
+    skipLeader: form.skipLeaders,
+  });
+};
   const toggleAcc    = id => setSelAccIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
   const toggleAllAcc = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
   const toggleMember = id => setSelMemberIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);

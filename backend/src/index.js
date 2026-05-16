@@ -17,8 +17,10 @@ import { ZaloManager } from "./services/ZaloManager.js";
 import { QrLoginService } from "./services/QrLoginService.js";
 import { SchedulerService } from "./services/SchedulerService.js";
 import healthRouter from "./routes/health.js";
+
 dotenv.config();
 process.env.TZ = "Asia/Ho_Chi_Minh";
+
 const __dirname        = path.dirname(fileURLToPath(import.meta.url));
 const USER_CONFIGS_DIR = path.resolve(__dirname, "../../user_configs");
 if (!fs.existsSync(USER_CONFIGS_DIR)) fs.mkdirSync(USER_CONFIGS_DIR, { recursive: true });
@@ -61,6 +63,7 @@ app.use("/api/messages",  messageRoutes);
 app.use("/api/qr",        qrRoutes);
 app.use("/api/scheduler", schedulerRoutes);
 app.use("/api", healthRouter);
+
 app.post("/api/users/:uid/batch-config", (req, res) => {
   const { uid } = req.params;
   try {
@@ -86,14 +89,57 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
 const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
-/**
- * Phân loại lỗi từ Zalo API → trả về message thân thiện + loại lỗi
- */
+function parseGender(g) {
+  if (g === 0 || g === "0") return "Nam";
+  if (g === 1 || g === "1") return "Nữ";
+  return "";
+}
+
+function parseDob(sdob, dob) {
+  if (sdob && typeof sdob === "string" && sdob.trim()) return sdob.trim();
+  if (dob && typeof dob === "number" && dob > 0) {
+    const d = new Date(dob);
+    return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+  }
+  return "";
+}
+
+function parseLastAction(lastActionTime) {
+  if (!lastActionTime || lastActionTime <= 0) return "";
+  const d = new Date(lastActionTime);
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function parseStatus(isActive) {
+  return isActive === 1 ? "Live" : "Die";
+}
+
+function normalizeAvatar(av) {
+  if (!av) return "";
+  if (av.startsWith("//")) return `https:${av}`;
+  return av;
+}
+
+function mapUser(u, accId, accName) {
+  return {
+    userId:         u.userId  || "",
+    name:           u.displayName || u.zaloName || u.username || "",
+    phone:          u.phoneNumber || "",
+    avatar:         normalizeAvatar(u.avatar),
+    dob:            parseDob(u.sdob, u.dob),
+    gender:         parseGender(u.gender),
+    lastInteract:   parseLastAction(u.lastActionTime),
+    status:         parseStatus(u.isActive),
+    note:           "",
+    ownerName:      accName,
+    ownerAccountId: accId,
+  };
+}
+
 function classifyError(err, accountId, accName) {
   const msg = err?.message || String(err) || "";
   const low = msg.toLowerCase();
 
-  // Lỗi session / cần đăng nhập lại
   if (
     low.includes("login") || low.includes("logged") ||
     low.includes("session") || low.includes("token") ||
@@ -104,15 +150,12 @@ function classifyError(err, accountId, accName) {
     low.includes("not logged")
   ) {
     return {
-      type: "auth",
-      accountId,
-      accountName: accName,
+      type: "auth", accountId, accountName: accName,
       message: `Tài khoản "${accName}" đã hết phiên đăng nhập. Vui lòng đăng nhập lại.`,
       raw: msg,
     };
   }
 
-  // Bị chặn / spam / rate limit
   if (
     low.includes("spam") || low.includes("block") || low.includes("banned") ||
     low.includes("rate") || low.includes("limit") || low.includes("too many") ||
@@ -120,30 +163,24 @@ function classifyError(err, accountId, accName) {
     low.includes("tạm khóa") || low.includes("restricted")
   ) {
     return {
-      type: "ratelimit",
-      accountId,
-      accountName: accName,
+      type: "ratelimit", accountId, accountName: accName,
       message: `Tài khoản "${accName}" đang bị giới hạn hoặc tạm khóa bởi Zalo. Hãy thử lại sau.`,
       raw: msg,
     };
   }
 
-  // Không tìm thấy user / nhóm
   if (
     low.includes("not found") || low.includes("user not") ||
     low.includes("no user") || low.includes("không tìm thấy") ||
     low.includes("does not exist") || low.includes("404")
   ) {
     return {
-      type: "notfound",
-      accountId,
-      accountName: accName,
+      type: "notfound", accountId, accountName: accName,
       message: `Không tìm thấy người dùng hoặc nhóm. Kiểm tra lại thông tin.`,
       raw: msg,
     };
   }
 
-  // Mất kết nối / timeout
   if (
     low.includes("timeout") || low.includes("econnrefused") ||
     low.includes("network") || low.includes("socket") ||
@@ -151,33 +188,25 @@ function classifyError(err, accountId, accName) {
     low.includes("connection") || low.includes("etimedout")
   ) {
     return {
-      type: "network",
-      accountId,
-      accountName: accName,
+      type: "network", accountId, accountName: accName,
       message: `Mất kết nối khi xử lý tài khoản "${accName}". Kiểm tra mạng và thử lại.`,
       raw: msg,
     };
   }
 
-  // Đã là bạn / đã gửi lời mời
   if (
     low.includes("already friend") || low.includes("đã là bạn") ||
     low.includes("already sent") || low.includes("pending")
   ) {
     return {
-      type: "already_friend",
-      accountId,
-      accountName: accName,
+      type: "already_friend", accountId, accountName: accName,
       message: `Đã là bạn bè hoặc đã gửi lời mời kết bạn rồi.`,
       raw: msg,
     };
   }
 
-  // Lỗi chung
   return {
-    type: "unknown",
-    accountId,
-    accountName: accName,
+    type: "unknown", accountId, accountName: accName,
     message: `Lỗi: ${msg || "Không xác định"}`,
     raw: msg,
   };
@@ -185,7 +214,9 @@ function classifyError(err, accountId, accName) {
 
 const checkIsFriend = async (api, userId) => {
   try {
-    const info = await api.getUserInfo(userId);
+    const res      = await api.getUserInfo(userId);
+    const profiles = res?.changed_profiles || {};
+    const info     = profiles[userId] || profiles[String(userId)];
     return info?.isFr === 1;
   } catch { return false; }
 };
@@ -227,20 +258,13 @@ const runSendLoop = async (socket, {
 
     if (!api) {
       failCount++;
-      const errInfo = {
-        type: "auth",
-        accountId: accId,
-        accountName: accName,
-        message: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
-        raw: "api not found",
-      };
       console.error(`[${label}] ❌ Không có api accId=${accId}`);
       socket.emit("msg:progress", {
         done: ++done, total,
         phone: displayName,
         success: false,
-        error: errInfo.message,
-        errorType: errInfo.type,
+        error: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+        errorType: "auth",
         accountId: accId,
         accountName: accName,
       });
@@ -250,7 +274,6 @@ const runSendLoop = async (socket, {
     try {
       let finalUid = userId;
 
-      // ── send-by-phone: lookup uid từ SĐT ──
       if (label === "send-by-phone") {
         let user;
         try {
@@ -259,14 +282,13 @@ const runSendLoop = async (socket, {
           const errInfo = classifyError(err, accId, accName);
           throw Object.assign(new Error(errInfo.message), { classified: errInfo });
         }
-        if (!user?.uid) throw Object.assign(
+        if (!user?.userId) throw Object.assign(
           new Error(`Số điện thoại ${userId} không tồn tại trên Zalo hoặc không tìm thấy.`),
           { classified: { type: "notfound", accountId: accId, accountName: accName } }
         );
-        finalUid = user.uid;
+        finalUid = user.userId;
       }
 
-      // ── 1. Kết bạn ──
       if (doAddFriend) {
         let isFriend = false;
         try {
@@ -274,7 +296,6 @@ const runSendLoop = async (socket, {
         } catch (err) {
           const errInfo = classifyError(err, accId, accName);
           if (errInfo.type === "auth") throw Object.assign(new Error(errInfo.message), { classified: errInfo });
-          // Lỗi khác khi check → bỏ qua, cứ thử kết bạn
         }
 
         if (!isFriend) {
@@ -283,11 +304,10 @@ const runSendLoop = async (socket, {
             await api.sendFriendRequest(msg, finalUid);
           } catch (err) {
             const errInfo = classifyError(err, accId, accName);
-            if (errInfo.type === "auth") throw Object.assign(new Error(errInfo.message), { classified: errInfo });
-            if (errInfo.type === "ratelimit") throw Object.assign(new Error(errInfo.message), { classified: errInfo });
+            if (errInfo.type === "auth")           throw Object.assign(new Error(errInfo.message), { classified: errInfo });
+            if (errInfo.type === "ratelimit")      throw Object.assign(new Error(errInfo.message), { classified: errInfo });
             if (errInfo.type === "already_friend") {
               console.log(`[${label}] ℹ️ uid=${finalUid} đã là bạn hoặc đã gửi lời mời`);
-              // Không throw, tiếp tục
             } else if (!skipFriendError) {
               throw Object.assign(new Error(errInfo.message), { classified: errInfo });
             } else {
@@ -297,7 +317,6 @@ const runSendLoop = async (socket, {
         }
       }
 
-      // ── 2. Gửi tin nhắn ──
       if (doSendMessage && messageText) {
         const text = messageText.replace("{name}", displayName);
         try {
@@ -308,7 +327,6 @@ const runSendLoop = async (socket, {
         }
       }
 
-      // ── 3. Gửi ảnh ──
       if (doSendImage && imageSources?.length) {
         const result = await zaloManager.sendImages(accId, finalUid, displayName, imageSources);
         if (!result.success && !result.skipped) {
@@ -342,7 +360,6 @@ const runSendLoop = async (socket, {
         accountName: accName,
       });
 
-      // Nếu lỗi auth → dừng hẳn tài khoản này (không xử lý tiếp với acc đó)
       if (classified.type === "auth") {
         socket.emit("account:needLogin", {
           accountId: accId,
@@ -351,7 +368,6 @@ const runSendLoop = async (socket, {
         });
       }
 
-      // Nếu bị rate limit → dừng toàn bộ
       if (classified.type === "ratelimit") {
         socket.emit("msg:error", {
           message: classified.message,
@@ -378,6 +394,7 @@ const runSendLoop = async (socket, {
 io.on("connection", (socket) => {
   console.log("Client connected:", socket.id);
 
+  // ── get:accounts ─────────────────────────────────────────────────────────────
   socket.on("get:accounts", () => {
     try {
       socket.emit("accounts", zaloManager.getAccounts());
@@ -387,6 +404,7 @@ io.on("connection", (socket) => {
     }
   });
 
+  // ── get:friends ──────────────────────────────────────────────────────────────
   socket.on("get:friends", async ({ accountIds }) => {
     if (!accountIds?.length) return socket.emit("friends:list", []);
 
@@ -399,25 +417,62 @@ io.on("connection", (socket) => {
       const accName = accInfo?.name || accId;
 
       if (!api) {
-        errors.push({ accountId: accId, accountName: accName, type: "auth",
-          message: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.` });
+        errors.push({
+          accountId: accId, accountName: accName, type: "auth",
+          message: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+        });
         continue;
       }
 
       try {
-        const raw  = await api.getAllFriends();
-        const list = Array.isArray(raw) ? raw : (raw?.friends || raw?.data || raw?.items || []);
-        if (!list.length) {
+        const list = await api.getAllFriends();
+
+        if (!Array.isArray(list) || !list.length) {
           console.warn(`[get:friends] accId=${accId} trả về danh sách rỗng`);
+          continue;
         }
-        list.forEach(f => result.push({
-          userId:         f.userId  || f.uid  || f.id,
-          name:           f.displayName || f.zaloName || f.name || "Unknown",
-          phone:          f.phoneNumber || f.phone || "",
-          avatar:         f.avatar || "",
-          ownerName:      accName,
-          ownerAccountId: accId,
-        }));
+
+        console.log(`[get:friends] accId=${accId} total=${list.length} sample keys:`, Object.keys(list[0]));
+
+        const friendItems = list.map(f => mapUser(f, accId, accName));
+
+        for (let i = 0; i < friendItems.length; i += 50) {
+          const chunk   = friendItems.slice(i, i + 50);
+          const userIds = chunk.map(f => f.userId).filter(Boolean);
+          if (!userIds.length) continue;
+
+          try {
+            const resInfo  = await api.getUserInfo(userIds);
+            const profiles = resInfo?.changed_profiles || {};
+
+            if (i === 0) {
+              const sampleKey = Object.keys(profiles)[0];
+              if (sampleKey) {
+                console.log(`[get:friends] getUserInfo changed_profiles sample keys:`, Object.keys(profiles[sampleKey] || {}));
+              } else {
+                console.log(`[get:friends] getUserInfo: changed_profiles rỗng (tất cả unchanged)`);
+              }
+            }
+
+            chunk.forEach(item => {
+              const info = profiles[item.userId] || profiles[String(item.userId)];
+              if (!info) return;
+              item.name         = info.displayName || info.zaloName || info.username || item.name;
+              item.avatar       = normalizeAvatar(info.avatar) || item.avatar;
+              item.phone        = info.phoneNumber || item.phone;
+              item.gender       = parseGender(info.gender);
+              item.dob          = parseDob(info.sdob, info.dob);
+              item.lastInteract = parseLastAction(info.lastActionTime);
+              item.status       = parseStatus(info.isActive);
+            });
+
+          } catch (err) {
+            console.warn(`[get:friends] getUserInfo batch ${i}-${i + 50} lỗi:`, err.message);
+          }
+        }
+
+        result.push(...friendItems);
+
       } catch (err) {
         const errInfo = classifyError(err, accId, accName);
         console.error(`[get:friends] lỗi accId=${accId}:`, errInfo.message);
@@ -425,26 +480,23 @@ io.on("connection", (socket) => {
       }
     }
 
-    // Emit lỗi từng tài khoản về client
     for (const e of errors) {
       socket.emit("friends:error", {
-        accountId:   e.accountId,
-        accountName: e.accountName,
-        errorType:   e.type,
-        message:     e.message,
+        accountId: e.accountId, accountName: e.accountName,
+        errorType: e.type, message: e.message,
       });
     }
 
-    // Nếu tất cả đều lỗi → không emit friends:list
     if (errors.length > 0 && result.length === 0) {
       console.log(`[get:friends] Tất cả tài khoản đều lỗi`);
       return;
     }
 
-    console.log(`[get:friends] Trả về ${result.length} bạn bè, ${errors.length} tài khoản lỗi`);
+    console.log(`[get:friends] ✅ Trả về ${result.length} bạn bè, ${errors.length} tài khoản lỗi`);
     socket.emit("friends:list", result);
   });
 
+  // ── get:groups ───────────────────────────────────────────────────────────────
   socket.on("get:groups", async ({ accountIds }) => {
     if (!accountIds?.length) return socket.emit("groups:list", []);
 
@@ -477,19 +529,20 @@ io.on("connection", (socket) => {
             const infoResult  = await api.getGroupInfo(groupIds.slice(i, i + 50));
             const gridInfoMap = infoResult?.gridInfoMap || {};
 
-            // ── FIX: lấy link nhóm qua getGroupLinkDetail (chỉ đọc, không tạo mới) ──
             const groupEntries = Object.values(gridInfoMap);
             const linkResults  = await Promise.allSettled(
               groupEntries.map(g => api.getGroupLinkDetail(g.groupId))
             );
-linkResults.forEach((r, idx) => {
-  const gid = groupEntries[idx]?.groupId;
-  if (r.status === "fulfilled") {
-    console.log(`[link] groupId=${gid}`, JSON.stringify(r.value));
-  } else {
-    console.log(`[link] groupId=${gid} ERROR:`, r.reason?.message);
-  }
-});
+
+            linkResults.forEach((r, idx) => {
+              const gid = groupEntries[idx]?.groupId;
+              if (r.status === "fulfilled") {
+                console.log(`[link] groupId=${gid}`, JSON.stringify(r.value));
+              } else {
+                console.log(`[link] groupId=${gid} ERROR:`, r.reason?.message);
+              }
+            });
+
             groupEntries.forEach((g, idx) => {
               const linkData  = linkResults[idx].status === "fulfilled" ? linkResults[idx].value : null;
               const groupLink = (linkData?.enabled === 1 && linkData?.link) ? linkData.link : "";
@@ -519,10 +572,8 @@ linkResults.forEach((r, idx) => {
 
     for (const e of errors) {
       socket.emit("groups:error", {
-        accountId:   e.accountId,
-        accountName: e.accountName,
-        errorType:   e.type,
-        message:     e.message,
+        accountId: e.accountId, accountName: e.accountName,
+        errorType: e.type, message: e.message,
       });
     }
 
@@ -535,7 +586,8 @@ linkResults.forEach((r, idx) => {
     socket.emit("groups:list", result);
   });
 
-  socket.on("get:group-members", async ({ accountId, groupId, skipLeader }) => {
+  // ── get:group-members ─────────────────────────────────────────────────────────
+  socket.on("get:group-members", async ({ accountId, groupLink, groupId, skipLeader }) => {
     const accInfo = zaloManager.getAccounts().find(a => a.accountId === accountId);
     const accName = accInfo?.name || accountId;
 
@@ -549,63 +601,137 @@ linkResults.forEach((r, idx) => {
         });
       }
 
-      let res;
-      try {
-        res = await api.getGroupInfo(groupId);
-      } catch (err) {
-        const errInfo = classifyError(err, accountId, accName);
-        return socket.emit("group-members:error", {
-          accountId, accountName: accName,
-          errorType: errInfo.type,
-          message: errInfo.message,
-        });
-      }
+      let members = [];
 
-      const group = res?.gridInfoMap?.[groupId];
-      if (!group) {
-        return socket.emit("group-members:error", {
-          accountId, accountName: accName,
-          errorType: "notfound",
-          message: `Không tìm thấy thông tin nhóm. Nhóm có thể đã bị xóa hoặc bạn không còn trong nhóm.`,
-        });
-      }
-
-      const creatorId = String(group.creatorId || "");
-      const adminIds  = new Set((group.adminIds || []).map(String));
-      let members = (group.memVerList || []).map((item, index) => {
-        const userId = item.split("_")[0];
-        let role = "Thành viên";
-        if (userId === creatorId)      role = "Trưởng nhóm";
-        else if (adminIds.has(userId)) role = "Phó nhóm";
-        return { stt: index + 1, userId, name: "Loading...", avatar: "", role };
-      });
-
-      // Lấy thông tin chi tiết từng member theo batch 50
-      for (let i = 0; i < members.length; i += 50) {
-        const chunk = members.slice(i, i + 50);
+      if (groupLink) {
+        console.log(`[get:group-members] Dùng getGroupLinkInfo, link=${groupLink}`);
         try {
-          const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
-          const profiles = resInfo?.changed_profiles || {};
-          chunk.forEach(m => {
-            const info = profiles[m.userId];
-            if (info) {
-              m.name   = info.displayName || m.userId;
-              m.avatar = info.avatar || "";
-            } else {
-              m.name = m.userId;
-            }
+          const firstPage = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
+          let allMems     = firstPage?.currentMems || [];
+          const total     = firstPage?.totalMember || 0;
+          const creatorId = String(firstPage?.creatorId || "");
+          const adminIds  = new Set((firstPage?.adminIds || []).map(String));
+
+          let page = 2;
+          while (allMems.length < total) {
+            const next = await api.getGroupLinkInfo({ link: groupLink, memberPage: page });
+            const more = next?.currentMems || [];
+            if (!more.length) break;
+            allMems = allMems.concat(more);
+            page++;
+            if (page > 100) break;
+          }
+
+          members = allMems.map((m, idx) => {
+            const memberId = String(m.id || m.userId || m.uid || "");
+            let role = "Thành viên";
+            if (memberId === creatorId)      role = "Trưởng nhóm";
+            else if (adminIds.has(memberId)) role = "Phó nhóm";
+            return {
+              stt:    idx + 1,
+              userId: memberId,
+              name:   m.dName || m.displayName || m.zaloName || memberId,
+              avatar: normalizeAvatar(m.avatar),
+              gender: parseGender(m.gender),
+              dob:    parseDob(m.sdob, m.dob),
+              phone:  m.phoneNumber || m.phone || "",
+              role,
+            };
           });
+
+          console.log(`[get:group-members] getGroupLinkInfo → ${members.length}/${total} thành viên`);
+
         } catch (err) {
           const errInfo = classifyError(err, accountId, accName);
-          console.warn(`[get:group-members] getUserInfo lỗi batch ${i}:`, errInfo.message);
-          // Không dừng — tiếp tục với tên mặc định
-          chunk.forEach(m => { if (m.name === "Loading...") m.name = m.userId; });
+          console.error("[get:group-members] getGroupLinkInfo lỗi:", errInfo.message);
+          return socket.emit("group-members:error", {
+            accountId, accountName: accName,
+            errorType: errInfo.type,
+            message: errInfo.message,
+          });
         }
+
+      } else if (groupId) {
+        console.log(`[get:group-members] Dùng getGroupInfo, groupId=${groupId}`);
+        let res;
+        try {
+          res = await api.getGroupInfo([groupId]);
+        } catch (err) {
+          const errInfo = classifyError(err, accountId, accName);
+          return socket.emit("group-members:error", {
+            accountId, accountName: accName,
+            errorType: errInfo.type,
+            message: errInfo.message,
+          });
+        }
+
+        const group = res?.gridInfoMap?.[groupId];
+        if (!group) {
+          return socket.emit("group-members:error", {
+            accountId, accountName: accName,
+            errorType: "notfound",
+            message: "Không tìm thấy nhóm. Tài khoản có thể không trong nhóm này.",
+          });
+        }
+
+        const creatorId = String(group.creatorId || "");
+        const adminIds  = new Set((group.adminIds || []).map(String));
+
+        members = (group.memVerList || []).map((item, idx) => {
+          const userId = item.split("_")[0];
+          let role = "Thành viên";
+          if (userId === creatorId)      role = "Trưởng nhóm";
+          else if (adminIds.has(userId)) role = "Phó nhóm";
+          return {
+            stt: idx + 1, userId,
+            name: userId, avatar: "",
+            gender: "", dob: "", phone: "", role,
+          };
+        });
+
+        for (let i = 0; i < members.length; i += 50) {
+          const chunk = members.slice(i, i + 50);
+          try {
+            const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
+            const profiles = resInfo?.changed_profiles || {};
+
+            if (i === 0) {
+              console.log("[get:group-members] getUserInfo keys sample:", Object.keys(profiles).slice(0, 2));
+            }
+
+            chunk.forEach(m => {
+              const info = profiles[m.userId] || profiles[String(m.userId)];
+              if (info) {
+                m.name   = info.displayName || info.zaloName || info.username || m.userId;
+                m.avatar = normalizeAvatar(info.avatar);
+                m.phone  = info.phoneNumber || "";
+                m.gender = parseGender(info.gender);
+                m.dob    = parseDob(info.sdob, info.dob);
+              }
+            });
+          } catch (err) {
+            console.warn(`[get:group-members] getUserInfo lỗi batch ${i}:`, err.message);
+            chunk.forEach(m => { if (!m.name || m.name === m.userId) m.name = m.userId; });
+          }
+        }
+
+        console.log(`[get:group-members] getGroupInfo → ${members.length} thành viên`);
+
+      } else {
+        return socket.emit("group-members:error", {
+          accountId, accountName: accName,
+          errorType: "validation",
+          message: "Thiếu groupLink hoặc groupId.",
+        });
       }
 
-      if (skipLeader) members = members.filter(m => m.role === "Thành viên");
+      if (skipLeader) {
+        members = members.filter(m => m.role === "Thành viên");
+      }
 
+      console.log(`[get:group-members] ✅ Emit ${members.length} thành viên`);
       socket.emit("group-members:list", members);
+
     } catch (err) {
       const errInfo = classifyError(err, accountId, accName);
       console.error("[get:group-members] ❌", errInfo.message);
@@ -617,6 +743,7 @@ linkResults.forEach((r, idx) => {
     }
   });
 
+  // ── msg:send-by-phone ─────────────────────────────────────────────────────────
   socket.on("msg:send-by-phone", async (payload) => {
     const { accountIds, phones, doAddFriend, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
@@ -633,6 +760,7 @@ linkResults.forEach((r, idx) => {
     });
   });
 
+  // ── msg:send-by-friends ───────────────────────────────────────────────────────
   socket.on("msg:send-by-friends", async (payload) => {
     const { accountIds, members, friendIds, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
@@ -650,6 +778,7 @@ linkResults.forEach((r, idx) => {
     });
   });
 
+  // ── msg:send-by-group ─────────────────────────────────────────────────────────
   socket.on("msg:send-by-group", async (payload) => {
     const { accountIds, members, memberIds, doAddFriend, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
@@ -667,11 +796,152 @@ linkResults.forEach((r, idx) => {
     });
   });
 
+  // ── invite:send — Mời bạn bè vào nhóm ────────────────────────────────────────
+  // API zca-js: api.inviteUserToGroups(userId, groupId | groupId[])
+  // Return: { grid_message_map: { [groupId]: { error_code, error_message, data } } }
+  // error_code === 0 → thành công
+  // Lưu ý: tài khoản mời phải là admin/phó nhóm của nhóm đó
+  // ─────────────────────────────────────────────────────────────────────────────
+  socket.on("invite:send", async (payload) => {
+    const {
+      accountIds = [],
+      friends    = [],   // [{ userId, name }]
+      groupIds   = [],   // string[]
+      delayMin   = 3,
+      delayMax   = 8,
+    } = payload;
+
+    if (!friends.length)
+      return socket.emit("invite:done", { total: 0, successCount: 0, failCount: 0 });
+    if (!groupIds.length)
+      return socket.emit("invite:error", { message: "Chưa chọn nhóm đích.", errorType: "validation" });
+    if (!accountIds.length)
+      return socket.emit("invite:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
+
+    const total     = friends.length;
+    const delay_min = delayMin ?? 3;
+    const delay_max = delayMax ?? 8;
+    let done = 0, successCount = 0, failCount = 0;
+    socket._stopInvite = false;
+
+    console.log(`[invite:send] ▶ START ${total} friends → ${groupIds.length} groups`);
+
+    for (const friend of friends) {
+      if (socket._stopInvite) {
+        console.log(`[invite:send] ⏹ Dừng tại ${done}/${total}`);
+        break;
+      }
+
+      const userId   = friend.userId || friend.uid || "";
+      const userName = friend.name   || userId;
+      const accId    = accountIds[done % accountIds.length];
+      const api      = zaloManager.getApi(accId);
+      const accInfo  = zaloManager.getAccounts().find(a => a.accountId === accId);
+      const accName  = accInfo?.name || accId;
+
+      if (!api) {
+        failCount++;
+        socket.emit("invite:progress", {
+          done: ++done, total,
+          userId, name: userName,
+          success: false,
+          error: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+          errorType: "auth",
+          accountId: accId, accountName: accName,
+          groupResults: [],
+        });
+        continue;
+      }
+
+      try {
+        // Mời user vào tất cả groupIds trong 1 lần gọi (zca-js hỗ trợ truyền mảng)
+        const result  = await api.inviteUserToGroups(userId, groupIds);
+        const gridMap = result?.grid_message_map || {};
+
+        // Phân tích kết quả từng nhóm
+        const groupResults = groupIds.map(gid => {
+          const v = gridMap[gid] || {};
+          return {
+            groupId:   gid,
+            success:   v.error_code === 0,
+            errorCode: v.error_code,
+            message:   v.error_message || (v.error_code === 0 ? "Mời thành công" : "Thất bại"),
+          };
+        });
+
+        const anySuccess = groupResults.some(r => r.success);
+        const allSuccess = groupResults.every(r => r.success);
+
+        if (anySuccess) successCount++;
+        else failCount++;
+
+        console.log(
+          `[invite:send] ${allSuccess ? "✅" : anySuccess ? "⚠️" : "❌"} ${userName}: ` +
+          groupResults.map(r => `${r.groupId}=${r.success ? "OK" : r.message}`).join(", ")
+        );
+
+        socket.emit("invite:progress", {
+          done: ++done, total,
+          userId, name: userName,
+          success: allSuccess,
+          partial: anySuccess && !allSuccess,
+          accountId: accId, accountName: accName,
+          groupResults,
+        });
+
+      } catch (err) {
+        failCount++;
+        const errInfo = classifyError(err, accId, accName);
+        console.error(`[invite:send] ❌ ${userName}: ${errInfo.message}`);
+
+        socket.emit("invite:progress", {
+          done: ++done, total,
+          userId, name: userName,
+          success: false, partial: false,
+          error: errInfo.message, errorType: errInfo.type,
+          accountId: accId, accountName: accName,
+          groupResults: [],
+        });
+
+        if (errInfo.type === "auth") {
+          socket.emit("account:needLogin", {
+            accountId: accId, accountName: accName, message: errInfo.message,
+          });
+        }
+
+        if (errInfo.type === "ratelimit") {
+          socket.emit("invite:error", {
+            message: errInfo.message, errorType: "ratelimit",
+            accountId: accId, accountName: accName,
+          });
+          socket._stopInvite = true;
+          break;
+        }
+      }
+
+      if (!socket._stopInvite) {
+        const ms = random(delay_min, delay_max) * 1000;
+        await sleep(ms);
+      }
+    }
+
+    console.log(`[invite:send] 🏁 success=${successCount} fail=${failCount} total=${total}`);
+    socket.emit("invite:done", { total, successCount, failCount });
+  });
+
+  // ── invite:stop ───────────────────────────────────────────────────────────────
+  socket.on("invite:stop", () => {
+    socket._stopInvite = true;
+    console.log("[invite:stop] ⏹ Dừng mời");
+  });
+
+  // ── msg:stop ──────────────────────────────────────────────────────────────────
   socket.on("msg:stop", () => {
     socket._stopMsg = true;
     console.log("[msg:stop] ⏹ Dừng");
   });
 
+  // ── batch:stop ────────────────────────────────────────────────────────────────
   socket.on("batch:stop", () => { zaloManager.stopBatch(); });
 
   socket.on("disconnect", () => console.log("Client disconnected:", socket.id));

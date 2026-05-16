@@ -5,8 +5,8 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
-// Thêm vào đầu file, sau các import khác
 import { adminDb } from "../firebaseAdmin.js";
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir   = path.resolve(__dirname, "../../");
 
@@ -38,14 +38,49 @@ function persistAccounts(accounts) {
   }
 }
 
+// ── Helpers parse theo đúng zca-js User model ──────────────────────────────
+// Gender: Male = 0, Female = 1
+function parseGender(g) {
+  if (g === 0 || g === "0") return "Nam";
+  if (g === 1 || g === "1") return "Nữ";
+  return "";
+}
+
+// sdob: "DD/MM/YYYY" (string sẵn) — ưu tiên dùng
+// dob:  timestamp ms — fallback convert
+function parseDob(sdob, dob) {
+  if (sdob && typeof sdob === "string" && sdob.trim()) return sdob.trim();
+  if (dob && typeof dob === "number" && dob > 0) {
+    const d = new Date(dob);
+    return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+  }
+  return "";
+}
+
+// lastActionTime: timestamp ms → "DD/MM/YYYY HH:mm"
+function parseLastAction(lastActionTime) {
+  if (!lastActionTime || lastActionTime <= 0) return "";
+  const d = new Date(lastActionTime);
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// isActive: 1 = Live, 0 = Die
+function parseStatus(isActive) {
+  return isActive === 1 ? "Live" : "Die";
+}
+
+function normalizeAvatar(av) {
+  if (!av) return "";
+  if (av.startsWith("//")) return `https:${av}`;
+  return av;
+}
+
 export class ZaloManager {
   constructor(io) {
     this.io              = io;
     this.accounts        = new Map();
     this._batchRunning   = false;
     this._batchAbort     = false;
-
-    // ✅ FIX 1: Đánh dấu restore status để /health trả đúng trạng thái
     this._restoreDone    = false;
     this._restorePromise = this._restoreAccounts().then(() => {
       this._restoreDone = true;
@@ -157,19 +192,26 @@ export class ZaloManager {
       console.log(`[addAccount] ✅ Listener started for ${accountId}`);
       await new Promise(r => setTimeout(r, 3000));
 
+      // ── FIX: fetchAccountInfo() trả về User trực tiếp, không phải { profile: User } ──
       const profile = await api.fetchAccountInfo();
+      console.log(`[addAccount] fetchAccountInfo keys:`, Object.keys(profile || {}));
+npm
       const info = {
-        id:     profile?.profile?.userId      || accountId,
-        name:   profile?.profile?.displayName || "Unknown",
-        phone:  profile?.profile?.phoneNumber || "",
-        avatar: profile?.profile?.avatar      || "",
-        status: "Live",
+        id:           profile?.userId      || accountId,
+        name:         profile?.displayName || profile?.zaloName || profile?.username || "Unknown",
+        phone:        profile?.phoneNumber || "",
+        avatar:       normalizeAvatar(profile?.avatar || ""),
+        // ── Các field mới lấy đầy đủ từ User model ──
+        dob:          parseDob(profile?.sdob, profile?.dob),          // "DD/MM/YYYY"
+        gender:       parseGender(profile?.gender),                    // 0=Nam, 1=Nữ
+        lastInteract: parseLastAction(profile?.lastActionTime),        // timestamp ms
+        status:       parseStatus(profile?.isActive),                  // isActive 0/1
       };
 
-      this.accounts.set(accountId, { api, info, status: "Live", cookie, imei, userAgent });
+      this.accounts.set(accountId, { api, info, status: info.status, cookie, imei, userAgent });
       persistAccounts(this.accounts);
       this.emit("account:added", { accountId, info });
-      console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id})`);
+      console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id}) dob=${info.dob} gender=${info.gender}`);
       return { success: true, accountId, info };
     } catch (err) {
       console.error("[addAccount] ❌ Error:", err);
@@ -181,7 +223,7 @@ export class ZaloManager {
     const accountId = uuidv4();
     try {
       const ua   = userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
-      const info = { id: accountId, name: phone, phone, avatar: "", status: "Pending" };
+      const info = { id: accountId, name: phone, phone, avatar: "", dob: "", gender: "", lastInteract: "", status: "Pending" };
       this.accounts.set(accountId, { api: null, info, status: "Pending", cookie: "", password, imei: imei || "", userAgent: ua });
       this.emit("account:added", { accountId, info });
       return { success: true, accountId, info };
@@ -228,18 +270,23 @@ export class ZaloManager {
         memberPage++;
         if (memberPage > 100) break;
       }
+
       const formatted = allMembers.map((m, idx) => {
         const memberId = String(m.id || m.userId || m.uid || "");
         let role = "Thành viên";
         if (memberId === creatorId) role = "Trưởng nhóm";
         else if (adminIds.has(memberId)) role = "Phó nhóm";
         return {
-          stt: idx + 1, userId: memberId,
+          stt:    idx + 1,
+          userId: memberId,
           name:   m.dName || m.displayName || m.zaloName || "Unknown",
-          gender: m.gender === 1 ? "Nam" : m.gender === 2 ? "Nữ" : "",
-          dob: m.dob || "", phone: m.phoneNumber || "", role,
-          avatar: m.avatar ? (m.avatar.startsWith("//") ? `https:${m.avatar}` : m.avatar) : "",
-          status: "", selected: false,
+          gender: parseGender(m.gender),           // FIX: 0=Nam, 1=Nữ
+          dob:    parseDob(m.sdob, m.dob),          // FIX: sdob ưu tiên
+          phone:  m.phoneNumber || m.phone || "",
+          role,
+          avatar: normalizeAvatar(m.avatar),
+          status: "",
+          selected: false,
         };
       });
 
@@ -251,8 +298,13 @@ export class ZaloManager {
           chunk.forEach(m => {
             const info = profiles[m.userId];
             if (info) {
-              m.avatar = info.avatar || m.avatar || "";
-              if (!m.name || m.name === "Unknown") m.name = info.displayName || m.userId;
+              m.avatar = normalizeAvatar(info.avatar) || m.avatar;
+              if (!m.name || m.name === "Unknown") {
+                m.name = info.displayName || info.zaloName || m.userId;
+              }
+              m.gender = parseGender(info.gender);
+              m.dob    = parseDob(info.sdob, info.dob);
+              m.phone  = info.phoneNumber || m.phone;
             }
           });
         } catch (err) {
@@ -385,9 +437,6 @@ export class ZaloManager {
     return rawError;
   }
 
-  // ─────────────────────────────────────────────
-  // joinGroup — Tham gia nhóm qua link
-  // ─────────────────────────────────────────────
   async joinGroup(accountId, link) {
     const api = this.getApi(accountId);
     const accInfo = this.getAccounts().find((a) => a.accountId === accountId);
@@ -402,15 +451,11 @@ export class ZaloManager {
     }
 
     try {
-      // Thử lấy thông tin nhóm trước để check đã là member chưa
       let groupInfo = null;
       try {
         groupInfo = await api.getGroupLinkInfo({ link, memberPage: 1 });
-      } catch (_) {
-        // Bỏ qua — cứ thử join
-      }
+      } catch (_) {}
 
-      // Nếu đã là thành viên
       if (groupInfo?.isMember === true || groupInfo?.joined === true) {
         console.log(`[joinGroup] ℹ️ accId=${accountId} đã là member của: ${link}`);
         return {
@@ -438,46 +483,32 @@ export class ZaloManager {
 
       console.error(`[joinGroup] ❌ accId=${accountId} link=${link} error:`, msg);
 
-      // Đã là thành viên (Zalo trả lỗi)
       if (
         low.includes("already") || low.includes("member") ||
         low.includes("đã là") || low.includes("joined") ||
         low.includes("tham gia")
       ) {
-        return {
-          success:       true,
-          alreadyMember: true,
-          message:       "Tài khoản đã là thành viên của nhóm này.",
-        };
+        return { success: true, alreadyMember: true, message: "Tài khoản đã là thành viên của nhóm này." };
       }
 
-      // Link hết hạn / không tồn tại
       if (
         low.includes("not found") || low.includes("invalid") ||
         low.includes("expired") || low.includes("404") ||
         low.includes("không tồn tại") || low.includes("hết hạn") ||
         low.includes("invalid link")
       ) {
-        return {
-          success: false,
-          error:   "Link nhóm không hợp lệ hoặc đã hết hạn.",
-        };
+        return { success: false, error: "Link nhóm không hợp lệ hoặc đã hết hạn." };
       }
 
-      // Nhóm đầy / bị hạn chế / bị chặn
       if (
         low.includes("full") || low.includes("limit") ||
         low.includes("restricted") || low.includes("block") ||
         low.includes("banned") || low.includes("spam") ||
         low.includes("429")
       ) {
-        return {
-          success: false,
-          error:   "Nhóm đã đầy hoặc tài khoản bị hạn chế tham gia nhóm.",
-        };
+        return { success: false, error: "Nhóm đã đầy hoặc tài khoản bị hạn chế tham gia nhóm." };
       }
 
-      // Lỗi auth / session
       if (
         low.includes("login") || low.includes("session") ||
         low.includes("token") || low.includes("unauthorized") ||
@@ -491,10 +522,7 @@ export class ZaloManager {
         };
       }
 
-      return {
-        success: false,
-        error:   msg || "Lỗi không xác định khi tham gia nhóm.",
-      };
+      return { success: false, error: msg || "Lỗi không xác định khi tham gia nhóm." };
     }
   }
 
@@ -514,7 +542,6 @@ export class ZaloManager {
       return { success: false, error: "Không có members" };
     }
 
-    // ✅ FIX 2: Chờ _restoreAccounts() xong — _restoreDone đảm bảo accounts Map đã đầy
     if (!this._restoreDone && this._restorePromise) {
       console.log("[runBatchAction] ⏳ Đang chờ restore accounts...");
       await this._restorePromise;
@@ -527,7 +554,6 @@ export class ZaloManager {
       return { success: false, error: "Không có tài khoản nào khả dụng" };
     }
 
-    // ✅ Force reset — không chờ batch cũ, kill ngay
     if (this._batchRunning) {
       console.log("[runBatchAction] ⚠️ Batch cũ chưa dừng — force reset!");
     }
@@ -581,8 +607,8 @@ export class ZaloManager {
             return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
           });
 
-          const anySuccess = actionResults.some(r => r.success);
-          const allSuccess = actionResults.every(r => r.success);
+          const anySuccess    = actionResults.some(r => r.success);
+          const allSuccess    = actionResults.every(r => r.success);
           const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
 
           const summaryParts = actionResults.map(r => {
