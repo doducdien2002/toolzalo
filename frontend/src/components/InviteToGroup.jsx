@@ -105,7 +105,7 @@ export default function InviteToGroup() {
     socket.on("disconnect", () => console.log("[Socket] Disconnected"));
 
     return () => socket.disconnect();
-  }, []);
+  }, [addLog]);
 
   // Auto-scroll logs
   useEffect(() => {

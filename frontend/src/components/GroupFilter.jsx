@@ -134,8 +134,8 @@ export default function GroupFilter() {
               <textarea className="gf-input" value={cookie} onChange={e => setCookie(e.target.value)} rows={3}
                 style={{ width: "100%", padding: "7px 10px", borderRadius: 7, border: "1px solid #d1d5db", background: "#fff", color: "#111827", fontSize: 12, fontFamily: "monospace", resize: "vertical", minHeight: 60 }} />
               <div style={{ marginTop: 5, display: "flex", gap: 12 }}>
-                <a href="#" style={{ fontSize: 11, color: "#2563eb", textDecoration: "none" }}>Hướng dẫn lấy cookie</a>
-                <a href="#" style={{ fontSize: 11, color: "#dc2626", textDecoration: "none" }}>Cần lưu ý!!!</a>
+            <button onClick={() => {}} style={{ fontSize: 11, color: "#2563eb", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>Hướng dẫn lấy cookie</button>
+<button onClick={() => {}} style={{ fontSize: 11, color: "#dc2626", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>Cần lưu ý!!!</button>
               </div>
             </div>
 
