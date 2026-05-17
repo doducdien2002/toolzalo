@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { io } from "socket.io-client";
 
-// ── Đổi URL này nếu cần ──────────────────────────────────────────────────────
 const SOCKET_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
 const BG  = ["#dbeafe","#fce7f3","#d1fae5","#fef3c7","#ede9fe","#fee2e2","#e0f2fe"];
@@ -32,10 +31,15 @@ export default function InviteToGroup() {
   const [loadingAccs,  setLoadingAccs]  = useState(false);
   const [loadingGroups,setLoadingGroups]= useState(false);
   const [loadingFriends,setLoadingFriends]= useState(false);
-  const [inviteResults, setInviteResults] = useState({}); // { userId: "success"|"fail"|"partial" }
+  const [inviteResults, setInviteResults] = useState({});
 
   const socketRef = useRef(null);
   const logsEndRef = useRef(null);
+
+  // ── addLog phải khai báo TRƯỚC useEffect ──────────────────────────────────
+  const addLog = useCallback((msg, type = "info") => {
+    setLogs(p => [...p, { time: new Date().toLocaleTimeString("vi-VN"), msg, type }]);
+  }, []);
 
   // ── Socket setup ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -73,7 +77,6 @@ export default function InviteToGroup() {
       addLog(`⚠️ [Nhóm] ${err.accountName || err.accountId}: ${err.message}`, "warn");
     });
 
-    // ── Invite progress events ──
     socket.on("invite:progress", (data) => {
       const { done, total, name, userId, success, partial, error, groupResults = [] } = data;
       setProgress({ done, total });
@@ -112,10 +115,6 @@ export default function InviteToGroup() {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
 
-  const addLog = useCallback((msg, type = "info") => {
-    setLogs(p => [...p, { time: new Date().toLocaleTimeString("vi-VN"), msg, type }]);
-  }, []);
-
   // ── Load data ─────────────────────────────────────────────────────────────
   const loadGroups = () => {
     if (!selAccIds.length) { addLog("⚠️ Chưa chọn tài khoản để tải nhóm", "warn"); return; }
@@ -135,7 +134,7 @@ export default function InviteToGroup() {
   };
 
   // ── Toggle helpers ────────────────────────────────────────────────────────
-  const filteredGroups  = groups.filter(g  => g.name?.toLowerCase().includes(groupSearch.toLowerCase()));
+  const filteredGroups  = groups.filter(g => g.name?.toLowerCase().includes(groupSearch.toLowerCase()));
   const filteredFriends = (() => {
     let list = friends;
     if (filterStatus !== "Tất cả tình trạng") list = list.filter(f => f.status === filterStatus);
@@ -143,12 +142,12 @@ export default function InviteToGroup() {
     return list;
   })();
 
-  const toggleAcc    = id => setSelAccIds(p    => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
-  const toggleAllAcc = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
-  const toggleGroup  = id => setSelGroupIds(p  => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
-  const toggleAllGroups = () => setSelGroupIds(selGroupIds.length === filteredGroups.length ? [] : filteredGroups.map(g => g.groupId));
-  const toggleFriend = id => setSelFriendIds(p => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
-  const toggleAllFriends = () => setSelFriendIds(selFriendIds.length === filteredFriends.length ? [] : filteredFriends.map(f => f.userId));
+  const toggleAcc       = id => setSelAccIds(p    => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
+  const toggleAllAcc    = ()  => setSelAccIds(selAccIds.length === accounts.length ? [] : accounts.map(a => a.accountId));
+  const toggleGroup     = id => setSelGroupIds(p  => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
+  const toggleAllGroups = ()  => setSelGroupIds(selGroupIds.length === filteredGroups.length ? [] : filteredGroups.map(g => g.groupId));
+  const toggleFriend    = id => setSelFriendIds(p => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
+  const toggleAllFriends= ()  => setSelFriendIds(selFriendIds.length === filteredFriends.length ? [] : filteredFriends.map(f => f.userId));
 
   // ── Run / Stop ────────────────────────────────────────────────────────────
   const handleRun = () => {
