@@ -192,20 +192,18 @@ export class ZaloManager {
       console.log(`[addAccount] ✅ Listener started for ${accountId}`);
       await new Promise(r => setTimeout(r, 3000));
 
-      // ── FIX: fetchAccountInfo() trả về User trực tiếp, không phải { profile: User } ──
       const profile = await api.fetchAccountInfo();
       console.log(`[addAccount] fetchAccountInfo keys:`, Object.keys(profile || {}));
-npm
+
       const info = {
         id:           profile?.userId      || accountId,
         name:         profile?.displayName || profile?.zaloName || profile?.username || "Unknown",
         phone:        profile?.phoneNumber || "",
         avatar:       normalizeAvatar(profile?.avatar || ""),
-        // ── Các field mới lấy đầy đủ từ User model ──
-        dob:          parseDob(profile?.sdob, profile?.dob),          // "DD/MM/YYYY"
-        gender:       parseGender(profile?.gender),                    // 0=Nam, 1=Nữ
-        lastInteract: parseLastAction(profile?.lastActionTime),        // timestamp ms
-        status:       parseStatus(profile?.isActive),                  // isActive 0/1
+        dob:          parseDob(profile?.sdob, profile?.dob),
+        gender:       parseGender(profile?.gender),
+        lastInteract: parseLastAction(profile?.lastActionTime),
+        status:       parseStatus(profile?.isActive),
       };
 
       this.accounts.set(accountId, { api, info, status: info.status, cookie, imei, userAgent });
@@ -280,8 +278,8 @@ npm
           stt:    idx + 1,
           userId: memberId,
           name:   m.dName || m.displayName || m.zaloName || "Unknown",
-          gender: parseGender(m.gender),           // FIX: 0=Nam, 1=Nữ
-          dob:    parseDob(m.sdob, m.dob),          // FIX: sdob ưu tiên
+          gender: parseGender(m.gender),
+          dob:    parseDob(m.sdob, m.dob),
           phone:  m.phoneNumber || m.phone || "",
           role,
           avatar: normalizeAvatar(m.avatar),
@@ -532,7 +530,21 @@ npm
     friendMsg, messageText, imageSources = [],
     delayMin = 3, delayMax = 8, interval2Loop = 5, maxLoops = 1,
   }) {
-    console.log(`[runBatchAction] 🚀 Nhận batch: ${members?.length} members, ${accountIds?.length} accounts`);
+    // ── FIX 1: Chặn gọi 2 lần — trả về lỗi ngay thay vì force reset ──
+    if (this._batchRunning) {
+      console.warn("[runBatchAction] ⚠️ Batch đang chạy, bỏ qua request mới!");
+      return { success: false, error: "Batch đang chạy, vui lòng chờ hoặc dừng batch hiện tại." };
+    }
+
+    // ── FIX 2: Dedupe members theo userId — tránh xử lý trùng người ──
+    const seenIds = new Set();
+    members = (members || []).filter(m => {
+      if (!m.userId || seenIds.has(m.userId)) return false;
+      seenIds.add(m.userId);
+      return true;
+    });
+
+    console.log(`[runBatchAction] 🚀 Nhận batch: ${members?.length} members (sau dedupe), ${accountIds?.length} accounts`);
     console.log(`[runBatchAction] Hành động: addFriend=${doAddFriend}, sendMsg=${doSendMessage}, sendImg=${doSendImage}`);
     console.log(`[runBatchAction] Members:`, members?.map(m => `${m.name}(${m.userId})`));
 
@@ -554,9 +566,6 @@ npm
       return { success: false, error: "Không có tài khoản nào khả dụng" };
     }
 
-    if (this._batchRunning) {
-      console.log("[runBatchAction] ⚠️ Batch cũ chưa dừng — force reset!");
-    }
     this._batchRunning = true;
     this._batchAbort   = false;
 
