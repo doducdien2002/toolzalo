@@ -35,7 +35,6 @@ function groupLinkToKey(link) {
 }
 
 // ── Load sentLog từ Firestore → { ids: Set, details: { [userId]: {...} } } ────
-// Frontend CHỈ ĐỌC — backend lo việc ghi (đảm bảo đồng bộ đa tài khoản)
 async function loadSentFromFirestore(uid, groupLink) {
   if (!uid || !groupLink) return { ids: new Set(), details: {} };
   try {
@@ -55,8 +54,6 @@ async function loadSentFromFirestore(uid, groupLink) {
 }
 
 // ── Xử lý 1 event action:result ──────────────────────────────────────────────
-// Frontend CHỈ cập nhật store local, KHÔNG ghi Firestore
-// (backend đã ghi rồi, tránh double-write)
 function handleActionResult(result, store) {
   const { userId, accountName, status, actions = [] } = result;
   if (!userId) return;
@@ -87,8 +84,6 @@ function handleActionResult(result, store) {
   store.deselectMember(userId);
   store.incrementProcessed();
 
-  // ✅ Chỉ cập nhật store local — KHÔNG gọi saveSentToFirestore nữa
-  // Backend đã ghi Firestore sau mỗi action thành công
   const hasSuccess = actions.some(a => a.success);
   if (hasSuccess) {
     const successBadges = badges.filter(b => b.success);
@@ -101,7 +96,10 @@ function handleActionResult(result, store) {
 function loadGroupLinks() {
   try {
     const saved = localStorage.getItem("groupLinks");
-    return saved ? JSON.parse(saved) : [];
+    if (!saved) return [];
+    const parsed = JSON.parse(saved);
+    // Dedup khi load để tránh data bẩn từ lần trước
+    return [...new Set(parsed.map(l => (l || "").trim()).filter(Boolean))];
   } catch {
     return [];
   }
@@ -144,7 +142,6 @@ export const useStore = create((set, get) => {
     get().addLog(result);
   });
 
-  // ✅ Scheduler done → chỉ cập nhật store local
   socket.on("scheduler:done", (data) => {
     if (data.sentUserIds?.length) {
       set(s => ({ sentUserIds: new Set([...s.sentUserIds, ...data.sentUserIds]) }));
@@ -340,8 +337,10 @@ export const useStore = create((set, get) => {
     setGroupLink: (v) => set({ groupLink: v }),
 
     setGroupLinks: (links) => {
-      saveGroupLinks(links);
-      set({ groupLinks: links, groupLink: links[0] || "" });
+      // Dedup trước khi lưu vào store + localStorage
+      const deduped = [...new Set(links.map(l => (l || "").trim()).filter(Boolean))];
+      saveGroupLinks(deduped);
+      set({ groupLinks: deduped, groupLink: deduped[0] || "" });
     },
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -349,14 +348,14 @@ export const useStore = create((set, get) => {
     selectedMembers: [],
     loadingMembers:  false,
 
+    // ── FIX: fetchMembers chỉ dùng links được truyền vào, không fallback ──
     fetchMembers: async (links) => {
-      const { selectedAccountIds, groupLink, groupLinks: storedLinks, _currentUid } = get();
+      const { selectedAccountIds, _currentUid } = get();
 
-      const allLinks = (links && links.length > 0)
-        ? links
-        : (storedLinks && storedLinks.length > 0)
-          ? storedLinks
-          : (groupLink ? [groupLink] : []);
+      // Dedup links đầu vào để chắc chắn không có duplicate
+      const allLinks = links && links.length > 0
+        ? [...new Set(links.map(l => (l || "").trim()).filter(Boolean))]
+        : [];
 
       if (!selectedAccountIds.length) {
         get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn tài khoản trước!" });
@@ -429,7 +428,7 @@ export const useStore = create((set, get) => {
           duration: 4000,
         });
 
-        // ✅ Load sentLog từ Firestore — đọc data backend đã ghi (đồng bộ đa acc)
+        // ✅ Load sentLog từ Firestore
         let mergedIds     = new Set();
         let mergedDetails = {};
         for (const link of allLinks) {
@@ -626,7 +625,6 @@ export const useStore = create((set, get) => {
         await axios.post(`${API}/messages/batch`, {
           accountIds: selectedAccountIds,
           members:    targets,
-          // ✅ Truyền uid + groupLink để backend đồng bộ Firestore
           uid:        _currentUid,
           groupLink:  groupLink,
           ...batchConfig,
@@ -662,52 +660,30 @@ export const useStore = create((set, get) => {
       });
     },
 
-    // ── Socket emit helpers — tự động đính kèm uid + groupLink ───────────────
-    // Dùng các hàm này thay vì gọi socket.emit trực tiếp trong component
-
+    // ── Socket emit helpers ───────────────────────────────────────────────────
     emitSendByPhone: (payload) => {
       const { _currentUid, groupLink } = get();
-      socket.emit("msg:send-by-phone", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLink,
-      });
+      socket.emit("msg:send-by-phone", { ...payload, uid: _currentUid, groupLink });
     },
 
     emitSendByFriends: (payload) => {
       const { _currentUid, groupLink } = get();
-      socket.emit("msg:send-by-friends", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLink,
-      });
+      socket.emit("msg:send-by-friends", { ...payload, uid: _currentUid, groupLink });
     },
 
     emitSendByGroup: (payload) => {
       const { _currentUid, groupLink } = get();
-      socket.emit("msg:send-by-group", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLink,
-      });
+      socket.emit("msg:send-by-group", { ...payload, uid: _currentUid, groupLink });
     },
 
     emitInviteSend: (payload) => {
       const { _currentUid, groupLink } = get();
-      socket.emit("invite:send", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLink,
-      });
+      socket.emit("invite:send", { ...payload, uid: _currentUid, groupLink });
     },
 
     emitAddStranger: (payload) => {
       const { _currentUid, groupLink } = get();
-      socket.emit("invite:add-stranger", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLink,
-      });
+      socket.emit("invite:add-stranger", { ...payload, uid: _currentUid, groupLink });
     },
 
     // ─────────────────────────────────────────────────────────────────────────

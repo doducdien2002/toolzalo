@@ -91,8 +91,6 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
 
 // ══════════════════════════════════════════════════════════════════════════════
 // REPAIR: Sửa phantom documents trong sentLog
-// Gọi 1 lần: POST /api/users/:uid/sentlog/repair
-// Xóa document cũ (bị phantom do set+merge+arrayUnion) rồi tạo lại đúng cách
 // ══════════════════════════════════════════════════════════════════════════════
 
 app.post("/api/users/:uid/sentlog/repair", async (req, res) => {
@@ -105,7 +103,6 @@ app.post("/api/users/:uid/sentlog/repair", async (req, res) => {
     let repaired = 0;
     for (const docSnap of snap.docs) {
       const data = docSnap.data();
-      // Xóa phantom document rồi tạo lại bằng set() thuần — không dùng merge
       await docSnap.ref.delete();
       await docSnap.ref.set({
         groupLink: data.groupLink || "",
@@ -126,24 +123,15 @@ app.post("/api/users/:uid/sentlog/repair", async (req, res) => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
-// FIRESTORE SYNC — lưu sentLog từ backend (đồng bộ đa tài khoản)
+// FIRESTORE SYNC
 // ══════════════════════════════════════════════════════════════════════════════
 
-/**
- * Chuyển groupLink thành Firestore document key an toàn
- */
 function groupLinkToKey(link) {
   return (link || "unknown")
     .replace(/https?:\/\//g, "")
     .replace(/[^a-zA-Z0-9]/g, "_");
 }
 
-/**
- * Ghi sentLog vào Firestore Admin SDK
- * - Dùng update() trước (document đã tồn tại → arrayUnion userId)
- * - Nếu chưa tồn tại (NOT_FOUND) → set() tạo mới
- * - Đảm bảo không bị "phantom document" như khi dùng set+merge+arrayUnion
- */
 async function saveSentAdmin(uid, groupLink, userId, badges, accountName) {
   if (!adminDb || !uid || !groupLink || !userId) return;
   try {
@@ -164,10 +152,8 @@ async function saveSentAdmin(uid, groupLink, userId, badges, accountName) {
     };
 
     try {
-      // Thử update trước — chỉ hoạt động nếu document đã tồn tại
       await ref.update(updateData);
     } catch (updateErr) {
-      // Document chưa tồn tại → tạo mới bằng set()
       const isNotFound =
         updateErr.code === 5 ||
         updateErr.code === "NOT_FOUND" ||
@@ -641,7 +627,7 @@ const checkIsFriend = async (api, userId) => {
 };
 
 // ══════════════════════════════════════════════════════════════════════════════
-// HELPER: parse kết quả mời nhóm từ Zalo API
+// HELPER: parse kết quả mời nhóm
 // ══════════════════════════════════════════════════════════════════════════════
 function parseInviteResult(result, groupIds) {
   console.log(`[invite] raw API result:`, JSON.stringify(result));
@@ -712,7 +698,7 @@ function parseInviteResult(result, groupIds) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// HELPER: parse kết quả addUserToGroup từ Zalo API
+// HELPER: parse kết quả addUserToGroup
 // ══════════════════════════════════════════════════════════════════════════════
 function parseAddUserResult(result, userId, groupId) {
   console.log(`[add-stranger] raw API result:`, JSON.stringify(result));
@@ -745,8 +731,7 @@ function parseAddUserResult(result, userId, groupId) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// runSendLoop — vòng lặp gửi tin chính
-// ĐÃ THÊM: saveSentAdmin() sau mỗi action thành công để đồng bộ Firestore
+// runSendLoop — FIX: thêm socket.connected check để dừng khi client disconnect
 // ══════════════════════════════════════════════════════════════════════════════
 
 const runSendLoop = async (socket, {
@@ -769,15 +754,15 @@ const runSendLoop = async (socket, {
   let done = 0, successCount = 0, failCount = 0;
   socket._stopMsg = false;
 
-  // Lấy uid và groupLink từ socket (được set lúc nhận event)
   const uid       = socket._uid       || null;
   const groupLink = socket._groupLink || null;
 
   console.log(`[${label}] ▶ START ${total} targets | uid=${uid} groupLink=${groupLink}`);
 
   for (const target of targets) {
-    if (socket._stopMsg) {
-      console.log(`[${label}] ⏹ Dừng tại ${done}/${total}`);
+    // ✅ FIX: kiểm tra cả _stopMsg lẫn socket.connected
+    if (socket._stopMsg || !socket.connected) {
+      console.log(`[${label}] ⏹ Dừng tại ${done}/${total} | connected=${socket.connected}`);
       break;
     }
 
@@ -878,7 +863,6 @@ const runSendLoop = async (socket, {
 
       successCount++;
 
-      // ✅ Đồng bộ Firestore Admin — đa tài khoản đều ghi vào cùng 1 chỗ
       if (uid && groupLink && successBadges.length > 0) {
         saveSentAdmin(uid, groupLink, finalUid, successBadges, accName);
       }
@@ -925,7 +909,7 @@ const runSendLoop = async (socket, {
       }
     }
 
-    if (!socket._stopMsg) {
+    if (!socket._stopMsg && socket.connected) {
       const ms = random(delay_min, delay_max) * 1000;
       await sleep(ms);
     }
@@ -1245,13 +1229,11 @@ io.on("connection", (socket) => {
   });
 
   // ── msg:send-by-phone ────────────────────────────────────────────────────────
-  // Nhận thêm uid + groupLink để đồng bộ Firestore
   socket.on("msg:send-by-phone", async (payload) => {
     const { accountIds, phones, doAddFriend, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax,
             uid, groupLink } = payload;
 
-    // Lưu vào socket để runSendLoop dùng
     if (uid)       socket._uid       = uid;
     if (groupLink) socket._groupLink = groupLink;
 
@@ -1348,7 +1330,11 @@ io.on("connection", (socket) => {
     console.log(`[invite:send] ▶ START ${total} friends → ${groupIds.length} groups`);
 
     for (const friend of friends) {
-      if (socket._stopInvite) { console.log(`[invite:send] ⏹ Dừng tại ${done}/${total}`); break; }
+      // ✅ FIX: kiểm tra cả _stopInvite lẫn socket.connected
+      if (socket._stopInvite || !socket.connected) {
+        console.log(`[invite:send] ⏹ Dừng tại ${done}/${total} | connected=${socket.connected}`);
+        break;
+      }
 
       const userId   = friend.userId || friend.uid || "";
       const userName = friend.name   || userId;
@@ -1375,7 +1361,6 @@ io.on("connection", (socket) => {
         const allSuccess   = groupResults.every(r => r.success);
         if (anySuccess) successCount++; else failCount++;
 
-        // ✅ Đồng bộ Firestore khi mời thành công
         if (anySuccess && currentUid && currentGroupLink) {
           const badges = groupResults
             .filter(r => r.success)
@@ -1416,7 +1401,7 @@ io.on("connection", (socket) => {
         }
       }
 
-      if (!socket._stopInvite) {
+      if (!socket._stopInvite && socket.connected) {
         const ms = random(delay_min, delay_max) * 1000;
         await sleep(ms);
       }
@@ -1460,8 +1445,9 @@ io.on("connection", (socket) => {
     console.log(`[invite:add-stranger] ▶ START ${total} users → ${groupIds.length} groups`);
 
     for (const user of users) {
-      if (socket._stopAddStranger) {
-        console.log(`[invite:add-stranger] ⏹ Dừng tại ${done}/${total}`);
+      // ✅ FIX: kiểm tra cả _stopAddStranger lẫn socket.connected
+      if (socket._stopAddStranger || !socket.connected) {
+        console.log(`[invite:add-stranger] ⏹ Dừng tại ${done}/${total} | connected=${socket.connected}`);
         break;
       }
 
@@ -1535,7 +1521,6 @@ io.on("connection", (socket) => {
       const allSuccess = groupResults.length > 0 && groupResults.every(r => r.success);
       if (anySuccess) successCount++; else failCount++;
 
-      // ✅ Đồng bộ Firestore khi thêm thành công
       if (anySuccess && currentUid && currentGroupLink) {
         const badges = groupResults
           .filter(r => r.success)
@@ -1553,7 +1538,7 @@ io.on("connection", (socket) => {
 
       if (socket._stopAddStranger) break;
 
-      if (done < total) {
+      if (done < total && socket.connected) {
         const ms = random(delay_min, delay_max) * 1000;
         await sleep(ms);
       }
@@ -1570,8 +1555,24 @@ io.on("connection", (socket) => {
 
   socket.on("invite:stop", () => { socket._stopInvite = true; console.log("[invite:stop] ⏹ Dừng mời"); });
   socket.on("msg:stop",    () => { socket._stopMsg    = true; console.log("[msg:stop] ⏹ Dừng"); });
-  socket.on("batch:stop",  () => { zaloManager.stopBatch(); });
-  socket.on("disconnect",  () => console.log("Client disconnected:", socket.id));
+
+  // ✅ FIX: batch:stop giờ set tất cả stop flags, không chỉ gọi zaloManager.stopBatch()
+  socket.on("batch:stop", () => {
+    zaloManager.stopBatch();              // dừng runBatchAction trong ZaloManager
+    socket._stopMsg         = true;      // dừng runSendLoop
+    socket._stopInvite      = true;      // dừng invite:send
+    socket._stopAddStranger = true;      // dừng invite:add-stranger
+    console.log("[batch:stop] ⏹ Đã set tất cả stop flags");
+  });
+
+  // ✅ FIX: tự động set stop flags khi client disconnect
+  socket.on("disconnect", () => {
+    socket._stopMsg         = true;
+    socket._stopInvite      = true;
+    socket._stopAddStranger = true;
+    zaloManager.stopBatch();
+    console.log("Client disconnected:", socket.id);
+  });
 });
 
 app.use((err, req, res, next) => {

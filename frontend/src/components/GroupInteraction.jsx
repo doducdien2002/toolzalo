@@ -97,6 +97,18 @@ function isGroupLink(val) {
   return val.includes("zalo.me") || val.startsWith("http");
 }
 
+// ── normalize sentUserIds để so sánh đúng dù userId là string hay number ──
+function normalizeSentIds(sentUserIds) {
+  if (!sentUserIds || sentUserIds.size === 0) return new Set();
+  const normalized = new Set();
+  sentUserIds.forEach(id => normalized.add(String(id)));
+  return normalized;
+}
+
+function isSentUser(sentSet, userId) {
+  return sentSet.has(String(userId));
+}
+
 // ── Multi-link/ID input component ──
 function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selectedAccountIds }) {
   const [expanded, setExpanded] = useState(false);
@@ -113,7 +125,6 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
 
   const linkCount = groupLinks.filter(Boolean).length;
 
-  // Hiển thị badge phân loại cho từng entry
   const renderEntryBadge = (val) => {
     if (isGroupLink(val)) return "🔗";
     if (/^\d{10,}$/.test(val)) return "🆔";
@@ -130,9 +141,12 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
             placeholder="https://zalo.me/g/xxxxxx hoặc Group ID"
             value={groupLinks[0] || ""}
             onChange={(e) => {
-              const newLinks = [...groupLinks];
-              newLinks[0] = e.target.value;
-              onChange(newLinks.filter(Boolean));
+              const val = e.target.value.trim();
+              if (val) {
+                onChange([val]);
+              } else {
+                onChange([]);
+              }
             }}
             style={{ paddingRight: 80 }}
           />
@@ -239,14 +253,14 @@ const ROLE_FILTERS = [
   { value: "unsent",   label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
 ];
 
-function filterByRole(members, roleFilter, sentUserIds) {
+function filterByRole(members, roleFilter, sentSet) {
   switch (roleFilter) {
     case "leader":  return members.filter(m => m.role === "Trưởng nhóm");
     case "deputy":  return members.filter(m => m.role === "Phó nhóm");
     case "admin":   return members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm");
     case "member":  return members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
-    case "sent":    return members.filter(m => sentUserIds?.has(m.userId));
-    case "unsent":  return members.filter(m => !sentUserIds?.has(m.userId));
+    case "sent":    return members.filter(m => isSentUser(sentSet, m.userId));
+    case "unsent":  return members.filter(m => !isSentUser(sentSet, m.userId));
     default:        return members;
   }
 }
@@ -256,7 +270,8 @@ export function GroupInteraction() {
   const { user } = useAuth();
 
   const {
-    groupLink, setGroupLink,
+    groupLinks: storeGroupLinks,
+    setGroupLinks,
     fetchMembers, loadingMembers,
     members, selectedMembers,
     toggleSelectMember, toggleSelectAllMembers,
@@ -267,16 +282,26 @@ export function GroupInteraction() {
     sentUserIds, sentDetails,
   } = useStore();
 
-  const [groupLinks, setGroupLinks] = useState(groupLink ? [groupLink] : []);
+  // ── normalize sentUserIds 1 lần duy nhất ──
+  const sentSet = React.useMemo(() => normalizeSentIds(sentUserIds), [sentUserIds]);
 
+  // ── Dùng groupLinks từ store làm source of truth (đã persist localStorage) ──
+  const [groupLinks, setGroupLinksLocal] = useState(
+    storeGroupLinks && storeGroupLinks.length > 0 ? storeGroupLinks : []
+  );
+
+  // ── FIX: sync local state ↔ store, tránh duplicate ──
   const handleGroupLinksChange = (links) => {
-    setGroupLinks(links);
-    setGroupLink(links[0] || "");
+    // Dedup trước khi lưu
+    const deduped = [...new Set(links.map(l => l.trim()).filter(Boolean))];
+    setGroupLinksLocal(deduped);
+    setGroupLinks(deduped); // lưu vào store + localStorage
   };
 
+  // ── FIX: luôn truyền groupLinks array, không để undefined ──
   const handleFetchMembers = () => {
     if (typeof fetchMembers === "function") {
-      fetchMembers(groupLinks.length > 1 ? groupLinks : undefined);
+      fetchMembers(groupLinks);
     }
   };
 
@@ -313,8 +338,8 @@ export function GroupInteraction() {
     deputy: members.filter(m => m.role === "Phó nhóm").length,
     admin:  members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm").length,
     member: members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm").length,
-    sent:   sentUserIds?.size || 0,
-    unsent: members.filter(m => !sentUserIds?.has(m.userId)).length,
+    sent:   members.filter(m => isSentUser(sentSet, m.userId)).length,
+    unsent: members.filter(m => !isSentUser(sentSet, m.userId)).length,
   };
 
   return (
@@ -338,9 +363,9 @@ export function GroupInteraction() {
               🔗 Nhóm: <b>{groupLinks.length}</b>
             </div>
           )}
-          {sentUserIds?.size > 0 && (
+          {sentSet.size > 0 && (
             <div className={styles.statChip} style={{ color: "#10b981" }}>
-              📬 Đã nhắn: <b>{sentUserIds.size}</b>
+              📬 Đã nhắn: <b>{sentSet.size}</b>
             </div>
           )}
           {running && countdown > 0 && (
@@ -462,7 +487,7 @@ export function GroupInteraction() {
             loading={loadingMembers}
             searchText={searchText}
             setSearchText={setSearchText}
-            sentUserIds={sentUserIds}
+            sentSet={sentSet}
             sentDetails={sentDetails}
           />
         )}
@@ -503,7 +528,7 @@ export function GroupInteraction() {
 function MemberTable({
   members, roleFilter, selectedMembers, onToggle, onToggleAll,
   onSelectRange, onClearRange, loading, searchText, setSearchText,
-  sentUserIds, sentDetails,
+  sentSet, sentDetails,
 }) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
@@ -516,7 +541,7 @@ function MemberTable({
     <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link hoặc Group ID rồi nhấn "Quét" để bắt đầu</div></div>
   );
 
-  const afterRole = filterByRole(members, roleFilter, sentUserIds);
+  const afterRole = filterByRole(members, roleFilter, sentSet);
 
   const filtered = afterRole.filter((m) => {
     const q = (searchText || "").toLowerCase();
@@ -561,7 +586,7 @@ function MemberTable({
     }
   };
 
-  const sentCount  = filtered.filter(m => sentUserIds?.has(m.userId)).length;
+  const sentCount  = filtered.filter(m => isSentUser(sentSet, m.userId)).length;
   const filterLabel = ROLE_FILTERS.find(f => f.value === roleFilter)?.label || "";
 
   return (
@@ -627,8 +652,8 @@ function MemberTable({
           ) : (
             filtered.map((m, idx) => {
               const sel        = selectedMembers.includes(m.userId);
-              const isSent     = sentUserIds?.has(m.userId);
-              const sentDetail = sentDetails?.[m.userId] || null;
+              const isSent     = isSentUser(sentSet, m.userId);
+              const sentDetail = sentDetails?.[String(m.userId)] || sentDetails?.[m.userId] || null;
               return (
                 <tr
                   key={m.userId || m.stt}
