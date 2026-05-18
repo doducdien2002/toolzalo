@@ -19,6 +19,7 @@ import { ZaloManager } from "./services/ZaloManager.js";
 import { QrLoginService } from "./services/QrLoginService.js";
 import { SchedulerService } from "./services/SchedulerService.js";
 import healthRouter from "./routes/health.js";
+import { adminDb, adminFieldValue } from "./firebaseAdmin.js";
 
 dotenv.config();
 process.env.TZ = "Asia/Ho_Chi_Minh";
@@ -87,6 +88,114 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// ══════════════════════════════════════════════════════════════════════════════
+// REPAIR: Sửa phantom documents trong sentLog
+// Gọi 1 lần: POST /api/users/:uid/sentlog/repair
+// Xóa document cũ (bị phantom do set+merge+arrayUnion) rồi tạo lại đúng cách
+// ══════════════════════════════════════════════════════════════════════════════
+
+app.post("/api/users/:uid/sentlog/repair", async (req, res) => {
+  if (!adminDb) return res.status(500).json({ success: false, error: "adminDb không khả dụng" });
+  const { uid } = req.params;
+  try {
+    const sentLogRef = adminDb.collection("users").doc(uid).collection("sentLog");
+    const snap       = await sentLogRef.get();
+
+    let repaired = 0;
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data();
+      // Xóa phantom document rồi tạo lại bằng set() thuần — không dùng merge
+      await docSnap.ref.delete();
+      await docSnap.ref.set({
+        groupLink: data.groupLink || "",
+        updatedAt: new Date().toISOString(),
+        userIds:   Array.isArray(data.userIds) ? data.userIds : [],
+        users:     (typeof data.users === "object" && data.users) ? data.users : {},
+      });
+      repaired++;
+      console.log(`[repair] ✅ ${docSnap.id} → ${(data.userIds || []).length} userIds`);
+    }
+
+    console.log(`[repair] 🏁 uid=${uid} repaired=${repaired} docs`);
+    res.json({ success: true, repaired });
+  } catch (err) {
+    console.error("[repair] ❌", err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+// FIRESTORE SYNC — lưu sentLog từ backend (đồng bộ đa tài khoản)
+// ══════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Chuyển groupLink thành Firestore document key an toàn
+ */
+function groupLinkToKey(link) {
+  return (link || "unknown")
+    .replace(/https?:\/\//g, "")
+    .replace(/[^a-zA-Z0-9]/g, "_");
+}
+
+/**
+ * Ghi sentLog vào Firestore Admin SDK
+ * - Dùng update() trước (document đã tồn tại → arrayUnion userId)
+ * - Nếu chưa tồn tại (NOT_FOUND) → set() tạo mới
+ * - Đảm bảo không bị "phantom document" như khi dùng set+merge+arrayUnion
+ */
+async function saveSentAdmin(uid, groupLink, userId, badges, accountName) {
+  if (!adminDb || !uid || !groupLink || !userId) return;
+  try {
+    const key = groupLinkToKey(groupLink);
+    const ref = adminDb
+      .collection("users").doc(uid)
+      .collection("sentLog").doc(key);
+
+    const updateData = {
+      groupLink,
+      updatedAt: new Date().toISOString(),
+      userIds:   adminFieldValue.arrayUnion(userId),
+      [`users.${userId}`]: {
+        badges:      badges || [],
+        accountName: accountName || "",
+        sentAt:      new Date().toISOString(),
+      },
+    };
+
+    try {
+      // Thử update trước — chỉ hoạt động nếu document đã tồn tại
+      await ref.update(updateData);
+    } catch (updateErr) {
+      // Document chưa tồn tại → tạo mới bằng set()
+      const isNotFound =
+        updateErr.code === 5 ||
+        updateErr.code === "NOT_FOUND" ||
+        (updateErr.message || "").toLowerCase().includes("not found") ||
+        (updateErr.message || "").toLowerCase().includes("no document");
+
+      if (isNotFound) {
+        await ref.set({
+          groupLink,
+          updatedAt: new Date().toISOString(),
+          userIds:   [userId],
+          [`users.${userId}`]: {
+            badges:      badges || [],
+            accountName: accountName || "",
+            sentAt:      new Date().toISOString(),
+          },
+        });
+        console.log(`[saveSentAdmin] 🆕 Created doc uid=${uid} group=${key} userId=${userId}`);
+      } else {
+        throw updateErr;
+      }
+    }
+
+    console.log(`[saveSentAdmin] ✅ Synced uid=${uid} userId=${userId} group=${key}`);
+  } catch (err) {
+    console.error("[saveSentAdmin] ❌ lỗi:", err.message);
+  }
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ZALO GROUP SEARCH
@@ -533,20 +642,16 @@ const checkIsFriend = async (api, userId) => {
 
 // ══════════════════════════════════════════════════════════════════════════════
 // HELPER: parse kết quả mời nhóm từ Zalo API
-// Zalo có thể trả về nhiều dạng response khác nhau, hàm này chuẩn hóa tất cả
 // ══════════════════════════════════════════════════════════════════════════════
 function parseInviteResult(result, groupIds) {
-  // Log để debug nếu cần
   console.log(`[invite] raw API result:`, JSON.stringify(result));
 
-  // Trường hợp 1: result là null/undefined → coi như thành công toàn bộ
   if (result == null) {
     return groupIds.map(gid => ({
       groupId: gid, success: true, errorCode: 0, message: "Mời thành công",
     }));
   }
 
-  // Trường hợp 2: result có error_code ở top-level (toàn bộ request lỗi)
   if (typeof result.error_code === "number" && result.error_code !== 0) {
     return groupIds.map(gid => ({
       groupId: gid, success: false,
@@ -555,7 +660,6 @@ function parseInviteResult(result, groupIds) {
     }));
   }
 
-  // Trường hợp 3: có grid_message_map (dạng chuẩn nhất)
   const gridMap =
     result?.grid_message_map ||
     result?.data?.grid_message_map ||
@@ -565,18 +669,13 @@ function parseInviteResult(result, groupIds) {
   if (gridMap && typeof gridMap === "object") {
     return groupIds.map(gid => {
       const v = gridMap[gid] ?? gridMap[String(gid)];
-
-      // Không có entry trong map → Zalo không báo lỗi = thành công
       if (v == null) {
         return { groupId: gid, success: true, errorCode: 0, message: "Mời thành công" };
       }
-
-      // error_code = 0, undefined, hoặc null → thành công
       const isSuccess =
         v.error_code === 0 ||
         v.error_code === undefined ||
         v.error_code === null;
-
       return {
         groupId:   gid,
         success:   isSuccess,
@@ -586,7 +685,6 @@ function parseInviteResult(result, groupIds) {
     });
   }
 
-  // Trường hợp 4: result có dạng mảng
   if (Array.isArray(result)) {
     const byGroup = new Map(result.map(r => [String(r.groupId || r.group_id || ""), r]));
     return groupIds.map(gid => {
@@ -601,14 +699,12 @@ function parseInviteResult(result, groupIds) {
     });
   }
 
-  // Trường hợp 5: result top-level error_code = 0 hoặc không có lỗi → thành công
   if (result.error_code === 0 || result.error_code == null) {
     return groupIds.map(gid => ({
       groupId: gid, success: true, errorCode: 0, message: "Mời thành công",
     }));
   }
 
-  // Fallback: không nhận ra format → coi thành công để tránh false negative
   console.warn(`[invite] Không nhận ra format response, coi là thành công`);
   return groupIds.map(gid => ({
     groupId: gid, success: true, errorCode: 0, message: "Mời thành công",
@@ -621,12 +717,10 @@ function parseInviteResult(result, groupIds) {
 function parseAddUserResult(result, userId, groupId) {
   console.log(`[add-stranger] raw API result:`, JSON.stringify(result));
 
-  // Nếu result null/undefined → coi thành công
   if (result == null) {
     return { groupId, userId, success: true, errorCode: 0, message: "Thêm thành công" };
   }
 
-  // Có errorMembers → kiểm tra userId có trong đó không
   if (result.errorMembers && Array.isArray(result.errorMembers)) {
     const failed = result.errorMembers.includes(String(userId));
     return {
@@ -637,7 +731,6 @@ function parseAddUserResult(result, userId, groupId) {
     };
   }
 
-  // Có error_code top-level
   if (typeof result.error_code === "number") {
     const isSuccess = result.error_code === 0;
     return {
@@ -648,9 +741,13 @@ function parseAddUserResult(result, userId, groupId) {
     };
   }
 
-  // Fallback: coi thành công
   return { groupId, userId, success: true, errorCode: 0, message: "Thêm thành công" };
 }
+
+// ══════════════════════════════════════════════════════════════════════════════
+// runSendLoop — vòng lặp gửi tin chính
+// ĐÃ THÊM: saveSentAdmin() sau mỗi action thành công để đồng bộ Firestore
+// ══════════════════════════════════════════════════════════════════════════════
 
 const runSendLoop = async (socket, {
   label,
@@ -672,7 +769,11 @@ const runSendLoop = async (socket, {
   let done = 0, successCount = 0, failCount = 0;
   socket._stopMsg = false;
 
-  console.log(`[${label}] ▶ START ${total} targets`);
+  // Lấy uid và groupLink từ socket (được set lúc nhận event)
+  const uid       = socket._uid       || null;
+  const groupLink = socket._groupLink || null;
+
+  console.log(`[${label}] ▶ START ${total} targets | uid=${uid} groupLink=${groupLink}`);
 
   for (const target of targets) {
     if (socket._stopMsg) {
@@ -720,6 +821,8 @@ const runSendLoop = async (socket, {
         finalUid = user.userId;
       }
 
+      const successBadges = [];
+
       if (doAddFriend) {
         let isFriend = false;
         try {
@@ -733,6 +836,7 @@ const runSendLoop = async (socket, {
           const msg = (friendMsg || "Xin chào, mình muốn kết bạn!").replace("{name}", displayName);
           try {
             await api.sendFriendRequest(msg, finalUid);
+            successBadges.push({ action: "addFriend", label: "➕ Kết bạn", success: true });
           } catch (err) {
             const errInfo = classifyError(err, accId, accName);
             if (errInfo.type === "auth")           throw Object.assign(new Error(errInfo.message), { classified: errInfo });
@@ -752,6 +856,7 @@ const runSendLoop = async (socket, {
         const text = messageText.replace("{name}", displayName);
         try {
           await api.sendMessage({ msg: text }, finalUid, ThreadType.User);
+          successBadges.push({ action: "sendMessage", label: "💬 Nhắn tin", success: true });
         } catch (err) {
           const errInfo = classifyError(err, accId, accName);
           throw Object.assign(new Error(errInfo.message), { classified: errInfo });
@@ -766,9 +871,18 @@ const runSendLoop = async (socket, {
             { classified: { type: "unknown", accountId: accId, accountName: accName } }
           );
         }
+        if (result.success) {
+          successBadges.push({ action: "sendImage", label: "📩 Gửi ảnh", success: true });
+        }
       }
 
       successCount++;
+
+      // ✅ Đồng bộ Firestore Admin — đa tài khoản đều ghi vào cùng 1 chỗ
+      if (uid && groupLink && successBadges.length > 0) {
+        saveSentAdmin(uid, groupLink, finalUid, successBadges, accName);
+      }
+
       socket.emit("msg:progress", {
         done: ++done, total,
         phone: displayName,
@@ -1130,13 +1244,22 @@ io.on("connection", (socket) => {
     }
   });
 
+  // ── msg:send-by-phone ────────────────────────────────────────────────────────
+  // Nhận thêm uid + groupLink để đồng bộ Firestore
   socket.on("msg:send-by-phone", async (payload) => {
     const { accountIds, phones, doAddFriend, doSendMessage, doSendImage,
-            friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
+            friendMsg, messageText, imageSources, delayMin, delayMax,
+            uid, groupLink } = payload;
+
+    // Lưu vào socket để runSendLoop dùng
+    if (uid)       socket._uid       = uid;
+    if (groupLink) socket._groupLink = groupLink;
+
     if (!phones?.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     if (!accountIds?.length)
       return socket.emit("msg:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
+
     await runSendLoop(socket, {
       label: "send-by-phone", accountIds, targets: phones,
       doAddFriend: !!doAddFriend, doSendMessage: !!doSendMessage, doSendImage: !!doSendImage,
@@ -1145,14 +1268,21 @@ io.on("connection", (socket) => {
     });
   });
 
+  // ── msg:send-by-friends ──────────────────────────────────────────────────────
   socket.on("msg:send-by-friends", async (payload) => {
     const { accountIds, members, friendIds, doSendMessage, doSendImage,
-            friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
+            friendMsg, messageText, imageSources, delayMin, delayMax,
+            uid, groupLink } = payload;
+
+    if (uid)       socket._uid       = uid;
+    if (groupLink) socket._groupLink = groupLink;
+
     const targets = members?.length ? members : (friendIds || []);
     if (!targets.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     if (!accountIds?.length)
       return socket.emit("msg:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
+
     await runSendLoop(socket, {
       label: "send-by-friends", accountIds, targets,
       doAddFriend: false, doSendMessage: !!doSendMessage, doSendImage: !!doSendImage,
@@ -1161,14 +1291,21 @@ io.on("connection", (socket) => {
     });
   });
 
+  // ── msg:send-by-group ────────────────────────────────────────────────────────
   socket.on("msg:send-by-group", async (payload) => {
     const { accountIds, members, memberIds, doAddFriend, doSendMessage, doSendImage,
-            friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
+            friendMsg, messageText, imageSources, delayMin, delayMax,
+            uid, groupLink } = payload;
+
+    if (uid)       socket._uid       = uid;
+    if (groupLink) socket._groupLink = groupLink;
+
     const targets = members?.length ? members : (memberIds || []);
     if (!targets.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     if (!accountIds?.length)
       return socket.emit("msg:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
+
     await runSendLoop(socket, {
       label: "send-by-group", accountIds, targets,
       doAddFriend: !!doAddFriend, doSendMessage: !!doSendMessage, doSendImage: !!doSendImage,
@@ -1177,6 +1314,7 @@ io.on("connection", (socket) => {
     });
   });
 
+  // ── invite:send ──────────────────────────────────────────────────────────────
   socket.on("invite:send", async (payload) => {
     const {
       accountIds = [],
@@ -1184,7 +1322,12 @@ io.on("connection", (socket) => {
       groupIds   = [],
       delayMin   = 3,
       delayMax   = 8,
+      uid,
+      groupLink: payloadGroupLink,
     } = payload;
+
+    if (uid)              socket._uid       = uid;
+    if (payloadGroupLink) socket._groupLink = payloadGroupLink;
 
     if (!friends.length)
       return socket.emit("invite:done", { total: 0, successCount: 0, failCount: 0 });
@@ -1198,6 +1341,9 @@ io.on("connection", (socket) => {
     const delay_max = delayMax ?? 8;
     let done = 0, successCount = 0, failCount = 0;
     socket._stopInvite = false;
+
+    const currentUid       = socket._uid;
+    const currentGroupLink = socket._groupLink;
 
     console.log(`[invite:send] ▶ START ${total} friends → ${groupIds.length} groups`);
 
@@ -1223,14 +1369,19 @@ io.on("connection", (socket) => {
       }
 
       try {
-        const result = await api.inviteUserToGroups(userId, groupIds);
-
-        // ── FIX: dùng parseInviteResult thay vì đọc trực tiếp error_code ──
+        const result       = await api.inviteUserToGroups(userId, groupIds);
         const groupResults = parseInviteResult(result, groupIds);
-
-        const anySuccess = groupResults.some(r => r.success);
-        const allSuccess = groupResults.every(r => r.success);
+        const anySuccess   = groupResults.some(r => r.success);
+        const allSuccess   = groupResults.every(r => r.success);
         if (anySuccess) successCount++; else failCount++;
+
+        // ✅ Đồng bộ Firestore khi mời thành công
+        if (anySuccess && currentUid && currentGroupLink) {
+          const badges = groupResults
+            .filter(r => r.success)
+            .map(r => ({ action: "invite", label: `📨 Mời vào ${r.groupId}`, success: true }));
+          saveSentAdmin(currentUid, currentGroupLink, userId, badges, accName);
+        }
 
         console.log(
           `[invite:send] ${allSuccess ? "✅" : anySuccess ? "⚠️" : "❌"} ${userName}: ` +
@@ -1275,13 +1426,7 @@ io.on("connection", (socket) => {
     socket.emit("invite:done", { total, successCount, failCount });
   });
 
-  // ══════════════════════════════════════════════════════════════════════════
-  // MỚI: Thêm người lạ (không cần bạn bè) vào nhóm bằng addUserToGroup
-  // Payload: { accountIds, users, groupIds, delayMin, delayMax }
-  // users: [{ userId, name }] hoặc ["userId1", "userId2"]
-  // groupIds: ["groupId1", "groupId2"] — loop từng nhóm cho mỗi user
-  // Yêu cầu: tài khoản phải là admin/owner của nhóm đích
-  // ══════════════════════════════════════════════════════════════════════════
+  // ── invite:add-stranger ──────────────────────────────────────────────────────
   socket.on("invite:add-stranger", async (payload) => {
     const {
       accountIds = [],
@@ -1289,7 +1434,12 @@ io.on("connection", (socket) => {
       groupIds   = [],
       delayMin   = 3,
       delayMax   = 8,
+      uid,
+      groupLink: payloadGroupLink,
     } = payload;
+
+    if (uid)              socket._uid       = uid;
+    if (payloadGroupLink) socket._groupLink = payloadGroupLink;
 
     if (!users.length)
       return socket.emit("invite:done", { total: 0, successCount: 0, failCount: 0 });
@@ -1303,6 +1453,9 @@ io.on("connection", (socket) => {
     const delay_max = delayMax ?? 8;
     let done = 0, successCount = 0, failCount = 0;
     socket._stopAddStranger = false;
+
+    const currentUid       = socket._uid;
+    const currentGroupLink = socket._groupLink;
 
     console.log(`[invite:add-stranger] ▶ START ${total} users → ${groupIds.length} groups`);
 
@@ -1344,7 +1497,6 @@ io.on("connection", (socket) => {
       const groupResults = [];
       let anySuccess = false;
 
-      // Loop từng groupId vì addUserToGroup chỉ nhận 1 group mỗi lần
       for (const groupId of groupIds) {
         try {
           const result = await api.addUserToGroup(userId, groupId);
@@ -1364,7 +1516,6 @@ io.on("connection", (socket) => {
           });
           console.error(`[invite:add-stranger] ❌ ${userName} → group=${groupId}: ${errInfo.message}`);
 
-          // Nếu lỗi auth hoặc ratelimit thì dừng hẳn
           if (errInfo.type === "auth") {
             socket.emit("account:needLogin", { accountId: accId, accountName: accName, message: errInfo.message });
             socket._stopAddStranger = true;
@@ -1383,6 +1534,14 @@ io.on("connection", (socket) => {
 
       const allSuccess = groupResults.length > 0 && groupResults.every(r => r.success);
       if (anySuccess) successCount++; else failCount++;
+
+      // ✅ Đồng bộ Firestore khi thêm thành công
+      if (anySuccess && currentUid && currentGroupLink) {
+        const badges = groupResults
+          .filter(r => r.success)
+          .map(r => ({ action: "addStranger", label: `➕ Thêm vào ${r.groupId}`, success: true }));
+        saveSentAdmin(currentUid, currentGroupLink, userId, badges, accName);
+      }
 
       socket.emit("invite:progress", {
         done: ++done, total, userId, name: userName,

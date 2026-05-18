@@ -4,7 +4,7 @@ import axios from "axios";
 import { io } from "socket.io-client";
 import {
   collection, getDocs, doc,
-  setDoc, deleteDoc, getDoc, arrayUnion,
+  setDoc, deleteDoc, getDoc,
 } from "firebase/firestore";
 import { db } from "../firebase";
 
@@ -34,28 +34,8 @@ function groupLinkToKey(link) {
   return (link || "unknown").replace(/https?:\/\//g, "").replace(/[^a-zA-Z0-9]/g, "_");
 }
 
-// ── Lưu sentLog (userId + badges chi tiết) vào Firestore ─────────────────────
-async function saveSentToFirestore(uid, groupLink, userId, badges, accountName) {
-  if (!uid || !groupLink || !userId) return;
-  try {
-    const key = groupLinkToKey(groupLink);
-    const ref = doc(db, "users", uid, "sentLog", key);
-    await setDoc(ref, {
-      groupLink,
-      updatedAt: new Date().toISOString(),
-      userIds: arrayUnion(userId),
-      [`users.${userId}`]: {
-        badges:      badges || [],
-        accountName: accountName || "",
-        sentAt:      new Date().toISOString(),
-      },
-    }, { merge: true });
-  } catch (err) {
-    console.error("[saveSentToFirestore] lỗi:", err.message);
-  }
-}
-
 // ── Load sentLog từ Firestore → { ids: Set, details: { [userId]: {...} } } ────
+// Frontend CHỈ ĐỌC — backend lo việc ghi (đảm bảo đồng bộ đa tài khoản)
 async function loadSentFromFirestore(uid, groupLink) {
   if (!uid || !groupLink) return { ids: new Set(), details: {} };
   try {
@@ -74,7 +54,9 @@ async function loadSentFromFirestore(uid, groupLink) {
   return { ids: new Set(), details: {} };
 }
 
-// ─── Xử lý 1 event action:result ─────────────────────────────────────────────
+// ── Xử lý 1 event action:result ──────────────────────────────────────────────
+// Frontend CHỈ cập nhật store local, KHÔNG ghi Firestore
+// (backend đã ghi rồi, tránh double-write)
 function handleActionResult(result, store) {
   const { userId, accountName, status, actions = [] } = result;
   if (!userId) return;
@@ -105,14 +87,13 @@ function handleActionResult(result, store) {
   store.deselectMember(userId);
   store.incrementProcessed();
 
-  // ✅ Lưu ngay vào Firestore nếu có ít nhất 1 action thành công
+  // ✅ Chỉ cập nhật store local — KHÔNG gọi saveSentToFirestore nữa
+  // Backend đã ghi Firestore sau mỗi action thành công
   const hasSuccess = actions.some(a => a.success);
   if (hasSuccess) {
-    const { _currentUid, groupLink } = store;
     const successBadges = badges.filter(b => b.success);
     store.addSentUserIds([userId]);
     store.setSentDetails(userId, { badges: successBadges, accountName });
-    saveSentToFirestore(_currentUid, groupLink, userId, successBadges, accountName);
   }
 }
 
@@ -163,7 +144,7 @@ export const useStore = create((set, get) => {
     get().addLog(result);
   });
 
-  // ✅ Scheduler done → chỉ cập nhật store (Firestore đã lưu từng người qua action:result)
+  // ✅ Scheduler done → chỉ cập nhật store local
   socket.on("scheduler:done", (data) => {
     if (data.sentUserIds?.length) {
       set(s => ({ sentUserIds: new Set([...s.sentUserIds, ...data.sentUserIds]) }));
@@ -228,7 +209,6 @@ export const useStore = create((set, get) => {
       const id = Date.now() + Math.random();
       set((s) => {
         const next = [...s.toasts, { id, type, message, duration }];
-        // Giữ tối đa 5 toast mới nhất, xóa cũ nếu vượt
         return { toasts: next.slice(-5) };
       });
     },
@@ -395,7 +375,6 @@ export const useStore = create((set, get) => {
         sentDetails:    {},
       });
 
-      // Xóa toast cũ trước khi quét để tránh đống thông báo cũ
       get().clearAllToasts();
 
       try {
@@ -424,7 +403,6 @@ export const useStore = create((set, get) => {
           }
         }
 
-        // Chỉ 1 toast lỗi tổng hợp nếu có lỗi
         if (errors.length) {
           get().addToast({
             type:    "error",
@@ -443,7 +421,6 @@ export const useStore = create((set, get) => {
 
         set({ members: reindexed });
 
-        // 1 toast tổng kết duy nhất
         get().addToast({
           type:    "success",
           message: allLinks.length > 1
@@ -452,6 +429,7 @@ export const useStore = create((set, get) => {
           duration: 4000,
         });
 
+        // ✅ Load sentLog từ Firestore — đọc data backend đã ghi (đồng bộ đa acc)
         let mergedIds     = new Set();
         let mergedDetails = {};
         for (const link of allLinks) {
@@ -461,7 +439,6 @@ export const useStore = create((set, get) => {
         }
         if (mergedIds.size > 0) {
           set({ sentUserIds: mergedIds, sentDetails: mergedDetails });
-          // 1 toast "đã nhắn trước đó"
           get().addToast({
             type:    "info",
             message: `📬 ${mergedIds.size} thành viên đã được nhắn tin trước đó`,
@@ -568,7 +545,7 @@ export const useStore = create((set, get) => {
     running: false,
 
     runBatch: async () => {
-      const { selectedAccountIds, members, selectedMembers, batchConfig } = get();
+      const { selectedAccountIds, members, selectedMembers, batchConfig, _currentUid, groupLink } = get();
 
       if (get().running) {
         get().addToast({ type: "warning", message: "⚠️ Đang chạy rồi, vui lòng chờ!" });
@@ -649,6 +626,9 @@ export const useStore = create((set, get) => {
         await axios.post(`${API}/messages/batch`, {
           accountIds: selectedAccountIds,
           members:    targets,
+          // ✅ Truyền uid + groupLink để backend đồng bộ Firestore
+          uid:        _currentUid,
+          groupLink:  groupLink,
           ...batchConfig,
         });
       } catch (err) {
@@ -681,6 +661,56 @@ export const useStore = create((set, get) => {
         timestamp: new Date().toISOString(),
       });
     },
+
+    // ── Socket emit helpers — tự động đính kèm uid + groupLink ───────────────
+    // Dùng các hàm này thay vì gọi socket.emit trực tiếp trong component
+
+    emitSendByPhone: (payload) => {
+      const { _currentUid, groupLink } = get();
+      socket.emit("msg:send-by-phone", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLink,
+      });
+    },
+
+    emitSendByFriends: (payload) => {
+      const { _currentUid, groupLink } = get();
+      socket.emit("msg:send-by-friends", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLink,
+      });
+    },
+
+    emitSendByGroup: (payload) => {
+      const { _currentUid, groupLink } = get();
+      socket.emit("msg:send-by-group", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLink,
+      });
+    },
+
+    emitInviteSend: (payload) => {
+      const { _currentUid, groupLink } = get();
+      socket.emit("invite:send", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLink,
+      });
+    },
+
+    emitAddStranger: (payload) => {
+      const { _currentUid, groupLink } = get();
+      socket.emit("invite:add-stranger", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLink,
+      });
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
 
     logs: [],
 
