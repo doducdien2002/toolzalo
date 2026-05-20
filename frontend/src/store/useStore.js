@@ -5,6 +5,7 @@ import { io } from "socket.io-client";
 import {
   collection, getDocs, doc,
   setDoc, deleteDoc, getDoc,
+  onSnapshot,
 } from "firebase/firestore";
 import { db } from "../firebase";
 
@@ -29,34 +30,181 @@ const ACTION_LABEL = {
   sendImage:   "📩 Gửi ảnh",
 };
 
-// ── Helper: groupLink → Firestore-safe key ────────────────────────────────────
+// ── Helper: groupLink → Firestore-safe key ──────────────────────────────────
 function groupLinkToKey(link) {
   return (link || "unknown").replace(/https?:\/\//g, "").replace(/[^a-zA-Z0-9]/g, "_");
 }
 
-// ── Load sentLog từ Firestore → { ids: Set, details: { [userId]: {...} } } ────
-async function loadSentFromFirestore(uid, groupLink) {
-  if (!uid || !groupLink) return { ids: new Set(), details: {} };
+function toUserKey(userId) {
+  return `u_${String(userId)}`;
+}
+function fromUserKey(key) {
+  return key.startsWith("u_") ? key.slice(2) : String(key);
+}
+
+// ── Load sentLog từ groupSentLog (CHUNG) ────────────────────────────────────
+async function loadSentFromFirestore(groupLink) {
+  if (!groupLink) return { ids: new Set(), phones: new Set(), details: {} };
   try {
     const key  = groupLinkToKey(groupLink);
-    const ref  = doc(db, "users", uid, "sentLog", key);
+    const ref  = doc(db, "groupSentLog", key);
     const snap = await getDoc(ref);
+
     if (snap.exists()) {
-      const data    = snap.data();
-      const ids     = new Set(data.userIds || []);
-      const details = data.users || {};
-      return { ids, details };
+      const data = snap.data();
+
+      // ✅ FIX: strip "z_" prefix và normalize tất cả ids
+      const ids = new Set(
+        (data.userIds || []).map(id => {
+          const s = String(id).trim();
+          return s.startsWith("z_") ? s.slice(2) : s;
+        })
+      );
+
+      const phones = new Set((data.phones || []).map(String).filter(Boolean));
+
+      const details = {};
+      Object.entries(data.users || {}).forEach(([key, val]) => {
+        const uid = fromUserKey(key);
+        details[uid] = val;
+      });
+
+      return { ids, phones, details };
     }
   } catch (err) {
     console.error("[loadSentFromFirestore] lỗi:", err.message);
   }
-  return { ids: new Set(), details: {} };
+  return { ids: new Set(), phones: new Set(), details: {} };
 }
 
-// ── Xử lý 1 event action:result ──────────────────────────────────────────────
+// ── Load sentLog cho nhiều links ────────────────────────────────────────────
+async function loadSentForLinks(links) {
+  if (!links?.length) return { ids: new Set(), phones: new Set(), details: {} };
+  let mergedIds     = new Set();
+  let mergedPhones  = new Set();
+  let mergedDetails = {};
+  for (const link of links) {
+    const { ids, phones, details } = await loadSentFromFirestore(link);
+    ids.forEach(id => mergedIds.add(String(id)));
+    phones.forEach(p => mergedPhones.add(String(p)));
+    mergedDetails = { ...mergedDetails, ...details };
+  }
+  return { ids: mergedIds, phones: mergedPhones, details: mergedDetails };
+}
+
+// ── Realtime onSnapshot ──────────────────────────────────────────────────────
+let _sentUnsubscribers = [];
+
+function subscribeGroupSentLog(links, onUpdate) {
+  _sentUnsubscribers.forEach(unsub => unsub());
+  _sentUnsubscribers = [];
+
+  if (!links?.length) return;
+
+  links.forEach(link => {
+    const key = groupLinkToKey(link);
+    const ref = doc(db, "groupSentLog", key);
+
+    const unsub = onSnapshot(ref, (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+
+      // ✅ FIX: strip "z_" và normalize
+      const ids = new Set(
+        (data.userIds || []).map(id => {
+          const s = String(id).trim();
+          return s.startsWith("z_") ? s.slice(2) : s;
+        })
+      );
+      const phones = new Set(
+        (data.phones || []).map(String).filter(Boolean)
+      );
+      const details = {};
+      Object.entries(data.users || {}).forEach(([k, v]) => {
+        details[fromUserKey(k)] = v;
+      });
+
+      console.log(`[onSnapshot] groupSentLog/${key} → ${ids.size} đã nhắn`);
+      onUpdate({ ids, phones, details });
+    }, (err) => {
+      console.error("[onSnapshot] lỗi:", err.message);
+    });
+
+    _sentUnsubscribers.push(unsub);
+  });
+}
+
+// ── Ghi sentLog lên groupSentLog (CHUNG) ────────────────────────────────────
+// ✅ FIX: nhận thêm tham số userId để lưu cả 2 ids (globalId + userId)
+async function saveSentToFirestore(groupLink, globalId, userId, phone, detail, sentByUid) {
+  if (!groupLink || !globalId) {
+    console.warn("[saveSent] SKIP - thiếu groupLink hoặc globalId:", { groupLink, globalId });
+    return;
+  }
+  try {
+    const globalStr = String(globalId).trim();
+    const userStr   = String(userId || globalId).trim();
+    const key       = groupLinkToKey(groupLink);
+    const ref       = doc(db, "groupSentLog", key);
+    const snap      = await getDoc(ref);
+
+    const existing     = snap.exists() ? snap.data() : { userIds: [], phones: [], users: {} };
+
+    // ✅ FIX: lưu cả z_globalId VÀ z_userId để FE match được dù quét trả về id nào
+    const existingIds = (existing.userIds || []).map(String);
+    const idsToAdd    = [...new Set([
+      ...existingIds,
+      `z_${globalStr}`,
+      ...(userStr !== globalStr ? [`z_${userStr}`] : []),
+    ])];
+
+    const phones = [...new Set([
+      ...(existing.phones || []).map(String),
+      String(phone || ""),
+    ])].filter(Boolean);
+
+    const existingUsers = existing.users || {};
+    const migratedUsers = {};
+    Object.entries(existingUsers).forEach(([k, v]) => {
+      migratedUsers[toUserKey(fromUserKey(k))] = v;
+    });
+
+    const userDetail = {
+      ...detail,
+      userId:    globalStr,
+      phone:     phone || "",
+      sentByUid: sentByUid || "unknown",
+      sentAt:    new Date().toISOString(),
+    };
+
+    const users = {
+      ...migratedUsers,
+      [toUserKey(globalStr)]: userDetail,
+      // ✅ FIX: lưu thêm key userId nếu khác globalId
+      ...(userStr !== globalStr ? { [toUserKey(userStr)]: { ...userDetail, userId: userStr } } : {}),
+    };
+
+    await setDoc(ref, {
+      userIds:   idsToAdd,
+      phones,
+      users,
+      updatedAt: new Date().toISOString(),
+    }, { merge: true });
+
+    console.log(`[saveSent] ✅ groupSentLog/${key} globalId=${globalStr} userId=${userStr} phone=${phone}`);
+  } catch (err) {
+    console.error("[saveSentToFirestore] lỗi:", err.message);
+  }
+}
+
+// ── Xử lý 1 event action:result ─────────────────────────────────────────────
 function handleActionResult(result, store) {
-  const { userId, accountName, status, actions = [] } = result;
-  if (!userId) return;
+  const { accountName, status, actions = [], memberPhone } = result;
+
+  const userId   = String(result.userId || "");
+  const globalId = String(result.globalId || result.userId || "");
+
+  if (!userId || userId === "undefined") return;
 
   actions.forEach(a => {
     if (!a.success) {
@@ -87,18 +235,32 @@ function handleActionResult(result, store) {
   const hasSuccess = actions.some(a => a.success);
   if (hasSuccess) {
     const successBadges = badges.filter(b => b.success);
-    store.addSentUserIds([userId]);
-    store.setSentDetails(userId, { badges: successBadges, accountName });
+    const detail        = { badges: successBadges, accountName, phone: memberPhone || "" };
+
+    // ✅ FIX: add cả globalId lẫn userId vào sentUserIds
+    store.addSentUserIds([globalId]);
+    if (globalId !== userId) store.addSentUserIds([userId]);
+    if (memberPhone) store.addSentPhones([memberPhone]);
+
+    store.setSentDetails(globalId, detail);
+    if (globalId !== userId) store.setSentDetails(userId, detail);
+
+    const link = store.groupLinks?.[0] || store.groupLink || "";
+    if (link) {
+      // ✅ FIX: truyền thêm userId vào saveSentToFirestore
+      saveSentToFirestore(link, globalId, userId, memberPhone || "", detail, store._currentUid);
+    } else {
+      console.warn("[handleActionResult] ⚠️ Không có groupLink, bỏ qua saveSent!");
+    }
   }
 }
 
-// ── localStorage helpers ──────────────────────────────────────────────────────
+// ── localStorage helpers ─────────────────────────────────────────────────────
 function loadGroupLinks() {
   try {
     const saved = localStorage.getItem("groupLinks");
     if (!saved) return [];
     const parsed = JSON.parse(saved);
-    // Dedup khi load để tránh data bẩn từ lần trước
     return [...new Set(parsed.map(l => (l || "").trim()).filter(Boolean))];
   } catch {
     return [];
@@ -110,7 +272,32 @@ function saveGroupLinks(links) {
     localStorage.setItem("groupLinks", JSON.stringify(links));
   } catch {}
 }
-// ─────────────────────────────────────────────────────────────────────────────
+
+// ── Members cache helpers ────────────────────────────────────────────────────
+function saveMembersCache(members) {
+  try {
+    localStorage.setItem("cachedMembers", JSON.stringify(members));
+  } catch (e) {
+    console.warn("[saveMembersCache] Không thể lưu cache:", e.message);
+  }
+}
+
+function loadMembersCache() {
+  try {
+    const saved = localStorage.getItem("cachedMembers");
+    return saved ? JSON.parse(saved) : [];
+  } catch {
+    return [];
+  }
+}
+
+function clearMembersCache() {
+  try {
+    localStorage.removeItem("cachedMembers");
+  } catch {}
+}
+
+//─────────────────────────────────────────────────────────────────────────────
 
 export const useStore = create((set, get) => {
 
@@ -126,8 +313,9 @@ export const useStore = create((set, get) => {
   socket.on("connect_error", () => get().addToast({ type: "error",   message: " Không thể kết nối server", duration: 6000 }));
 
   socket.on("action:result", (result) => {
+    const store = get();
     if (result.actions && Array.isArray(result.actions)) {
-      handleActionResult(result, get());
+      handleActionResult(result, store);
     } else if (result.userId) {
       handleActionResult({
         ...result,
@@ -137,14 +325,17 @@ export const useStore = create((set, get) => {
           success: result.success ?? result.status === "success",
           message: result.message,
         }],
-      }, get());
+      }, store);
     }
-    get().addLog(result);
+    store.addLog(result);
   });
 
   socket.on("scheduler:done", (data) => {
     if (data.sentUserIds?.length) {
-      set(s => ({ sentUserIds: new Set([...s.sentUserIds, ...data.sentUserIds]) }));
+      set(s => ({
+        sentUserIds: new Set([...s.sentUserIds, ...data.sentUserIds.map(String)]),
+        sentVersion: s.sentVersion + 1,
+      }));
     }
     get().addToast({
       type:    "success",
@@ -194,12 +385,12 @@ export const useStore = create((set, get) => {
     }, 500);
   });
 
-  // ── Đọc groupLinks từ localStorage khi khởi tạo store ────────────────────
-  const _initLinks = loadGroupLinks();
+  const _initLinks   = loadGroupLinks();
+  const _initMembers = loadMembersCache();
 
   return {
 
-    // ── Toast system ──────────────────────────────────────────────────────────
+    // ── Toast ────────────────────────────────────────────────────────────────
     toasts: [],
 
     addToast: ({ type = "info", message, duration = 4000 }) => {
@@ -210,30 +401,36 @@ export const useStore = create((set, get) => {
       });
     },
 
-    removeToast: (id) => {
-      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-    },
+    removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+    clearAllToasts: () => set({ toasts: [] }),
 
-    clearAllToasts: () => {
-      set({ toasts: [] });
-    },
-
-    // ── Sent tracking ─────────────────────────────────────────────────────────
+    // ── Sent tracking ────────────────────────────────────────────────────────
     sentUserIds: new Set(),
+    sentPhones:  new Set(),
     sentDetails: {},
+    sentVersion: 0,
 
     addSentUserIds: (ids) => {
-      set(s => ({ sentUserIds: new Set([...s.sentUserIds, ...ids]) }));
-    },
-
-    setSentDetails: (userId, detail) => {
       set(s => ({
-        sentDetails: { ...s.sentDetails, [userId]: detail },
+        sentUserIds: new Set([...s.sentUserIds, ...ids.map(String)]),
+        sentVersion: s.sentVersion + 1,
       }));
     },
 
-    // ─────────────────────────────────────────────────────────────────────────
+    addSentPhones: (phones) => {
+      set(s => ({
+        sentPhones: new Set([...s.sentPhones, ...phones.map(String).filter(Boolean)]),
+        sentVersion: s.sentVersion + 1,
+      }));
+    },
 
+    setSentDetails: (id, detail) => {
+      set(s => ({
+        sentDetails: { ...s.sentDetails, [String(id)]: detail },
+      }));
+    },
+
+    // ── Accounts ─────────────────────────────────────────────────────────────
     accounts:           [],
     selectedAccountIds: [],
     _currentUid:        null,
@@ -253,6 +450,37 @@ export const useStore = create((set, get) => {
         set({ accounts });
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Lấy tài khoản thất bại: ${err.message}` });
+      }
+    },
+
+    setCurrentUid: async (uid) => {
+      set({ _currentUid: uid });
+      if (!uid) return;
+
+      const savedLinks = loadGroupLinks();
+      const linksToUse = savedLinks.length ? savedLinks : get().groupLinks;
+
+      if (linksToUse?.length) {
+        const { ids, phones, details } = await loadSentForLinks(linksToUse);
+        if (ids.size > 0 || phones.size > 0) {
+          set(s => ({
+            sentUserIds: new Set([...s.sentUserIds, ...ids]),
+            sentPhones:  new Set([...s.sentPhones,  ...phones]),
+            sentDetails: { ...s.sentDetails, ...details },
+            sentVersion: s.sentVersion + 1,
+          }));
+          console.log(`[setCurrentUid] ✅ Loaded ${ids.size} sent users, ${phones.size} phones từ groupSentLog`);
+        }
+
+        subscribeGroupSentLog(linksToUse, ({ ids, phones, details }) => {
+          // ✅ FIX: luôn merge, không replace
+          set(s => ({
+            sentUserIds: new Set([...s.sentUserIds, ...ids]),
+            sentPhones:  new Set([...s.sentPhones,  ...phones]),
+            sentDetails: { ...s.sentDetails, ...details },
+            sentVersion: s.sentVersion + 1,
+          }));
+        });
       }
     },
 
@@ -330,29 +558,40 @@ export const useStore = create((set, get) => {
       }));
     },
 
-    // ── Group links (persist localStorage) ───────────────────────────────────
+    // ── Group links ──────────────────────────────────────────────────────────
     groupLink:  _initLinks[0] || "",
     groupLinks: _initLinks,
 
     setGroupLink: (v) => set({ groupLink: v }),
 
     setGroupLinks: (links) => {
-      // Dedup trước khi lưu vào store + localStorage
       const deduped = [...new Set(links.map(l => (l || "").trim()).filter(Boolean))];
       saveGroupLinks(deduped);
       set({ groupLinks: deduped, groupLink: deduped[0] || "" });
-    },
-    // ─────────────────────────────────────────────────────────────────────────
 
-    members:         [],
+      if (deduped.length) {
+        loadSentForLinks(deduped).then(({ ids, phones, details }) => {
+          if (ids.size > 0 || phones.size > 0) {
+            set(s => ({
+              sentUserIds: new Set([...s.sentUserIds, ...ids]),
+              sentPhones:  new Set([...s.sentPhones,  ...phones]),
+              sentDetails: { ...s.sentDetails, ...details },
+              sentVersion: s.sentVersion + 1,
+            }));
+            console.log(`[setGroupLinks] ✅ Loaded ${ids.size} sent users, ${phones.size} phones từ groupSentLog`);
+          }
+        });
+      }
+    },
+
+    // ── Members ──────────────────────────────────────────────────────────────
+    members:         _initMembers,
     selectedMembers: [],
     loadingMembers:  false,
 
-    // ── FIX: fetchMembers chỉ dùng links được truyền vào, không fallback ──
     fetchMembers: async (links) => {
-      const { selectedAccountIds, _currentUid } = get();
+      const { selectedAccountIds } = get();
 
-      // Dedup links đầu vào để chắc chắn không có duplicate
       const allLinks = links && links.length > 0
         ? [...new Set(links.map(l => (l || "").trim()).filter(Boolean))]
         : [];
@@ -366,12 +605,16 @@ export const useStore = create((set, get) => {
         return;
       }
 
+      // ✅ FIX: hủy subscription cũ TRƯỚC KHI reset state
+      subscribeGroupSentLog([], () => {});
+
       set({
-        loadingMembers: true,
-        members:        [],
-        selectedMembers:[],
-        sentUserIds:    new Set(),
-        sentDetails:    {},
+        loadingMembers:  true,
+        selectedMembers: [],
+        sentUserIds:     new Set(),
+        sentPhones:      new Set(),
+        sentDetails:     {},
+        sentVersion:     0,
       });
 
       get().clearAllToasts();
@@ -412,13 +655,68 @@ export const useStore = create((set, get) => {
 
         if (!allMembers.length) {
           get().addToast({ type: "warning", message: "⚠️ Không quét được thành viên nào!" });
+          set({ loadingMembers: false });
           return;
         }
 
-        const deduped   = [...new Map(allMembers.map(m => [m.userId, m])).values()];
-        const reindexed = deduped.map((m, i) => ({ ...m, stt: i + 1 }));
+        const deduped   = [...new Map(allMembers.map(m => [String(m.userId), m])).values()];
+        const reindexed = deduped.map((m, i) => ({
+          ...m,
+          stt:      i + 1,
+          userId:   String(m.userId).trim(),
+          globalId: String(m.globalId || m.userId).trim(),
+        }));
+const ytXo = reindexed.find(m => m.name?.includes("Ýt") || m.name?.includes("Na Ma"));
+console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
+        const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } = await loadSentForLinks(allLinks);
 
-        set({ members: reindexed });
+        console.log("[fetchMembers] allLinks:", allLinks);
+        console.log("[fetchMembers] firestoreIds (globalIds):", [...firestoreIds].slice(0, 5));
+        console.log("[fetchMembers] sample member:", reindexed.slice(0, 3).map(m => `userId=${m.userId} globalId=${m.globalId}`));
+
+        let matchCount = 0;
+        reindexed.forEach(m => {
+          const hitByGlobal = firestoreIds.has(String(m.globalId).trim());
+          const hitByUser   = firestoreIds.has(String(m.userId).trim());
+          if (hitByGlobal || hitByUser) {
+            matchCount++;
+            console.log(`  MATCH: ${m.name} globalId=${m.globalId} userId=${m.userId} (byGlobal=${hitByGlobal} byUser=${hitByUser})`);
+          }
+        });
+        console.log(`[fetchMembers] match ${matchCount}/${firestoreIds.size} sentIds với ${reindexed.length} members`);
+
+        // ✅ FIX: debug log khi không match được
+        if (matchCount < firestoreIds.size && firestoreIds.size > 0) {
+          const memberGlobalIds = new Set(reindexed.map(m => String(m.globalId).trim()));
+          const memberUserIds   = new Set(reindexed.map(m => String(m.userId).trim()));
+          const unmatchedIds    = [...firestoreIds].filter(id =>
+            !memberGlobalIds.has(id) && !memberUserIds.has(id)
+          );
+          console.warn("[fetchMembers] Unmatched Firestore ids (sample):", unmatchedIds.slice(0, 5));
+          console.warn("[fetchMembers] Sample member globalIds:", [...memberGlobalIds].slice(0, 5));
+          console.warn("[fetchMembers] Sample member userIds:", [...memberUserIds].slice(0, 5));
+        }
+
+        saveMembersCache(reindexed);
+
+        set(s => ({
+          members:        reindexed,
+          sentUserIds:    firestoreIds,
+          sentPhones:     firestorePhones,
+          sentDetails:    firestoreDetails,
+          sentVersion:    s.sentVersion + 1,
+          loadingMembers: false,
+        }));
+
+        // ✅ FIX: subscribe realtime — merge thay vì replace
+        subscribeGroupSentLog(allLinks, ({ ids, phones, details }) => {
+          set(s => ({
+            sentUserIds: new Set([...s.sentUserIds, ...ids]),
+            sentPhones:  new Set([...s.sentPhones,  ...phones]),
+            sentDetails: { ...s.sentDetails, ...details },
+            sentVersion: s.sentVersion + 1,
+          }));
+        });
 
         get().addToast({
           type:    "success",
@@ -428,28 +726,25 @@ export const useStore = create((set, get) => {
           duration: 4000,
         });
 
-        // ✅ Load sentLog từ Firestore
-        let mergedIds     = new Set();
-        let mergedDetails = {};
-        for (const link of allLinks) {
-          const { ids, details } = await loadSentFromFirestore(_currentUid, link);
-          ids.forEach(id => mergedIds.add(id));
-          mergedDetails = { ...mergedDetails, ...details };
-        }
-        if (mergedIds.size > 0) {
-          set({ sentUserIds: mergedIds, sentDetails: mergedDetails });
+        const totalSent = firestoreIds.size;
+        if (totalSent > 0) {
           get().addToast({
             type:    "info",
-            message: `📬 ${mergedIds.size} thành viên đã được nhắn tin trước đó`,
+            message: `📬 ${totalSent} thành viên đã được nhắn tin trước đó`,
             duration: 4000,
           });
         }
 
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Lỗi quét nhóm: ${err.message}` });
-      } finally {
         set({ loadingMembers: false });
       }
+    },
+
+    clearMembersCache: () => {
+      clearMembersCache();
+      set({ members: [], selectedMembers: [] });
+      get().addToast({ type: "info", message: "🗑 Đã xóa danh sách thành viên" });
     },
 
     toggleSelectMember: (userId) => {
@@ -491,13 +786,17 @@ export const useStore = create((set, get) => {
     },
 
     updateMemberStatus: (userId, statusObj) => {
+      const uid = String(userId);
       set((s) => ({
         members: s.members.map(m =>
-          m.userId === userId ? { ...m, statusObj } : m
+          (m.userId === uid || m.globalId === uid)
+            ? { ...m, statusObj }
+            : m
         ),
       }));
     },
 
+    // ── Batch config ─────────────────────────────────────────────────────────
     batchConfig: {
       doAddFriend:   true,
       doSendMessage: false,
@@ -541,10 +840,15 @@ export const useStore = create((set, get) => {
       }
     },
 
+    // ── Run batch ────────────────────────────────────────────────────────────
     running: false,
 
     runBatch: async () => {
-      const { selectedAccountIds, members, selectedMembers, batchConfig, _currentUid, groupLink } = get();
+      const {
+        selectedAccountIds, members, selectedMembers,
+        batchConfig, _currentUid,
+        groupLinks, groupLink,
+      } = get();
 
       if (get().running) {
         get().addToast({ type: "warning", message: "⚠️ Đang chạy rồi, vui lòng chờ!" });
@@ -621,12 +925,14 @@ export const useStore = create((set, get) => {
       }, 15 * 60 * 1000);
       set({ _safetyTimer: safetyTimer });
 
+      const primaryGroupLink = groupLinks[0] || groupLink || "";
+
       try {
         await axios.post(`${API}/messages/batch`, {
           accountIds: selectedAccountIds,
           members:    targets,
           uid:        _currentUid,
-          groupLink:  groupLink,
+          groupLink:  primaryGroupLink,
           ...batchConfig,
         });
       } catch (err) {
@@ -660,34 +966,53 @@ export const useStore = create((set, get) => {
       });
     },
 
-    // ── Socket emit helpers ───────────────────────────────────────────────────
+    // ── Socket emit helpers ──────────────────────────────────────────────────
     emitSendByPhone: (payload) => {
-      const { _currentUid, groupLink } = get();
-      socket.emit("msg:send-by-phone", { ...payload, uid: _currentUid, groupLink });
+      const { _currentUid, groupLinks, groupLink } = get();
+      socket.emit("msg:send-by-phone", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLinks[0] || groupLink,
+      });
     },
 
     emitSendByFriends: (payload) => {
-      const { _currentUid, groupLink } = get();
-      socket.emit("msg:send-by-friends", { ...payload, uid: _currentUid, groupLink });
+      const { _currentUid, groupLinks, groupLink } = get();
+      socket.emit("msg:send-by-friends", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLinks[0] || groupLink,
+      });
     },
 
     emitSendByGroup: (payload) => {
-      const { _currentUid, groupLink } = get();
-      socket.emit("msg:send-by-group", { ...payload, uid: _currentUid, groupLink });
+      const { _currentUid, groupLinks, groupLink } = get();
+      socket.emit("msg:send-by-group", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLinks[0] || groupLink,
+      });
     },
 
     emitInviteSend: (payload) => {
-      const { _currentUid, groupLink } = get();
-      socket.emit("invite:send", { ...payload, uid: _currentUid, groupLink });
+      const { _currentUid, groupLinks, groupLink } = get();
+      socket.emit("invite:send", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLinks[0] || groupLink,
+      });
     },
 
     emitAddStranger: (payload) => {
-      const { _currentUid, groupLink } = get();
-      socket.emit("invite:add-stranger", { ...payload, uid: _currentUid, groupLink });
+      const { _currentUid, groupLinks, groupLink } = get();
+      socket.emit("invite:add-stranger", {
+        ...payload,
+        uid:       _currentUid,
+        groupLink: groupLinks[0] || groupLink,
+      });
     },
 
-    // ─────────────────────────────────────────────────────────────────────────
-
+    // ── Logs ─────────────────────────────────────────────────────────────────
     logs: [],
 
     addLog: (log) =>

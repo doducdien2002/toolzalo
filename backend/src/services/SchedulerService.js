@@ -59,6 +59,14 @@ function unitToMs(unit) {
   }
 }
 
+// ─────────────────────────────────────────────
+// Helper: lấy ID thực sự cần dùng cho API calls.
+// Ưu tiên globalId (xuyên tài khoản); fallback userId.
+// ─────────────────────────────────────────────
+function getEffectiveId(member) {
+  return member.globalId || member.userId;
+}
+
 export class SchedulerService {
   constructor(io, zaloManager) {
     this.io          = io;
@@ -367,24 +375,28 @@ export class SchedulerService {
           break;
         }
 
+        // ✅ Dùng globalId nếu có, fallback userId
+        // Giúp addFriend / sendMessage hoạt động đúng khi member lấy từ nhóm của acc khác
+        const effectiveId = getEffectiveId(member);
+
         try {
           if (doAddFriend) {
-            await this.zaloManager.addFriend(accountId, member.userId, member.name, friendMsg);
+            await this.zaloManager.addFriend(accountId, effectiveId, member.name, friendMsg);
           }
           if (doSendMessage && messageText) {
-            await this.zaloManager.sendMessage(accountId, member.userId, member.name, messageText);
+            await this.zaloManager.sendMessage(accountId, effectiveId, member.name, messageText);
           }
           if (doSendImage && imageSources.length > 0) {
-            await this.zaloManager.sendImages(accountId, member.userId, member.name, imageSources);
+            await this.zaloManager.sendImages(accountId, effectiveId, member.name, imageSources);
           }
 
           accSuccess++;
-          sentUserIds.push(member.userId);
-          console.log(`[Scheduler] ✅ [${accountId}] ${member.name || member.userId}`);
+          sentUserIds.push(effectiveId);
+          console.log(`[Scheduler] ✅ [${accountId}] ${member.name || effectiveId} (id=${effectiveId})`);
         } catch (err) {
           accFail++;
-          allErrors.push({ name: member.name || member.userId, error: err.message });
-          console.warn(`[Scheduler] ❌ [${accountId}] ${member.name || member.userId}: ${err.message}`);
+          allErrors.push({ name: member.name || effectiveId, error: err.message });
+          console.warn(`[Scheduler] ❌ [${accountId}] ${member.name || effectiveId} (id=${effectiveId}): ${err.message}`);
         }
 
         // ── Delay giữa mỗi người, nhưng thoát ngay nếu bị cancel ──

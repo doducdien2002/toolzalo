@@ -77,13 +77,20 @@ function useCountdown(running, delayMin, delayMax) {
   const [countdown, setCountdown] = useState(0);
   const timerRef = useRef(null);
   useEffect(() => {
-    if (!running) { setCountdown(0); clearInterval(timerRef.current); return; }
+    if (!running) {
+      setCountdown(0);
+      clearInterval(timerRef.current);
+      return;
+    }
     const start = () => {
       const s = Math.round(delayMin + Math.random() * (delayMax - delayMin));
       setCountdown(s);
       clearInterval(timerRef.current);
       timerRef.current = setInterval(() => {
-        setCountdown(c => { if (c <= 1) { start(); return 0; } return c - 1; });
+        setCountdown(c => {
+          if (c <= 1) { start(); return 0; }
+          return c - 1;
+        });
       }, 1000);
     };
     start();
@@ -92,12 +99,10 @@ function useCountdown(running, delayMin, delayMax) {
   return countdown;
 }
 
-// ── Helper: phân loại input là link hay groupId ──
 function isGroupLink(val) {
   return val.includes("zalo.me") || val.startsWith("http");
 }
 
-// ── normalize sentUserIds để so sánh đúng dù userId là string hay number ──
 function normalizeSentIds(sentUserIds) {
   if (!sentUserIds || sentUserIds.size === 0) return new Set();
   const normalized = new Set();
@@ -105,8 +110,18 @@ function normalizeSentIds(sentUserIds) {
   return normalized;
 }
 
-function isSentUser(sentSet, userId) {
-  return sentSet.has(String(userId));
+// ✅ FIX: kiểm tra theo cả globalId lẫn userId và phone
+// sentSet chứa globalId (sau khi strip "z_" từ Firestore)
+// member có cả userId lẫn globalId — thử cả hai
+function isSentUser(sentSet, sentPhones, userId, globalId, phone) {
+  if (!sentSet || sentSet.size === 0) return false;
+  // ✅ ưu tiên globalId vì đó là key trong Firestore
+  if (globalId && sentSet.has(String(globalId))) return true;
+  // fallback userId (trường hợp globalId === userId hoặc BE cũ không có globalId)
+  if (userId && sentSet.has(String(userId))) return true;
+  // fallback phone
+  if (phone && sentPhones && sentPhones.has(String(phone))) return true;
+  return false;
 }
 
 // ── Multi-link/ID input component ──
@@ -142,11 +157,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
             value={groupLinks[0] || ""}
             onChange={(e) => {
               const val = e.target.value.trim();
-              if (val) {
-                onChange([val]);
-              } else {
-                onChange([]);
-              }
+              onChange(val ? [val] : []);
             }}
             style={{ paddingRight: 80 }}
           />
@@ -244,23 +255,23 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
 
 // ── Member filter options ──
 const ROLE_FILTERS = [
-  { value: "all",      label: "👥 Tất cả",       title: "Hiển thị tất cả thành viên" },
-  { value: "leader",   label: "👑 Trưởng nhóm",   title: "Chỉ hiển thị Trưởng nhóm" },
-  { value: "deputy",   label: "⭐ Phó nhóm",       title: "Chỉ hiển thị Phó nhóm" },
-  { value: "admin",    label: "🛡 Admin (TN+PN)",  title: "Hiển thị Trưởng nhóm & Phó nhóm" },
-  { value: "member",   label: "🙋 Thành viên",     title: "Chỉ hiển thị thành viên thường" },
-  { value: "sent",     label: "📬 Đã nhắn",        title: "Chỉ hiển thị người đã được nhắn tin" },
-  { value: "unsent",   label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
+  { value: "all",    label: "👥 Tất cả",       title: "Hiển thị tất cả thành viên" },
+  { value: "leader", label: "👑 Trưởng nhóm",   title: "Chỉ hiển thị Trưởng nhóm" },
+  { value: "deputy", label: "⭐ Phó nhóm",       title: "Chỉ hiển thị Phó nhóm" },
+  { value: "admin",  label: "🛡 Admin (TN+PN)",  title: "Hiển thị Trưởng nhóm & Phó nhóm" },
+  { value: "member", label: "🙋 Thành viên",     title: "Chỉ hiển thị thành viên thường" },
+  { value: "sent",   label: "📬 Đã nhắn",        title: "Chỉ hiển thị người đã được nhắn tin" },
+  { value: "unsent", label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
 ];
 
-function filterByRole(members, roleFilter, sentSet) {
+function filterByRole(members, roleFilter, sentSet, sentPhones) {
   switch (roleFilter) {
     case "leader":  return members.filter(m => m.role === "Trưởng nhóm");
     case "deputy":  return members.filter(m => m.role === "Phó nhóm");
     case "admin":   return members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm");
     case "member":  return members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
-    case "sent":    return members.filter(m => isSentUser(sentSet, m.userId));
-    case "unsent":  return members.filter(m => !isSentUser(sentSet, m.userId));
+    case "sent":    return members.filter(m => isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone));
+    case "unsent":  return members.filter(m => !isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone));
     default:        return members;
   }
 }
@@ -279,26 +290,38 @@ export function GroupInteraction() {
     running, runBatch, stopBatch,
     logs, selectedAccountIds,
     selectMemberRange, clearMemberRange,
-    sentUserIds, sentDetails,
+    sentDetails,
   } = useStore();
 
-  // ── normalize sentUserIds 1 lần duy nhất ──
-  const sentSet = React.useMemo(() => normalizeSentIds(sentUserIds), [sentUserIds]);
+  const sentUserIds = useStore(s => s.sentUserIds);
+  const sentPhones  = useStore(s => s.sentPhones);
+  const sentVersion = useStore(s => s.sentVersion);
 
-  // ── Dùng groupLinks từ store làm source of truth (đã persist localStorage) ──
+  const sentSet = React.useMemo(
+    () => normalizeSentIds(sentUserIds),
+    [sentVersion] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const sentPhonesNorm = React.useMemo(
+    () => {
+      if (!sentPhones || sentPhones.size === 0) return new Set();
+      const s = new Set();
+      sentPhones.forEach(p => { if (p) s.add(String(p)); });
+      return s;
+    },
+    [sentVersion] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
   const [groupLinks, setGroupLinksLocal] = useState(
     storeGroupLinks && storeGroupLinks.length > 0 ? storeGroupLinks : []
   );
 
-  // ── FIX: sync local state ↔ store, tránh duplicate ──
   const handleGroupLinksChange = (links) => {
-    // Dedup trước khi lưu
     const deduped = [...new Set(links.map(l => l.trim()).filter(Boolean))];
     setGroupLinksLocal(deduped);
-    setGroupLinks(deduped); // lưu vào store + localStorage
+    setGroupLinks(deduped);
   };
 
-  // ── FIX: luôn truyền groupLinks array, không để undefined ──
   const handleFetchMembers = () => {
     if (typeof fetchMembers === "function") {
       fetchMembers(groupLinks);
@@ -332,14 +355,15 @@ export function GroupInteraction() {
     }
   };
 
+  // ✅ roleFilterCounts dùng isSentUser với globalId
   const roleFilterCounts = {
     all:    members.length,
     leader: members.filter(m => m.role === "Trưởng nhóm").length,
     deputy: members.filter(m => m.role === "Phó nhóm").length,
     admin:  members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm").length,
     member: members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm").length,
-    sent:   members.filter(m => isSentUser(sentSet, m.userId)).length,
-    unsent: members.filter(m => !isSentUser(sentSet, m.userId)).length,
+    sent:   members.filter(m => isSentUser(sentSet, sentPhonesNorm, m.userId, m.globalId, m.phone)).length,
+    unsent: members.filter(m => !isSentUser(sentSet, sentPhonesNorm, m.userId, m.globalId, m.phone)).length,
   };
 
   return (
@@ -363,9 +387,9 @@ export function GroupInteraction() {
               🔗 Nhóm: <b>{groupLinks.length}</b>
             </div>
           )}
-          {sentSet.size > 0 && (
+          {(sentSet.size > 0 || sentPhonesNorm.size > 0) && (
             <div className={styles.statChip} style={{ color: "#10b981" }}>
-              📬 Đã nhắn: <b>{sentSet.size}</b>
+              📬 Đã nhắn: <b>{roleFilterCounts.sent}</b>
             </div>
           )}
           {running && countdown > 0 && (
@@ -488,6 +512,7 @@ export function GroupInteraction() {
             searchText={searchText}
             setSearchText={setSearchText}
             sentSet={sentSet}
+            sentPhones={sentPhonesNorm}
             sentDetails={sentDetails}
           />
         )}
@@ -528,7 +553,7 @@ export function GroupInteraction() {
 function MemberTable({
   members, roleFilter, selectedMembers, onToggle, onToggleAll,
   onSelectRange, onClearRange, loading, searchText, setSearchText,
-  sentSet, sentDetails,
+  sentSet, sentPhones, sentDetails,
 }) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
@@ -541,7 +566,7 @@ function MemberTable({
     <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link hoặc Group ID rồi nhấn "Quét" để bắt đầu</div></div>
   );
 
-  const afterRole = filterByRole(members, roleFilter, sentSet);
+  const afterRole = filterByRole(members, roleFilter, sentSet, sentPhones);
 
   const filtered = afterRole.filter((m) => {
     const q = (searchText || "").toLowerCase();
@@ -552,8 +577,11 @@ function MemberTable({
 
   const handleToggleAll = () => {
     const ids = filtered.map(m => m.userId);
-    if (allFilteredSelected) ids.forEach(id => { if (selectedMembers.includes(id)) onToggle(id); });
-    else ids.forEach(id => { if (!selectedMembers.includes(id)) onToggle(id); });
+    if (allFilteredSelected) {
+      ids.forEach(id => { if (selectedMembers.includes(id)) onToggle(id); });
+    } else {
+      ids.forEach(id => { if (!selectedMembers.includes(id)) onToggle(id); });
+    }
     lastClickedIndexRef.current = null;
   };
 
@@ -577,7 +605,7 @@ function MemberTable({
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
       rangeIds.forEach(id => {
         const isSel = selectedMembers.includes(id);
-        if (shouldSelect && !isSel) onToggle(id);
+        if (shouldSelect && !isSel)  onToggle(id);
         else if (!shouldSelect && isSel) onToggle(id);
       });
     } else {
@@ -586,7 +614,7 @@ function MemberTable({
     }
   };
 
-  const sentCount  = filtered.filter(m => isSentUser(sentSet, m.userId)).length;
+  const sentCount  = filtered.filter(m => isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone)).length;
   const filterLabel = ROLE_FILTERS.find(f => f.value === roleFilter)?.label || "";
 
   return (
@@ -651,9 +679,15 @@ function MemberTable({
             </tr>
           ) : (
             filtered.map((m, idx) => {
-              const sel        = selectedMembers.includes(m.userId);
-              const isSent     = isSentUser(sentSet, m.userId);
-              const sentDetail = sentDetails?.[String(m.userId)] || sentDetails?.[m.userId] || null;
+              const sel    = selectedMembers.includes(m.userId);
+              // ✅ isSentUser nhận thêm m.globalId
+              const isSent = isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone);
+              // ✅ sentDetail tra cứu theo cả globalId lẫn userId
+              const sentDetail =
+                sentDetails?.[String(m.globalId)] ||
+                sentDetails?.[String(m.userId)]   ||
+                (m.phone ? Object.values(sentDetails || {}).find(d => d.phone && d.phone === m.phone) : null) ||
+                null;
               return (
                 <tr
                   key={m.userId || m.stt}
@@ -842,10 +876,10 @@ const ACTION_BADGE = {
   system:      <span className="badge badge-green">⚙ Hệ thống</span>,
 };
 
-function LogRow({ log, i }) {
+function LogRow({ log }) {
   if (Array.isArray(log.actions) && log.actions.length > 0) {
     return (
-      <tr key={i}>
+      <tr>
         <td className={styles.mono} style={{ fontSize: 10 }}>
           {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
         </td>
@@ -881,7 +915,7 @@ function LogRow({ log, i }) {
   }
 
   return (
-    <tr key={i}>
+    <tr>
       <td className={styles.mono} style={{ fontSize: 10 }}>
         {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
       </td>
@@ -920,7 +954,7 @@ function LogPanel({ logs }) {
           </tr>
         </thead>
         <tbody>
-          {logs.map((log, i) => <LogRow key={i} log={log} i={i} />)}
+          {logs.map((log, i) => <LogRow key={i} log={log} />)}
         </tbody>
       </table>
     </div>
@@ -933,40 +967,20 @@ function LogPanel({ logs }) {
 
 const TOAST_CONFIG = {
   success: {
-    bg:      "#0e1f14",
-    border:  "#1a4026",
-    iconBg:  "#1a4026",
-    iconClr: "#4ade80",
-    titleClr:"#86efac",
-    bar:     "#22c55e",
-    icon:    "✓",
+    bg: "#0e1f14", border: "#1a4026", iconBg: "#1a4026", iconClr: "#4ade80",
+    titleClr: "#86efac", bar: "#22c55e", icon: "✓",
   },
   error: {
-    bg:      "#1f0e0e",
-    border:  "#401a1a",
-    iconBg:  "#401a1a",
-    iconClr: "#f87171",
-    titleClr:"#fca5a5",
-    bar:     "#ef4444",
-    icon:    "✕",
+    bg: "#1f0e0e", border: "#401a1a", iconBg: "#401a1a", iconClr: "#f87171",
+    titleClr: "#fca5a5", bar: "#ef4444", icon: "✕",
   },
   warning: {
-    bg:      "#1e180a",
-    border:  "#3d2f0a",
-    iconBg:  "#3d2f0a",
-    iconClr: "#fbbf24",
-    titleClr:"#fcd34d",
-    bar:     "#f59e0b",
-    icon:    "⚠",
+    bg: "#1e180a", border: "#3d2f0a", iconBg: "#3d2f0a", iconClr: "#fbbf24",
+    titleClr: "#fcd34d", bar: "#f59e0b", icon: "⚠",
   },
   info: {
-    bg:      "#0d1829",
-    border:  "#1a3060",
-    iconBg:  "#1a3060",
-    iconClr: "#60a5fa",
-    titleClr:"#93c5fd",
-    bar:     "#3b82f6",
-    icon:    "i",
+    bg: "#0d1829", border: "#1a3060", iconBg: "#1a3060", iconClr: "#60a5fa",
+    titleClr: "#93c5fd", bar: "#3b82f6", icon: "i",
   },
 };
 
@@ -988,20 +1002,12 @@ function Toast({ toast, onClose }) {
     <div
       onClick={onClose}
       style={{
-        position:     "relative",
-        display:      "flex",
-        alignItems:   "flex-start",
-        gap:          10,
-        padding:      "9px 13px 11px 11px",
-        borderRadius: 9,
-        background:   cfg.bg,
-        border:       `0.5px solid ${cfg.border}`,
-        minWidth:     220,
-        maxWidth:     300,
-        cursor:       "pointer",
-        userSelect:   "none",
-        overflow:     "hidden",
-        animation:    "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
+        position: "relative", display: "flex", alignItems: "flex-start", gap: 10,
+        padding: "9px 13px 11px 11px", borderRadius: 9,
+        background: cfg.bg, border: `0.5px solid ${cfg.border}`,
+        minWidth: 220, maxWidth: 300,
+        cursor: "pointer", userSelect: "none", overflow: "hidden",
+        animation: "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
       }}
     >
       <div style={{

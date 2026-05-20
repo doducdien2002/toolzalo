@@ -40,6 +40,18 @@ export function AuthProvider({ children }) {
     return unsub;
   }, []);
 
+  // ── FIX: Khi có user → gọi setCurrentUid để load sentLog + fetchAccounts ──
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!user) return;
+
+    // Set uid vào store để fetchMembers biết dùng uid nào khi load Firestore
+    useStore.getState().setCurrentUid(user.uid);
+    useStore.getState().fetchAccounts(user.uid);
+    useStore.getState().loadBatchConfig(user.uid);
+  }, [user]);
+  // ─────────────────────────────────────────────────────────────────────────
+
   // Khi có user → lắng nghe sessionId trên Firestore
   useEffect(() => {
     if (!user) return;

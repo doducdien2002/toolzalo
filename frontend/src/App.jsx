@@ -39,7 +39,7 @@ const NAV = [
       { id: "group-join",     label: "Tham gia nhóm" },
       { id: "group-filter",     label: "Tìm kiếm nhóm" }, 
       { id: "group-add-member",     label: "Mời bạn bè vào nhóm" }, 
-      { id: "group-add-user",     label: "Mời người lạ vào nhóm" },  // ← MỚI
+      { id: "group-add-user",     label: "Mời người lạ vào nhóm" },
     ],
   },
   {
@@ -53,28 +53,6 @@ const NAV = [
       { id: "msg-group",   label: "Theo nhóm" },
     ],
   },
-  // {
-  //   id: "friend",
-  //   icon: "🔗",
-  //   label: "Chức năng kết bạn",
-  //   iconClass: "iconFriend",
-  //   subs: [
-  //     { id: "friend-add",    label: "Kết bạn" },
-  //     { id: "friend-manage", label: "Quản lý kết bạn" },
-  //   ],
-  // },
-  // {
-  //   id: "util",
-  //   icon: "🧩",
-  //   label: "Tiện ích",
-  //   iconClass: "iconUtil",
-  //   subs: [
-  //     { id: "friend-add",        label: "Quét Tìm SDT" },
-  //     { id: "util-search-group", label: "Conver UID FB To Phone" },
-  //     { id: "util-search-group-1", label: "Check SDT Có Zalo" },
-  //     { id: "zalo-browser",      label: "Trình Duyệt Zalo" },
-  //   ],
-  // },
    {
     id: "thongtin",
     icon: "🧩",
@@ -83,7 +61,7 @@ const NAV = [
     subs: [
       { id: "friend-add",        label: "Hướng Dẫn Sử Dụng" },
       { id: "bang-gia", label: "Bảng Giá" },
-     
+       { id: "chat", label: "Bảng Giá" },
     ],
   },
 ];
@@ -449,23 +427,22 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
 function MainApp() {
   const { socket, status } = useSocket();
  
-  const fetchAccounts   = useStore((s) => s.fetchAccounts);
-  const loadBatchConfig = useStore((s) => s.loadBatchConfig);
-  const running         = useStore((s) => s.running);
-  const { user }        = useAuth();
+  const running  = useStore((s) => s.running);
+  const { user } = useAuth();
  
   const [activeNav,  setActiveNav]  = useState("group");
   const [activeSub,  setActiveSub]  = useState("group-interact");
   const [collapsed,  setCollapsed]  = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
- 
+
+  // ── FIX: gọi setCurrentUid TRƯỚC — load sentLog từ Firestore ngay khi login ──
   useEffect(() => {
-    if (user?.uid) fetchAccounts(user.uid);
-  }, [user?.uid, fetchAccounts]);
- 
-  useEffect(() => {
-    if (user?.uid) loadBatchConfig(user.uid);
-  }, [user?.uid, loadBatchConfig]);
+    if (!user?.uid) return;
+    useStore.getState().setCurrentUid(user.uid);
+    useStore.getState().fetchAccounts(user.uid);
+    useStore.getState().loadBatchConfig(user.uid);
+  }, [user?.uid]);
+  // ─────────────────────────────────────────────────────────────────────────────
  
   const isMobile = () => window.innerWidth < 640;
  
@@ -498,19 +475,17 @@ function MainApp() {
       case "account-list":      return <AccountListPanel socket={socket} onAccountAdded={handleAccountAdded} />;
       case "group-interact":    return <GroupInteraction socket={socket} />;
       case "group-join":        return <JoinGroup socket={socket} />; 
-      case "group-filter":        return <GroupFilter socket={socket} />; // ← MỚI
-       case "group-add-member":     return <InviteToGroup socket={socket} />;
-      case "group-add-user":     return <InviteToGroupNguoiLa socket={socket} />; // ← MỚI
-      case "bang-gia":        return <Banggia socket={socket} />;  // ← MỚI
-
-
+      case "group-filter":      return <GroupFilter socket={socket} />;
+      case "group-add-member":  return <InviteToGroup socket={socket} />;
+      case "group-add-user":    return <InviteToGroupNguoiLa socket={socket} />;
+      case "bang-gia":          return <Banggia socket={socket} />;
       case "msg-phone":         return <MessageByPhone   socket={socket} />;
       case "msg-friends":       return <MessageByFriends socket={socket} />;
       case "msg-group":         return <MessageByGroup   socket={socket} />;
       case "friend-add":        return <ComingSoon icon="➕" label="Kết bạn" />;
       case "friend-manage":     return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
       case "util-search-group": return <GroupSearch />;
-      case "zalo-browser":      return <ZaloBrowser />;
+      case "chat":      return <ZaloBrowser />;
       default:                  return null;
     }
   };
@@ -741,4 +716,3 @@ function AccountListPanel({ socket, onAccountAdded }) {
     </div>
   );
 }
- 
