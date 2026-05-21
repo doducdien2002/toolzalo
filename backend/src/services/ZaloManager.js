@@ -6,7 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
 import { adminDb } from "../firebaseAdmin.js";
-
+// eslint-disable-next-line no-unused-vars
 // ✅ PATCH JSON.parse để giữ số nguyên lớn (int64) thành string
 const _origParse = JSON.parse;
 JSON.parse = (text, reviver) => {
@@ -40,7 +40,7 @@ async function loadSavedAccounts() {
 async function persistAccount(accountId, acc) {
   try {
     if (!adminDb) return;
-    if (!acc.cookie) return; // không lưu account chưa có cookie (Pending)
+    if (!acc.cookie) return;
     await adminDb.collection("saved_accounts").doc(accountId).set({
       cookie:    acc.cookie,
       imei:      acc.imei      || "",
@@ -121,7 +121,6 @@ function resolveTargetId(memberOrId) {
       return userId;
     }
 
-    // fallback globalId nếu không có userId
     const globalId = String(memberOrId.globalId || "").trim();
     console.warn(`[resolveTargetId] ⚠️ Không có userId, fallback globalId: ${globalId}`);
     return globalId;
@@ -145,11 +144,10 @@ export class ZaloManager {
   }
 
   async _restoreAccounts() {
-    const saved = await loadSavedAccounts(); // ← async + Firestore
+    const saved = await loadSavedAccounts();
     if (!saved.length) return;
     console.log(`[restore] 🔄 Đang restore ${saved.length} tài khoản...`);
     for (const item of saved) {
-      // ← bỏ qua account không có cookie (Pending / lưu lỗi)
       if (!item.cookie) {
         console.warn(`[restore] ⚠️ Bỏ qua ${item.accountId} - không có cookie`);
         continue;
@@ -210,7 +208,6 @@ export class ZaloManager {
           this.accounts.set(accountId, newAcc);
           this.accounts.delete(newId);
           newAcc.info.id = accountId;
-          // ← xóa doc newId, lưu doc accountId
           await removeAccountFromFirestore(newId);
           await persistAccount(accountId, newAcc);
           this.emit("account:upgraded", { accountId, info: newAcc.info });
@@ -290,7 +287,7 @@ export class ZaloManager {
 
       const accData = { api, info, status: info.status, cookie, imei, userAgent };
       this.accounts.set(accountId, accData);
-      await persistAccount(accountId, accData); // ← Firestore thay vì file
+      await persistAccount(accountId, accData);
       this.emit("account:added", { accountId, info });
       console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id})`);
       return { success: true, accountId, info };
@@ -305,7 +302,6 @@ export class ZaloManager {
     try {
       const ua   = userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
       const info = { id: accountId, name: phone, phone, avatar: "", dob: "", gender: "", lastInteract: "", status: "Pending" };
-      // ← cookie: null (không lưu Firestore vì chưa login xong)
       this.accounts.set(accountId, { api: null, info, status: "Pending", cookie: null, password, imei: imei || "", userAgent: ua });
       this.emit("account:added", { accountId, info });
       return { success: true, accountId, info };
@@ -316,7 +312,7 @@ export class ZaloManager {
 
   async removeAccount(accountId) {
     this.accounts.delete(accountId);
-    await removeAccountFromFirestore(accountId); // ← Firestore thay vì file
+    await removeAccountFromFirestore(accountId);
     this.emit("account:removed", { accountId });
   }
 
@@ -753,67 +749,103 @@ export class ZaloManager {
           const accName   = acc?.info?.name || accountId;
           accIdx++;
 
-          const effectiveId = member.globalId || member.userId;
-          const idType      = member.globalId ? "globalId" : "userId(fallback)";
-          console.log(`[runBatchAction] 🔄 (${processed + 1}/${members.length}) ${member.name} [${idType}: ${effectiveId}] via ${accName}`);
+          // ✅ FIX: try/catch từng member riêng — lỗi 1 người KHÔNG dừng cả batch
+          try {
+            const effectiveId = member.globalId || member.userId;
+            const idType      = member.globalId ? "globalId" : "userId(fallback)";
+            console.log(`[runBatchAction] 🔄 (${processed + 1}/${members.length}) ${member.name} [${idType}: ${effectiveId}] via ${accName}`);
 
-          const actionPromises = [];
-          if (doAddFriend)
-            actionPromises.push(this.addFriend(accountId, member, member.name, friendMsg));
-          if (doSendMessage)
-            actionPromises.push(this.sendMessage(accountId, member, member.name, messageText));
-          if (doSendImage && imageSources.length)
-            actionPromises.push(this.sendImages(accountId, member, member.name, imageSources));
+            const actionPromises = [];
+            if (doAddFriend)
+              actionPromises.push(this.addFriend(accountId, member, member.name, friendMsg));
+            if (doSendMessage)
+              actionPromises.push(this.sendMessage(accountId, member, member.name, messageText));
+            if (doSendImage && imageSources.length)
+              actionPromises.push(this.sendImages(accountId, member, member.name, imageSources));
 
-          const results = await Promise.allSettled(actionPromises);
+            const results = await Promise.allSettled(actionPromises);
 
-          const actionResults = results.map((r) => {
-            if (r.status === "fulfilled") return r.value;
-            return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
-          });
+            const actionResults = results.map((r) => {
+              if (r.status === "fulfilled") return r.value;
+              return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
+            });
 
-          const anySuccess    = actionResults.some(r => r.success);
-          const allSuccess    = actionResults.every(r => r.success);
-          const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
+            const anySuccess    = actionResults.some(r => r.success);
+            const allSuccess    = actionResults.every(r => r.success);
+            const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
 
-          const summaryParts = actionResults.map(r => {
-            const icon  = r.success ? "✅" : "❌";
-            const label = { addFriend: "Kết bạn", sendMessage: "Nhắn tin", sendImage: "Gửi ảnh" }[r.action] || r.action;
-            return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
-          });
+            const summaryParts = actionResults.map(r => {
+              const icon  = r.success ? "✅" : "❌";
+              const label = { addFriend: "Kết bạn", sendMessage: "Nhắn tin", sendImage: "Gửi ảnh" }[r.action] || r.action;
+              return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
+            });
 
-          this.emit("action:result", {
-            accountId,
-            accountName: accName,
-            userId:      member.userId,
-            globalId:    effectiveId,
-            memberName:  member.name,
-            memberPhone: member.phone || "",
-            groupLink:   member.groupLink || "",
-            status:      overallStatus,
-            actions:     actionResults,
-            summary:     summaryParts.join(" | "),
-            timestamp:   new Date().toISOString(),
-          });
+            this.emit("action:result", {
+              accountId,
+              accountName: accName,
+              userId:      member.userId,
+              globalId:    effectiveId,
+              memberName:  member.name,
+              memberPhone: member.phone || "",
+              groupLink:   member.groupLink || "",
+              status:      overallStatus,
+              actions:     actionResults,
+              summary:     summaryParts.join(" | "),
+              timestamp:   new Date().toISOString(),
+            });
 
-          processed++;
-          console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name} | ${summaryParts.join(" | ")}`);
+            processed++;
+            console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name} | ${summaryParts.join(" | ")}`);
 
+          } catch (memberErr) {
+            // ✅ FIX: Lỗi 1 member → log + emit error → tiếp tục, KHÔNG dừng toàn bộ batch
+            console.error(`[runBatchAction] ❌ Lỗi member ${member.name}:`, memberErr.message);
+            processed++;
+            try {
+              this.emit("action:result", {
+                accountId,
+                accountName: accName,
+                userId:      member.userId,
+                globalId:    member.globalId || member.userId,
+                memberName:  member.name,
+                memberPhone: member.phone || "",
+                groupLink:   member.groupLink || "",
+                status:      "error",
+                actions:     [],
+                summary:     `❌ Lỗi xử lý: ${memberErr.message}`,
+                timestamp:   new Date().toISOString(),
+              });
+            } catch (_) {}
+          }
+
+          // ✅ FIX: Delay nằm ngoài try member — ABORTED thì break, lỗi khác bỏ qua
           const isLastOverall = (loop === maxLoops - 1) && (processed >= members.length);
           if (!isLastOverall && !this._batchAbort) {
-            await randomDelay();
+            try {
+              await randomDelay();
+            } catch (delayErr) {
+              if (delayErr.message === "ABORTED") {
+                console.log("[runBatchAction] ⏹ Dừng trong delay.");
+              } else {
+                console.warn("[runBatchAction] ⚠️ Delay lỗi (bỏ qua):", delayErr.message);
+              }
+              break;
+            }
           }
-        }
+        } // end for members
 
         if (loop < maxLoops - 1 && !this._batchAbort) {
           console.log(`[runBatchAction] 💤 Nghỉ ${interval2Loop} phút...`);
-          await abortableDelay(interval2Loop * 60 * 1000);
+          try {
+            await abortableDelay(interval2Loop * 60 * 1000);
+          } catch (_) {
+            console.log("[runBatchAction] ⏹ Dừng trong interval.");
+            break;
+          }
         }
-      }
+      } // end for loop
     } catch (err) {
-      if (err.message !== "ABORTED") {
-        console.error("[runBatchAction] ❌ Lỗi:", err.message);
-      }
+      console.error("[runBatchAction] ❌ Lỗi ngoài vòng lặp:", err.message);
     } finally {
       this._batchRunning  = false;
       this._batchAbort    = false;
