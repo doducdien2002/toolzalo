@@ -804,6 +804,7 @@ console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
       skipLeaders:   true,
       friendMsg:     "Xin chào {name}, mình muốn kết bạn!",
       messageText:   "Xin chào {name}, mình muốn kết nối với bạn!",
+      imageSources:  [],
       delayMin:      3,
       delayMax:      8,
       interval2Loop: 5,
