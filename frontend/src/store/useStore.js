@@ -308,9 +308,9 @@ export const useStore = create((set, get) => {
     get().updateAccount(accountId, { ...info, status: "Live" });
   });
 
-  socket.on("connect",       () => get().addToast({ type: "success", message: " Đã kết nối server" }));
-  socket.on("disconnect",    () => get().addToast({ type: "error",   message: " Mất kết nối server",       duration: 6000 }));
-  socket.on("connect_error", () => get().addToast({ type: "error",   message: " Không thể kết nối server", duration: 6000 }));
+  // socket.on("connect",       () => get().addToast({ type: "success", message: " Đã kết nối server" }));
+  // socket.on("disconnect",    () => get().addToast({ type: "error",   message: " Mất kết nối server",       duration: 6000 }));
+  // socket.on("connect_error", () => get().addToast({ type: "error",   message: " Không thể kết nối server", duration: 6000 }));
 
   socket.on("action:result", (result) => {
     const store = get();
@@ -883,7 +883,7 @@ console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
         return;
       }
 
-      get().addToast({ type: "info", message: "⏳ Đang chờ server khởi động & restore tài khoản...", duration: 10000 });
+      // get().addToast({ type: "info", message: "⏳ Đang chờ server khởi động & restore tài khoản...", duration: 10000 });
 
       let serverReady = false;
       for (let i = 0; i < 40; i++) {
@@ -905,10 +905,10 @@ console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
         return;
       }
 
-      get().addToast({ type: "success", message: "✅ Server sẵn sàng, đang bắt đầu...", duration: 3000 });
+      // get().addToast({ type: "success", message: "✅ Server sẵn sàng, đang bắt đầu...", duration: 3000 });
 
       set({ running: true, _processedCount: 0 });
-      get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
+      // get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
 
       const keepAlive = setInterval(async () => {
         if (!get().running) { clearInterval(keepAlive); return; }

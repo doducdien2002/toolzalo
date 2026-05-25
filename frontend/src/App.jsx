@@ -485,7 +485,7 @@ function MainApp() {
       case "friend-add":        return <ComingSoon icon="➕" label="Kết bạn" />;
       case "friend-manage":     return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
       case "util-search-group": return <GroupSearch />;
-      case "chat":      return <ZaloBrowser />;
+      case "chat": return <ZaloBrowser socket={socket} />;
       default:                  return null;
     }
   };

@@ -194,6 +194,7 @@ export function ConfigModal({ open, onClose, onSave, form, setForm, extraFields 
               <Field label="Nghỉ giữa vòng lặp (phút)">
                 <NumInput value={form.interval2Loop} min={1} onChange={v => set("interval2Loop", v)} />
               </Field>
+              
             </div>
 
           </div>

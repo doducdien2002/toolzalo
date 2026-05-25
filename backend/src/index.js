@@ -84,7 +84,123 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+app.get("/api/chat/conversations", async (req, res) => {
+  try {
+    const { accountIds = "", type = "user", limit = 50 } = req.query;
+    const ids = String(accountIds).split(",").map(s => s.trim()).filter(Boolean);
+    const conversations = [];
 
+    for (const accId of ids) {
+      const api = zaloManager.getApi(accId);
+      const accInfo = zaloManager.getAccounts().find(a => a.accountId === accId);
+      const accName = accInfo?.name || accId;
+
+      if (!api) continue;
+
+      if (type === "group") {
+        const raw = await api.getAllGroups();
+        const gridVerMap = raw?.gridVerMap || raw?.data?.gridVerMap || {};
+        const groupIds = Object.keys(gridVerMap).slice(0, Number(limit));
+
+        if (groupIds.length) {
+          const info = await api.getGroupInfo(groupIds);
+          const groups = Object.values(info?.gridInfoMap || {});
+
+          groups.forEach(g => {
+            conversations.push({
+              threadId: g.groupId,
+              type: "group",
+              name: g.name || "Không tên",
+              avatar: normalizeAvatar(g.avt || g.fullAvt || ""),
+              ownerAccountId: accId,
+              ownerName: accName,
+              unreadCount: 0,
+              lastMessage: null,
+            });
+          });
+        }
+      } else {
+        const friends = await api.getAllFriends();
+
+        (friends || []).slice(0, Number(limit)).forEach(f => {
+          conversations.push({
+            threadId: f.userId,
+            type: "user",
+            name: f.displayName || f.zaloName || f.username || f.userId,
+            avatar: normalizeAvatar(f.avatar),
+            ownerAccountId: accId,
+            ownerName: accName,
+            unreadCount: 0,
+            lastMessage: null,
+          });
+        });
+      }
+    }
+
+    res.json({ success: true, conversations });
+  } catch (err) {
+    console.error("[chat/conversations]", err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+app.get("/api/chat/messages", (req, res) => {
+  const { accountId, threadId, limit = 100 } = req.query;
+
+  res.json({
+    success: true,
+    messages: getChatMessages(accountId, threadId, limit),
+  });
+});
+
+app.post("/api/chat/send", async (req, res) => {
+  try {
+    const { accountId, threadId, type = "user", message } = req.body;
+
+    if (!accountId || !threadId || !message) {
+      return res.status(400).json({
+        success: false,
+        error: "Thiếu accountId, threadId hoặc message.",
+      });
+    }
+
+    const api = zaloManager.getApi(accountId);
+    const accInfo = zaloManager.getAccounts().find(a => a.accountId === accountId);
+    const accName = accInfo?.name || accountId;
+
+    if (!api) {
+      return res.status(401).json({
+        success: false,
+        error: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+      });
+    }
+
+    const threadType = type === "group" ? ThreadType.Group : ThreadType.User;
+    const result = await api.sendMessage({ msg: message }, threadId, threadType);
+
+    const saved = saveChatMessage(accountId, {
+      msgId: result?.message?.msgId,
+      threadId,
+      type: threadType,
+      content: message,
+      senderId: accountId,
+      senderName: accName,
+      isMe: true,
+      timestamp: Date.now(),
+    });
+
+    io.emit("chat:message", {
+      accountId,
+      threadId,
+      message: saved,
+    });
+
+    res.json({ success: true, message: saved });
+  } catch (err) {
+    console.error("[chat/send]", err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -135,7 +251,43 @@ function mapUser(u, accId, accName) {
     ownerAccountId: accId,
   };
 }
+const chatStore = new Map();
 
+function chatKey(accountId, threadId) {
+  return `${accountId}:${threadId}`;
+}
+
+function saveChatMessage(accountId, raw) {
+  const threadId = raw.threadId;
+  if (!accountId || !threadId) return null;
+
+  const msg = {
+    msgId: raw.msgId || raw.cliMsgId || `${Date.now()}_${Math.random()}`,
+    accountId,
+    threadId,
+    type: raw.type === ThreadType.Group || raw.type === "group" ? "group" : "user",
+    content:
+      typeof raw.data?.content === "string"
+        ? raw.data.content
+        : typeof raw.content === "string"
+          ? raw.content
+          : "",
+    senderId: raw.uidFrom || raw.senderId || "",
+    senderName: raw.dName || raw.senderName || "",
+    isMe: !!raw.isSelf || !!raw.isMe,
+    timestamp: raw.ts || raw.timestamp || Date.now(),
+  };
+
+  const list = chatStore.get(chatKey(accountId, threadId)) || [];
+  chatStore.set(chatKey(accountId, threadId), [...list, msg].slice(-300));
+
+  return msg;
+}
+
+function getChatMessages(accountId, threadId, limit = 100) {
+  const list = chatStore.get(chatKey(accountId, threadId)) || [];
+  return list.slice(-Number(limit));
+}
 function classifyError(err, accountId, accName) {
   const msg = err?.message || String(err) || "";
   const low = msg.toLowerCase();
@@ -317,16 +469,32 @@ const runSendLoop = async (socket, {
         }
       }
 
-      if (doSendMessage && messageText) {
-        const text = messageText.replace("{name}", displayName);
-        try {
-          await api.sendMessage({ msg: text }, finalUid, ThreadType.User);
-        } catch (err) {
-          const errInfo = classifyError(err, accId, accName);
-          throw Object.assign(new Error(errInfo.message), { classified: errInfo });
-        }
-      }
+if (doSendMessage && messageText) {
+  const text = messageText.replace("{name}", displayName);
+  try {
+    const result = await api.sendMessage({ msg: text }, finalUid, ThreadType.User);
 
+    const saved = saveChatMessage(accId, {
+      msgId: result?.message?.msgId,
+      threadId: finalUid,
+      type: ThreadType.User,
+      content: text,
+      senderId: accId,
+      senderName: accName,
+      isMe: true,
+      timestamp: Date.now(),
+    });
+
+    io.emit("chat:message", {
+      accountId: accId,
+      threadId: finalUid,
+      message: saved,
+    });
+  } catch (err) {
+    const errInfo = classifyError(err, accId, accName);
+    throw Object.assign(new Error(errInfo.message), { classified: errInfo });
+  }
+}
       if (doSendImage && imageSources?.length) {
         const result = await zaloManager.sendImages(accId, finalUid, displayName, imageSources);
         if (!result.success && !result.skipped) {
