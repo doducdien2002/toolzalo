@@ -142,7 +142,7 @@ export class ZaloManager {
           try {
             const data = await fs.promises.readFile(filePath);
             const meta = await sharp(data).metadata();
-            return { width: meta.width || 800, height: meta.height || 800, totalSize: data.length, fileName: path.basename(filePath) };
+            return { width: meta.width || 800, height: meta.height || 800, size: data.length };
           } catch (err) {
             console.error("[imageMetadataGetter] Error:", err.message);
             const stat = await fs.promises.stat(filePath);
@@ -311,49 +311,59 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
   if (!imageSources.length) return { success: true, action: "sendImage", skipped: true };
 
   const delay = (ms) => new Promise(r => setTimeout(r, ms));
-  const tempFiles = [];
   let successCount = 0;
   const errors = [];
 
   for (let i = 0; i < imageSources.length; i++) {
     const src = imageSources[i];
-    let filePath;
-
-    if (src.type === "url") {
-      const res = await fetch(src.value);
-      const buffer = Buffer.from(await res.arrayBuffer());
-      filePath = path.join(rootDir, `uploads/tmp_${Date.now()}.jpg`);
-      fs.writeFileSync(filePath, buffer);
-      tempFiles.push(filePath);
-    } else {
-      filePath = path.resolve(rootDir, src.value);
-    }
-
-    if (!fs.existsSync(filePath)) {
-      errors.push({ index: i + 1, error: "File không tồn tại" });
-      continue;
-    }
-
-    // Convert sang JPG nếu cần
-    const ext = path.extname(filePath).toLowerCase();
-    if (ext !== ".jpg" && ext !== ".jpeg") {
-      const converted = path.join(rootDir, `uploads/tmp_converted_${Date.now()}.jpg`);
-      try {
-        await sharp(filePath).jpeg({ quality: 90 }).toFile(converted);
-        filePath = converted;
-        tempFiles.push(converted);
-      } catch (err) {
-        errors.push({ index: i + 1, error: "Convert thất bại: " + err.message });
-        continue;
-      }
-    }
 
     try {
-      // ✅ Dùng sendMessage với attachments trực tiếp — KHÔNG gọi uploadAttachment riêng
+      // ── Đọc file thành Buffer ──
+      let buffer;
+      if (src.type === "url") {
+        const res = await fetch(src.value);
+        buffer = Buffer.from(await res.arrayBuffer());
+      } else {
+        const filePath = path.resolve(rootDir, src.value);
+        if (!fs.existsSync(filePath)) {
+          errors.push({ index: i + 1, error: "File không tồn tại: " + filePath });
+          continue;
+        }
+        buffer = await fs.promises.readFile(filePath);
+      }
+
+      // ── Convert sang JPG + lấy metadata bằng sharp ──
+      const sharpImg = sharp(buffer);
+      const meta = await sharpImg.metadata();
+
+      let finalBuffer;
+      let ext = (meta.format || "jpeg");
+      if (ext !== "jpg" && ext !== "jpeg") {
+        finalBuffer = await sharpImg.jpeg({ quality: 90 }).toBuffer();
+        ext = "jpeg";
+      } else {
+        finalBuffer = buffer;
+      }
+
+      const filename = `image_${Date.now()}.jpg`;
+
+      // ── AttachmentSource dạng Buffer với metadata đầy đủ ──
+      const attachmentSource = {
+        data: finalBuffer,
+        filename: filename,           // phải có dạng "name.ext"
+        metadata: {
+          totalSize: finalBuffer.length,
+          width: meta.width || 800,
+          height: meta.height || 800,
+        },
+      };
+
+      console.log(`[sendImages] 📤 Gửi ảnh buffer size=${finalBuffer.length} w=${meta.width} h=${meta.height}`);
+
       const result = await api.sendMessage(
         {
           msg: "",
-          attachments: [filePath],  // truyền path trực tiếp
+          attachments: [attachmentSource],
         },
         userId,
         ThreadType.User
@@ -363,15 +373,11 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
       successCount++;
 
       if (i < imageSources.length - 1) await delay(1500);
-    } catch (err) {
-      console.error(`[sendImages] ❌ [${i + 1}] error:`, err.message);
-      errors.push({ index: i + 1, filename: path.basename(filePath), error: err.message });
-    }
-  }
 
-  // Xóa temp files
-  for (const tmp of tempFiles) {
-    try { fs.unlinkSync(tmp); } catch (_) {}
+    } catch (err) {
+      console.error(`[sendImages] ❌ [${i + 1}] error:`, err.message, err.stack);
+      errors.push({ index: i + 1, error: err.message });
+    }
   }
 
   return {
