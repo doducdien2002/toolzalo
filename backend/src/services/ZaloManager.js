@@ -306,9 +306,17 @@ export class ZaloManager {
   }
 
 async sendImages(accountId, userId, memberName, imageSources = []) {
+  console.log(`[sendImages] 🚀 START accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);
+  
   const api = this.getApi(accountId);
-  if (!api) return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
-  if (!imageSources.length) return { success: true, action: "sendImage", skipped: true };
+  if (!api) {
+    console.error(`[sendImages] ❌ Không có API`);
+    return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
+  }
+  if (!imageSources.length) {
+    console.warn(`[sendImages] ⚠️ Không có ảnh`);
+    return { success: true, action: "sendImage", skipped: true };
+  }
 
   const delay = (ms) => new Promise(r => setTimeout(r, ms));
   let successCount = 0;
@@ -316,41 +324,42 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
 
   for (let i = 0; i < imageSources.length; i++) {
     const src = imageSources[i];
+    console.log(`[sendImages] 🔍 [${i+1}] src=`, JSON.stringify(src));
 
     try {
-      // ── Đọc file thành Buffer ──
+      // ── Đọc Buffer ──
       let buffer;
       if (src.type === "url") {
+        console.log(`[sendImages] 🌐 Fetch URL: ${src.value}`);
         const res = await fetch(src.value);
         buffer = Buffer.from(await res.arrayBuffer());
       } else {
         const filePath = path.resolve(rootDir, src.value);
+        console.log(`[sendImages] 📁 filePath=${filePath} exists=${fs.existsSync(filePath)}`);
         if (!fs.existsSync(filePath)) {
           errors.push({ index: i + 1, error: "File không tồn tại: " + filePath });
           continue;
         }
         buffer = await fs.promises.readFile(filePath);
+        console.log(`[sendImages] 📦 buffer size=${buffer.length}`);
       }
 
-      // ── Convert sang JPG + lấy metadata bằng sharp ──
+      // ── Sharp metadata ──
       const sharpImg = sharp(buffer);
       const meta = await sharpImg.metadata();
+      console.log(`[sendImages] 🖼️ meta: format=${meta.format} w=${meta.width} h=${meta.height}`);
 
       let finalBuffer;
-      let ext = (meta.format || "jpeg");
-      if (ext !== "jpg" && ext !== "jpeg") {
+      if (meta.format !== "jpeg" && meta.format !== "jpg") {
         finalBuffer = await sharpImg.jpeg({ quality: 90 }).toBuffer();
-        ext = "jpeg";
+        console.log(`[sendImages] 🔄 Converted to JPEG size=${finalBuffer.length}`);
       } else {
         finalBuffer = buffer;
       }
 
-      const filename = `image_${Date.now()}.jpg`;
-
-      // ── AttachmentSource dạng Buffer với metadata đầy đủ ──
       const attachmentSource = {
         data: finalBuffer,
-        filename: filename,           // phải có dạng "name.ext"
+        filename: `image_${Date.now()}.jpg`,
         metadata: {
           totalSize: finalBuffer.length,
           width: meta.width || 800,
@@ -358,34 +367,32 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
         },
       };
 
-      console.log(`[sendImages] 📤 Gửi ảnh buffer size=${finalBuffer.length} w=${meta.width} h=${meta.height}`);
-
+      console.log(`[sendImages] 📤 Gọi sendMessage với attachment...`);
       const result = await api.sendMessage(
-        {
-          msg: "",
-          attachments: [attachmentSource],
-        },
+        { msg: "", attachments: [attachmentSource] },
         userId,
         ThreadType.User
       );
-
       console.log(`[sendImages] ✅ Result:`, JSON.stringify(result));
       successCount++;
 
       if (i < imageSources.length - 1) await delay(1500);
 
     } catch (err) {
-      console.error(`[sendImages] ❌ [${i + 1}] error:`, err.message, err.stack);
+      console.error(`[sendImages] ❌ [${i+1}] CATCH:`, err.message);
+      console.error(`[sendImages] ❌ Stack:`, err.stack);
       errors.push({ index: i + 1, error: err.message });
     }
   }
 
-  return {
+  const finalResult = {
     success: errors.length === 0,
     action: "sendImage",
     message: `Gửi ${successCount}/${imageSources.length} ảnh thành công`,
     ...(errors.length > 0 && { errors }),
   };
+  console.log(`[sendImages] 🏁 DONE`, JSON.stringify(finalResult));
+  return finalResult;
 }
   _friendlyError(action, rawError = "") {
     const msg = rawError.toLowerCase();
