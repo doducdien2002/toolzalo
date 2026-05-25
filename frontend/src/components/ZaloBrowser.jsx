@@ -296,8 +296,7 @@ function ConversationList({ socket, accounts, activeConv, onSelect }) {
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [search, setSearch] = useState("");
-  const [retryCount, setRetryCount] = useState(0);
+const [search, setSearch] = useState("");
 
 const accountIds = useMemo(
   () => accounts.map(a => a.accountId).filter(Boolean),
@@ -330,26 +329,68 @@ const accountIds = useMemo(
     }
   }, [accountIds.join(","), tab]); // eslint-disable-line
 
-  useEffect(() => {
-    if (!accountIds.length) return;
-    if (retryCount >= 3) return;
 
-    const t = setTimeout(() => {
-      setRetryCount(c => c + 1);
-      fetchConversations();
-    }, retryCount === 0 ? 0 : 3000);
 
-    return () => clearTimeout(t);
-  }, [retryCount, tab, accountIds.join(",")]); // eslint-disable-line
+useEffect(() => {
+  setConversations([]);
+  setError(null);
 
-  useEffect(() => {
-    setRetryCount(0);
-    setConversations([]);
-     if (!accountIds.length) return;
+  if (!accountIds.length) return;
 
   fetchConversations();
-  }, [tab, accountIds.join(",")]); // eslint-disable-line
+}, [tab, accountIds.join(",")]); // eslint-disable-line
+useEffect(() => {
+  if (!socket) return;
 
+  const handler = ({ accountId, threadId, message }) => {
+    const owner = accounts.find(a => String(a.accountId) === String(accountId));
+    if (!owner) return;
+
+    setConversations(prev => {
+      const idx = prev.findIndex(c =>
+        String(c.ownerAccountId) === String(accountId) &&
+        String(c.threadId) === String(threadId)
+      );
+
+      const lastMessage = {
+        content: message?.content || "",
+        timestamp: message?.timestamp || Date.now(),
+      };
+
+      if (idx >= 0) {
+        const current = prev[idx];
+        return [
+          {
+            ...current,
+            lastMessage,
+          },
+          ...prev.filter((_, i) => i !== idx),
+        ];
+      }
+
+      return [
+        {
+          threadId,
+          type: message?.type || "user",
+          name:
+            message?.receiverName ||
+            message?.memberName ||
+            message?.senderName ||
+            String(threadId),
+          avatar: "",
+          ownerAccountId: accountId,
+          ownerName: owner.name || owner.phone || accountId,
+          unreadCount: 0,
+          lastMessage,
+        },
+        ...prev,
+      ];
+    });
+  };
+
+  socket.on("chat:message", handler);
+  return () => socket.off("chat:message", handler);
+}, [socket, accounts]);
   const filtered = conversations.filter(c =>
     !search || c.name?.toLowerCase().includes(search.toLowerCase())
   );
