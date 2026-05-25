@@ -1,7 +1,7 @@
-import React, { useState, useCallback, useEffect, useRef } from "react";
+
 import { useStore } from "../store/useStore";
 import axios from "axios";
-
+import React, { useState, useCallback, useEffect, useRef, useMemo } from "react";
 const API = `${"https://toolzalo.onrender.com"}/api`;
 
 function timeAgo(ts) {
@@ -299,8 +299,10 @@ function ConversationList({ accounts, activeConv, onSelect }) {
   const [search, setSearch] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
-  const accountIds = accounts.map(a => a.accountId).filter(Boolean);
-
+const accountIds = useMemo(
+  () => accounts.map(a => a.accountId).filter(Boolean),
+  [accounts]
+);
   const fetchConversations = useCallback(async () => {
     if (!accountIds.length) return;
     setLoading(true);
@@ -496,13 +498,35 @@ export function ZaloBrowser({ socket }) {
     return () => clearTimeout(timer);
   }, [retryCount, backendAccounts.length]); // eslint-disable-line
 
-  const accounts = backendAccounts.map(backendAcc => {
-    const storeAcc = storeAccounts.find(
-      s => s.phone === backendAcc.phone || s.name === backendAcc.name
-    );
-    return { ...backendAcc, avatar: backendAcc.avatar || storeAcc?.avatar || "" };
-  });
+const accounts = useMemo(() => {
+  if (backendAccounts.length > 0) {
+    return backendAccounts.map(backendAcc => {
+      const storeAcc = storeAccounts.find(
+        s => s.phone === backendAcc.phone || s.name === backendAcc.name
+      );
 
+      return {
+        ...backendAcc,
+        accountId: backendAcc.accountId || storeAcc?.accountId,
+        avatar: backendAcc.avatar || storeAcc?.avatar || "",
+      };
+    });
+  }
+
+  return storeAccounts.map(acc => ({
+    accountId: acc.accountId,
+    name: acc.name,
+    phone: acc.phone,
+    avatar: acc.avatar || "",
+    status: acc.status || "Live",
+  }));
+}, [backendAccounts, storeAccounts]);
+
+useEffect(() => {
+  if (!selectedAccIds.length && accounts.length > 0) {
+    setSelectedAccIds(accounts.map(a => a.accountId).filter(Boolean));
+  }
+}, [accounts, selectedAccIds.length]);
   const handleRetry = () => {
     setRetryCount(0);
     setBackendAccounts([]);
