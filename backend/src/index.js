@@ -84,9 +84,24 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+const conversationCache = new Map();
+
+function conversationCacheKey(accountIds, type, limit) {
+  return `${accountIds}|${type}|${limit}`;
+}
 app.get("/api/chat/conversations", async (req, res) => {
   try {
     const { accountIds = "", type = "user", limit = 50 } = req.query;
+    const cacheKey = conversationCacheKey(accountIds, type, limit);
+const cached = conversationCache.get(cacheKey);
+
+if (cached && Date.now() - cached.createdAt < 60000) {
+  return res.json({
+    success: true,
+    conversations: cached.conversations,
+    cached: true,
+  });
+}
     const ids = String(accountIds).split(",").map(s => s.trim()).filter(Boolean);
     const conversations = [];
 
@@ -137,7 +152,12 @@ app.get("/api/chat/conversations", async (req, res) => {
       }
     }
 
-    res.json({ success: true, conversations });
+    conversationCache.set(cacheKey, {
+  createdAt: Date.now(),
+  conversations,
+});
+
+res.json({ success: true, conversations, cached: false });
   } catch (err) {
     console.error("[chat/conversations]", err);
     res.status(500).json({ success: false, error: err.message });
@@ -488,7 +508,11 @@ if (doSendMessage && messageText) {
     io.emit("chat:message", {
       accountId: accId,
       threadId: finalUid,
-      message: saved,
+       message: {
+    ...saved,
+    receiverName: displayName,
+    memberName: displayName,
+  },
     });
   } catch (err) {
     const errInfo = classifyError(err, accId, accName);

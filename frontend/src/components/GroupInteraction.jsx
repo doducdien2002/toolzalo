@@ -338,17 +338,17 @@ export function GroupInteraction() {
       {/* ── Action Bar ── */}
       <div className={styles.actionBar}>
         {!running ? (
-          <button
-            className={styles.runBtn}
-            onClick={runBatch}
-            disabled={!canRun}
-            title={
-              noAction ? "Hãy chọn ít nhất một hành động" :
-              imageMissing ? "Hãy upload ảnh trước khi gửi" : ""
-            }
-          >
-            ▶ Chạy ({selectedMembers.length})
-          </button>
+         <button
+  className={styles.runBtn}
+  onClick={runBatch}
+  title={
+    noAction ? "Hãy chọn ít nhất một hành động" :
+    imageMissing ? "Hãy upload ảnh trước khi gửi" : ""
+  }
+  style={!canRun ? { opacity: 0.75 } : undefined}
+>
+  ▶ Chạy ({selectedMembers.length})
+</button>
         ) : (
           <button className={styles.stopBtn} onClick={stopBatch}>⏹ Dừng</button>
         )}

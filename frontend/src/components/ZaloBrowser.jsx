@@ -291,7 +291,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
   );
 }
 
-function ConversationList({ accounts, activeConv, onSelect }) {
+function ConversationList({ socket, accounts, activeConv, onSelect }) {
   const [tab, setTab] = useState("user");
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -345,6 +345,9 @@ const accountIds = useMemo(
   useEffect(() => {
     setRetryCount(0);
     setConversations([]);
+     if (!accountIds.length) return;
+
+  fetchConversations();
   }, [tab, accountIds.join(",")]); // eslint-disable-line
 
   const filtered = conversations.filter(c =>
@@ -359,9 +362,9 @@ const accountIds = useMemo(
             {a.name || a.phone || a.accountId}
           </span>
         ))}
-        <button onClick={() => { setRetryCount(0); setConversations([]); }} style={S.refreshBtn} disabled={loading} title="Tải lại">
-          {loading ? "⏳" : "🔄"}
-        </button>
+      <button onClick={fetchConversations} style={S.refreshBtn} disabled={loading} title="Tải lại">
+  {loading ? "⏳" : "🔄"}
+</button>
       </div>
 
       <div style={S.tabRow}>
@@ -791,6 +794,7 @@ useEffect(() => {
                 </div>
 
                 <ConversationList
+                 socket={socket}
                   accounts={chatAccounts}
                   activeConv={activeConv}
                   onSelect={setActiveConv}

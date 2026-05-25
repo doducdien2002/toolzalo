@@ -393,13 +393,26 @@ export const useStore = create((set, get) => {
     // ── Toast ────────────────────────────────────────────────────────────────
     toasts: [],
 
-    addToast: ({ type = "info", message, duration = 4000 }) => {
-      const id = Date.now() + Math.random();
-      set((s) => {
-        const next = [...s.toasts, { id, type, message, duration }];
-        return { toasts: next.slice(-5) };
-      });
-    },
+ addToast: ({ type = "info", message, duration = 4000 }) => {
+  const now = Date.now();
+
+  set((s) => {
+    const duplicated = s.toasts.some(t =>
+      t.type === type &&
+      t.message === message &&
+      now - (t.createdAt || 0) < 2500
+    );
+
+    if (duplicated) return s;
+
+    return {
+      toasts: [
+        ...s.toasts,
+        { id: `${now}_${Math.random()}`, type, message, duration, createdAt: now },
+      ].slice(-5),
+    };
+  });
+},
 
     removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     clearAllToasts: () => set({ toasts: [] }),
