@@ -5,128 +5,37 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
+// Thêm vào đầu file, sau các import khác
 import { adminDb } from "../firebaseAdmin.js";
-// eslint-disable-next-line no-unused-vars
-// ✅ PATCH JSON.parse để giữ số nguyên lớn (int64) thành string
-const _origParse = JSON.parse;
-JSON.parse = (text, reviver) => {
-  if (typeof text !== "string") return _origParse(text, reviver);
-  const safe = text.replace(/:\s*(\d{16,})/g, ':"$1"');
-  return _origParse(safe, reviver);
-};
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir   = path.resolve(__dirname, "../../");
 
-// ─────────────────────────────────────────────
-// Firestore persistence (thay thế accounts_saved.json)
-// ─────────────────────────────────────────────
-async function loadSavedAccounts() {
+const ACCOUNTS_FILE = path.resolve(__dirname, "../../accounts_saved.json");
+
+function loadSavedAccounts() {
   try {
-    if (!adminDb) {
-      console.warn("[loadSavedAccounts] ⚠️ Firestore chưa sẵn sàng, bỏ qua restore.");
-      return [];
+    if (fs.existsSync(ACCOUNTS_FILE)) {
+      return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, "utf-8"));
     }
-    const snap = await adminDb.collection("saved_accounts").get();
-    const docs = snap.docs.map(doc => ({ accountId: doc.id, ...doc.data() }));
-    console.log(`[loadSavedAccounts] ✅ Đọc được ${docs.length} tài khoản từ Firestore`);
-    return docs;
   } catch (err) {
-    console.error("[loadSavedAccounts] ❌ Lỗi đọc Firestore:", err.message);
-    return [];
+    console.error("[loadSavedAccounts] Lỗi đọc file:", err.message);
   }
+  return [];
 }
 
-async function persistAccount(accountId, acc) {
+function persistAccounts(accounts) {
   try {
-    if (!adminDb) return;
-    if (!acc.cookie) return;
-    await adminDb.collection("saved_accounts").doc(accountId).set({
+    const data = [...accounts.entries()].map(([accountId, acc]) => ({
+      accountId,
       cookie:    acc.cookie,
-      imei:      acc.imei      || "",
-      userAgent: acc.userAgent || "",
-      info:      acc.info      || {},
-    }, { merge: true });
-    console.log(`[persistAccount] ✅ Đã lưu Firestore: ${accountId}`);
+      imei:      acc.imei,
+      userAgent: acc.userAgent,
+      info:      acc.info,
+    }));
+    fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(data, null, 2), "utf-8");
   } catch (err) {
-    console.error("[persistAccount] ❌ Lỗi ghi Firestore:", err.message);
+    console.error("[persistAccounts] Lỗi ghi file:", err.message);
   }
-}
-
-async function removeAccountFromFirestore(accountId) {
-  try {
-    if (!adminDb) return;
-    await adminDb.collection("saved_accounts").doc(accountId).delete();
-    console.log(`[removeAccount] ✅ Đã xóa Firestore: ${accountId}`);
-  } catch (err) {
-    console.error("[removeAccount] ❌ Lỗi xóa Firestore:", err.message);
-  }
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────
-function parseGender(g) {
-  if (g === 0 || g === "0") return "Nam";
-  if (g === 1 || g === "1") return "Nữ";
-  return "";
-}
-
-function parseDob(sdob, dob) {
-  if (sdob && typeof sdob === "string" && sdob.trim()) return sdob.trim();
-  const dobNum = typeof dob === "number" ? dob : Number(dob);
-  if (!isNaN(dobNum) && dobNum > 0) {
-    const d = new Date(dobNum);
-    return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
-  }
-  return "";
-}
-
-function parseLastAction(lastActionTime) {
-  const t = typeof lastActionTime === "number" ? lastActionTime : Number(lastActionTime);
-  if (!t || t <= 0) return "";
-  const d = new Date(t);
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function parseStatus(isActive) {
-  return isActive === 1 || isActive === "1" ? "Live" : "Die";
-}
-
-function normalizeAvatar(av) {
-  if (!av) return "";
-  if (av.startsWith("//")) return `https:${av}`;
-  return av;
-}
-
-function cleanUserId(userId) {
-  if (userId === null || userId === undefined) return "";
-  if (typeof userId === "object") {
-    const inner = userId.userId || userId.id || userId.uid || "";
-    return String(inner).trim();
-  }
-  return String(userId).trim();
-}
-
-// ✅ resolveTargetId — ưu tiên globalId để dùng cross-account
-function resolveTargetId(memberOrId) {
-  if (typeof memberOrId === "object") {
-    const userId = String(
-      memberOrId.userId ||
-      memberOrId.id     ||
-      memberOrId.uid    ||
-      ""
-    ).trim();
-
-    if (userId) {
-      console.log(`[resolveTargetId] ✅ Dùng userId: ${userId}`);
-      return userId;
-    }
-
-    const globalId = String(memberOrId.globalId || "").trim();
-    console.warn(`[resolveTargetId] ⚠️ Không có userId, fallback globalId: ${globalId}`);
-    return globalId;
-  }
-
-  return String(memberOrId).trim();
 }
 
 export class ZaloManager {
@@ -135,7 +44,8 @@ export class ZaloManager {
     this.accounts        = new Map();
     this._batchRunning   = false;
     this._batchAbort     = false;
-    this._batchStopping  = false;
+
+    // ✅ FIX 1: Đánh dấu restore status để /health trả đúng trạng thái
     this._restoreDone    = false;
     this._restorePromise = this._restoreAccounts().then(() => {
       this._restoreDone = true;
@@ -144,14 +54,10 @@ export class ZaloManager {
   }
 
   async _restoreAccounts() {
-    const saved = await loadSavedAccounts();
+    const saved = loadSavedAccounts();
     if (!saved.length) return;
     console.log(`[restore] 🔄 Đang restore ${saved.length} tài khoản...`);
     for (const item of saved) {
-      if (!item.cookie) {
-        console.warn(`[restore] ⚠️ Bỏ qua ${item.accountId} - không có cookie`);
-        continue;
-      }
       try {
         await this.addAccount({
           cookie:    item.cookie,
@@ -172,23 +78,8 @@ export class ZaloManager {
 
   stopBatch() {
     if (this._batchRunning) {
-      this._batchAbort    = true;
-      this._batchStopping = true;
+      this._batchAbort = true;
       console.log("[stopBatch] ⏹ Đã yêu cầu dừng batch.");
-    }
-  }
-
-  async waitBatchStopped(timeoutMs = 10000) {
-    const start = Date.now();
-    while (this._batchRunning || this._batchStopping) {
-      if (Date.now() - start > timeoutMs) {
-        this._batchRunning  = false;
-        this._batchStopping = false;
-        this._batchAbort    = false;
-        console.warn("[waitBatchStopped] ⚠️ Timeout — force reset batch flags.");
-        break;
-      }
-      await new Promise(r => setTimeout(r, 100));
     }
   }
 
@@ -208,8 +99,7 @@ export class ZaloManager {
           this.accounts.set(accountId, newAcc);
           this.accounts.delete(newId);
           newAcc.info.id = accountId;
-          await removeAccountFromFirestore(newId);
-          await persistAccount(accountId, newAcc);
+          persistAccounts(this.accounts);
           this.emit("account:upgraded", { accountId, info: newAcc.info });
         }
       }
@@ -252,15 +142,11 @@ export class ZaloManager {
           try {
             const data = await fs.promises.readFile(filePath);
             const meta = await sharp(data).metadata();
-            return {
-              width:  meta.width  || 800,
-              height: meta.height || 800,
-              size:   data.length,
-            };
+            return { width: meta.width || 800, height: meta.height || 800, totalSize: data.length, fileName: path.basename(filePath) };
           } catch (err) {
             console.error("[imageMetadataGetter] Error:", err.message);
             const stat = await fs.promises.stat(filePath);
-            return { width: 800, height: 800, size: stat.size };
+            return { width: 800, height: 800, totalSize: stat.size, fileName: path.basename(filePath) };
           }
         },
       });
@@ -272,22 +158,16 @@ export class ZaloManager {
       await new Promise(r => setTimeout(r, 3000));
 
       const profile = await api.fetchAccountInfo();
-      console.log(`[addAccount] fetchAccountInfo keys:`, Object.keys(profile || {}));
-
       const info = {
-        id:           profile?.userId      || accountId,
-        name:         profile?.displayName || profile?.zaloName || profile?.username || "Unknown",
-        phone:        profile?.phoneNumber || "",
-        avatar:       normalizeAvatar(profile?.avatar || ""),
-        dob:          parseDob(profile?.sdob, profile?.dob),
-        gender:       parseGender(profile?.gender),
-        lastInteract: parseLastAction(profile?.lastActionTime),
-        status:       parseStatus(profile?.isActive),
+        id:     profile?.profile?.userId      || accountId,
+        name:   profile?.profile?.displayName || "Unknown",
+        phone:  profile?.profile?.phoneNumber || "",
+        avatar: profile?.profile?.avatar      || "",
+        status: "Live",
       };
 
-      const accData = { api, info, status: info.status, cookie, imei, userAgent };
-      this.accounts.set(accountId, accData);
-      await persistAccount(accountId, accData);
+      this.accounts.set(accountId, { api, info, status: "Live", cookie, imei, userAgent });
+      persistAccounts(this.accounts);
       this.emit("account:added", { accountId, info });
       console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id})`);
       return { success: true, accountId, info };
@@ -301,8 +181,8 @@ export class ZaloManager {
     const accountId = uuidv4();
     try {
       const ua   = userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
-      const info = { id: accountId, name: phone, phone, avatar: "", dob: "", gender: "", lastInteract: "", status: "Pending" };
-      this.accounts.set(accountId, { api: null, info, status: "Pending", cookie: null, password, imei: imei || "", userAgent: ua });
+      const info = { id: accountId, name: phone, phone, avatar: "", status: "Pending" };
+      this.accounts.set(accountId, { api: null, info, status: "Pending", cookie: "", password, imei: imei || "", userAgent: ua });
       this.emit("account:added", { accountId, info });
       return { success: true, accountId, info };
     } catch (err) {
@@ -310,9 +190,9 @@ export class ZaloManager {
     }
   }
 
-  async removeAccount(accountId) {
+  removeAccount(accountId) {
     this.accounts.delete(accountId);
-    await removeAccountFromFirestore(accountId);
+    persistAccounts(this.accounts);
     this.emit("account:removed", { accountId });
   }
 
@@ -348,79 +228,37 @@ export class ZaloManager {
         memberPage++;
         if (memberPage > 100) break;
       }
-
       const formatted = allMembers.map((m, idx) => {
         const memberId = String(m.id || m.userId || m.uid || "");
-
         let role = "Thành viên";
         if (memberId === creatorId) role = "Trưởng nhóm";
         else if (adminIds.has(memberId)) role = "Phó nhóm";
-
         return {
-          stt:      idx + 1,
-          userId:   memberId,
-          globalId: memberId,
-          name:     m.dName || m.displayName || m.zaloName || "Unknown",
-          gender:   parseGender(m.gender),
-          dob:      parseDob(m.sdob, m.dob),
-          phone:    m.phoneNumber || m.phone || "",
-          role,
-          avatar:   normalizeAvatar(m.avatar),
-          status:   "",
-          selected: false,
+          stt: idx + 1, userId: memberId,
+          name:   m.dName || m.displayName || m.zaloName || "Unknown",
+          gender: m.gender === 1 ? "Nam" : m.gender === 2 ? "Nữ" : "",
+          dob: m.dob || "", phone: m.phoneNumber || "", role,
+          avatar: m.avatar ? (m.avatar.startsWith("//") ? `https:${m.avatar}` : m.avatar) : "",
+          status: "", selected: false,
         };
       });
 
-      // ✅ Bước 1: getGroupMembersInfo để lấy globalId chính xác per member
       for (let i = 0; i < formatted.length; i += 50) {
         const chunk = formatted.slice(i, i + 50);
         try {
-          const memInfo  = await api.getGroupMembersInfo(chunk.map(m => m.userId));
-          const memProfs = memInfo?.profiles || {};
+          const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
+          const profiles = resInfo?.changed_profiles || {};
           chunk.forEach(m => {
-            const mp = memProfs[m.userId] || memProfs[String(m.userId)];
-            if (mp?.globalId) {
-              m.globalId = String(mp.globalId).trim();
-              m.name     = (!m.name || m.name === "Unknown")
-                           ? (mp.displayName || mp.zaloName || m.userId)
-                           : m.name;
-              m.avatar   = normalizeAvatar(mp.avatar) || m.avatar;
-            }
-          });
-        } catch (_) {}
-      }
-
-      // ✅ Bước 2: getUserInfo để lấy phone, gender, dob + fallback globalId
-      for (let i = 0; i < formatted.length; i += 50) {
-        const chunk = formatted.slice(i, i + 50);
-        try {
-          const resInfo   = await api.getUserInfo(chunk.map(m => m.userId));
-          const changed   = resInfo?.changed_profiles   || {};
-          const unchanged = resInfo?.unchanged_profiles || {};
-          const profiles  = { ...unchanged, ...changed };
-          chunk.forEach(m => {
-            const info = profiles[m.userId] || profiles[String(m.userId)];
+            const info = profiles[m.userId];
             if (info) {
-              m.avatar  = normalizeAvatar(info.avatar) || m.avatar;
-              m.name    = (!m.name || m.name === "Unknown")
-                          ? (info.displayName || info.zaloName || m.userId)
-                          : m.name;
-              m.gender  = parseGender(info.gender);
-              m.dob     = parseDob(info.sdob, info.dob);
-              m.phone   = info.phoneNumber || m.phone;
-              if (!m.globalId || m.globalId === m.userId) {
-                m.globalId = String(info.globalId || "").trim() || m.userId;
-              }
+              m.avatar = info.avatar || m.avatar || "";
+              if (!m.name || m.name === "Unknown") m.name = info.displayName || m.userId;
             }
           });
         } catch (err) {
           console.error("[getGroupMembers] getUserInfo lỗi:", err.message);
         }
       }
-
-      const withGlobal    = formatted.filter(m => m.globalId && m.globalId !== m.userId).length;
-      const withoutGlobal = formatted.filter(m => !m.globalId || m.globalId === m.userId).length;
-      console.log(`[getGroupMembers] ✅ Total: ${formatted.length}, globalId khác userId: ${withGlobal}, fallback userId: ${withoutGlobal}`);
 
       return { success: true, members: formatted, groupLink, total: allMembers.length };
     } catch (err) {
@@ -429,45 +267,28 @@ export class ZaloManager {
     }
   }
 
-  async addFriend(accountId, memberOrId, memberName, friendMsg) {
+  async addFriend(accountId, userId, memberName, friendMsg) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, action: "addFriend", error: "Account not found" };
-
-    const cleanId = resolveTargetId(memberOrId);
-    const rawId   = typeof memberOrId === "object" ? (memberOrId.userId || memberOrId.id || "") : memberOrId;
-    console.log(`[addFriend] userId raw="${rawId}" globalId resolved="${cleanId}" acc=${accountId}`);
-
-    if (!cleanId) {
-      return { success: false, action: "addFriend", message: "userId không hợp lệ" };
-    }
-
     const msg = (friendMsg || "Xin chào {name}, mình muốn kết bạn!").replace(/\{name\}/g, memberName);
     try {
-      await api.sendFriendRequest(msg, cleanId);
+      await api.sendFriendRequest(msg, userId);
       return { success: true, action: "addFriend", message: "Kết bạn thành công" };
     } catch (err) {
       return { success: false, action: "addFriend", message: this._friendlyError("addFriend", err.message), rawError: err.message };
     }
   }
 
-  async sendMessage(accountId, memberOrId, memberName, messageText) {
+  async sendMessage(accountId, userId, memberName, messageText) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, action: "sendMessage", error: "Account not found" };
-
-    const cleanId = resolveTargetId(memberOrId);
-    const rawId   = typeof memberOrId === "object" ? (memberOrId.userId || memberOrId.id || "") : memberOrId;
-    console.log(`[sendMessage] userId raw="${rawId}" globalId resolved="${cleanId}" acc=${accountId}`);
-
-    if (!cleanId) {
-      return { success: false, action: "sendMessage", message: "userId không hợp lệ" };
-    }
-
     const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
     try {
-      await api.sendMessage({ msg: finalText }, cleanId, ThreadType.User);
+      console.log(`[sendMessage] 📤 uid=${userId} text="${finalText}"`);
+      await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
       return { success: true, action: "sendMessage", message: "Nhắn tin thành công" };
     } catch (err) {
-      console.error(`[sendMessage] ❌ id=${cleanId} error:`, err.message);
+      console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
       return { success: false, action: "sendMessage", message: this._friendlyError("sendMessage", err.message), rawError: err.message };
     }
   }
@@ -484,55 +305,87 @@ export class ZaloManager {
     return { filePath, isTemp: false };
   }
 
-  async sendImages(accountId, memberOrId, memberName, imageSources = []) {
-    const api = this.getApi(accountId);
-    if (!api) return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
-    if (!imageSources.length) return { success: true, action: "sendImage", skipped: true };
+ async sendImages(accountId, userId, memberName, imageSources = []) {
+  console.log(`[sendImages] 📤 START — accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);
+  
+  const api = this.getApi(accountId);
+  if (!api) {
+    console.error(`[sendImages] ❌ Không tìm thấy API cho accountId=${accountId}`);
+    return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
+  }
+  if (!imageSources.length) {
+    console.warn(`[sendImages] ⚠️ Không có ảnh nào được truyền vào`);
+    return { success: true, action: "sendImage", skipped: true };
+  }
 
-    const cleanId = resolveTargetId(memberOrId);
-    const rawId   = typeof memberOrId === "object" ? (memberOrId.userId || memberOrId.id || "") : memberOrId;
-    console.log(`[sendImages] userId raw="${rawId}" globalId resolved="${cleanId}" acc=${accountId}`);
+  const delay = (ms) => new Promise(r => setTimeout(r, ms));
+  const resolved = [];
 
-    if (!cleanId) {
-      return { success: false, action: "sendImage", message: "userId không hợp lệ" };
+  for (const src of imageSources) {
+    console.log(`[sendImages] 🔍 Resolving source:`, src);
+    const r = await this._resolveImagePath(src);
+    console.log(`[sendImages] ✅ Resolved → filePath=${r.filePath} isTemp=${r.isTemp}`);
+    resolved.push(r);
+  }
+
+  let successCount = 0;
+  const errors = [];
+
+  for (let i = 0; i < resolved.length; i++) {
+    const { filePath, isTemp } = resolved[i];
+    console.log(`[sendImages] 📎 [${i+1}/${resolved.length}] Chuẩn bị gửi: ${filePath}`);
+
+    // Kiểm tra file tồn tại
+    if (!fs.existsSync(filePath)) {
+      console.error(`[sendImages] ❌ File không tồn tại: ${filePath}`);
+      errors.push({ index: i + 1, filename: path.basename(filePath), error: "File không tồn tại" });
+      continue;
     }
 
-    const delay    = (ms) => new Promise(r => setTimeout(r, ms));
-    const resolved = [];
+    const stat = fs.statSync(filePath);
+    console.log(`[sendImages] 📁 File size: ${stat.size} bytes`);
 
-    for (const src of imageSources) {
-      resolved.push(await this._resolveImagePath(src));
-    }
-
-    let successCount = 0;
-    const errors = [];
-
-    for (let i = 0; i < resolved.length; i++) {
-      const { filePath, isTemp } = resolved[i];
-      const filename = path.basename(filePath);
-      try {
-        await api.sendMessage(
-          { msg: "", attachments: [filePath] },
-          cleanId,
-          ThreadType.User
-        );
-        successCount++;
-        if (i < resolved.length - 1) await delay(1500);
-      } catch (err) {
-        errors.push({ index: i + 1, filename, error: err.message });
-      } finally {
-        if (isTemp) try { fs.unlinkSync(filePath); } catch (_) {}
+    try {
+      console.log(`[sendImages] 🚀 Đang gọi api.sendMessage với attachment path: ${filePath}`);
+      const result = await api.sendMessage(
+        { msg: "", attachments: [filePath] },
+        userId,
+        ThreadType.User
+      );
+      console.log(`[sendImages] ✅ RAW RESULT:`, JSON.stringify(result, null, 2));
+console.log(`[sendImages] attachment array:`, result?.attachment);
+console.log(`[sendImages] message:`, result?.message);
+      console.log(`[sendImages] ✅ [${i+1}] Gửi thành công! result:`, JSON.stringify(result));
+      successCount++;
+      if (i < resolved.length - 1) {
+        console.log(`[sendImages] ⏳ Delay 1500ms trước ảnh tiếp theo...`);
+        await delay(1500);
+      }
+    } catch (err) {
+      console.error(`[sendImages] ❌ [${i+1}] Gửi thất bại! filePath=${filePath} error:`, err.message);
+      console.error(`[sendImages] ❌ Stack:`, err.stack);
+      errors.push({ index: i + 1, filename: path.basename(filePath), error: err.message });
+    } finally {
+      if (isTemp) {
+        try {
+          fs.unlinkSync(filePath);
+          console.log(`[sendImages] 🗑️ Đã xóa file tạm: ${filePath}`);
+        } catch (_) {
+          console.warn(`[sendImages] ⚠️ Không xóa được file tạm: ${filePath}`);
+        }
       }
     }
-
-    const success = errors.length === 0;
-    return {
-      success,
-      action:  "sendImage",
-      message: `Gửi ${successCount}/${resolved.length} ảnh thành công`,
-      ...(errors.length > 0 && { errors }),
-    };
   }
+
+  const finalResult = {
+    success: errors.length === 0,
+    action: "sendImage",
+    message: `Gửi ${successCount}/${resolved.length} ảnh thành công`,
+    ...(errors.length > 0 && { errors }),
+  };
+  console.log(`[sendImages] 🏁 DONE — result:`, JSON.stringify(finalResult));
+  return finalResult;
+}
 
   _friendlyError(action, rawError = "") {
     const msg = rawError.toLowerCase();
@@ -542,7 +395,6 @@ export class ZaloManager {
       if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn kết bạn";
       if (msg.includes("limit") || msg.includes("quota"))      return "Đã đạt giới hạn gửi lời mời";
       if (msg.includes("privacy") || msg.includes("private"))  return "Tài khoản không cho phép kết bạn";
-      if (msg.includes("tham số") || msg.includes("invalid param")) return "userId không hợp lệ hoặc tài khoản bị hạn chế";
       return `Kết bạn thất bại: ${rawError}`;
     }
 
@@ -551,7 +403,6 @@ export class ZaloManager {
       if (msg.includes("friend") || msg.includes("stranger"))  return "Chỉ bạn bè mới có thể nhắn tin";
       if (msg.includes("limit") || msg.includes("quota"))      return "Đã đạt giới hạn gửi tin nhắn";
       if (msg.includes("privacy") || msg.includes("private"))  return "Tài khoản không cho phép nhận tin nhắn";
-      if (msg.includes("tham số") || msg.includes("invalid param")) return "userId không hợp lệ";
       return `Nhắn tin thất bại: ${rawError}`;
     }
 
@@ -564,8 +415,11 @@ export class ZaloManager {
     return rawError;
   }
 
+  // ─────────────────────────────────────────────
+  // joinGroup — Tham gia nhóm qua link
+  // ─────────────────────────────────────────────
   async joinGroup(accountId, link) {
-    const api     = this.getApi(accountId);
+    const api = this.getApi(accountId);
     const accInfo = this.getAccounts().find((a) => a.accountId === accountId);
     const accName = accInfo?.name || accountId;
 
@@ -578,11 +432,15 @@ export class ZaloManager {
     }
 
     try {
+      // Thử lấy thông tin nhóm trước để check đã là member chưa
       let groupInfo = null;
       try {
         groupInfo = await api.getGroupLinkInfo({ link, memberPage: 1 });
-      } catch (_) {}
+      } catch (_) {
+        // Bỏ qua — cứ thử join
+      }
 
+      // Nếu đã là thành viên
       if (groupInfo?.isMember === true || groupInfo?.joined === true) {
         console.log(`[joinGroup] ℹ️ accId=${accountId} đã là member của: ${link}`);
         return {
@@ -610,37 +468,51 @@ export class ZaloManager {
 
       console.error(`[joinGroup] ❌ accId=${accountId} link=${link} error:`, msg);
 
+      // Đã là thành viên (Zalo trả lỗi)
       if (
         low.includes("already") || low.includes("member") ||
-        low.includes("đã là")   || low.includes("joined") ||
+        low.includes("đã là") || low.includes("joined") ||
         low.includes("tham gia")
       ) {
-        return { success: true, alreadyMember: true, message: "Tài khoản đã là thành viên của nhóm này." };
+        return {
+          success:       true,
+          alreadyMember: true,
+          message:       "Tài khoản đã là thành viên của nhóm này.",
+        };
       }
 
+      // Link hết hạn / không tồn tại
       if (
         low.includes("not found") || low.includes("invalid") ||
-        low.includes("expired")   || low.includes("404") ||
+        low.includes("expired") || low.includes("404") ||
         low.includes("không tồn tại") || low.includes("hết hạn") ||
         low.includes("invalid link")
       ) {
-        return { success: false, error: "Link nhóm không hợp lệ hoặc đã hết hạn." };
+        return {
+          success: false,
+          error:   "Link nhóm không hợp lệ hoặc đã hết hạn.",
+        };
       }
 
+      // Nhóm đầy / bị hạn chế / bị chặn
       if (
-        low.includes("full")     || low.includes("limit") ||
+        low.includes("full") || low.includes("limit") ||
         low.includes("restricted") || low.includes("block") ||
-        low.includes("banned")   || low.includes("spam") ||
+        low.includes("banned") || low.includes("spam") ||
         low.includes("429")
       ) {
-        return { success: false, error: "Nhóm đã đầy hoặc tài khoản bị hạn chế tham gia nhóm." };
+        return {
+          success: false,
+          error:   "Nhóm đã đầy hoặc tài khoản bị hạn chế tham gia nhóm.",
+        };
       }
 
+      // Lỗi auth / session
       if (
-        low.includes("login")   || low.includes("session") ||
-        low.includes("token")   || low.includes("unauthorized") ||
+        low.includes("login") || low.includes("session") ||
+        low.includes("token") || low.includes("unauthorized") ||
         low.includes("unauthenticated") || low.includes("403") ||
-        low.includes("cookie")  || low.includes("hết phiên")
+        low.includes("cookie") || low.includes("hết phiên")
       ) {
         return {
           success:   false,
@@ -649,7 +521,10 @@ export class ZaloManager {
         };
       }
 
-      return { success: false, error: msg || "Lỗi không xác định khi tham gia nhóm." };
+      return {
+        success: false,
+        error:   msg || "Lỗi không xác định khi tham gia nhóm.",
+      };
     }
   }
 
@@ -659,49 +534,17 @@ export class ZaloManager {
     friendMsg, messageText, imageSources = [],
     delayMin = 3, delayMax = 8, interval2Loop = 5, maxLoops = 1,
   }) {
-    if (this._batchStopping || this._batchRunning) {
-      if (this._batchStopping) {
-        console.log("[runBatchAction] ⏳ Đang dừng batch cũ, chờ xong...");
-        await this.waitBatchStopped();
-        console.log("[runBatchAction] ✅ Batch cũ đã dừng, tiếp tục chạy mới.");
-      } else {
-        console.warn("[runBatchAction] ⚠️ Batch đang chạy, bỏ qua request mới!");
-        return { success: false, error: "Batch đang chạy, vui lòng chờ hoặc dừng batch hiện tại." };
-      }
-    }
-
-    // ✅ Dedupe + normalize, giữ nguyên cả globalId
-    const seenIds = new Set();
-    members = (members || [])
-      .filter(m => {
-        const uid = cleanUserId(m.userId);
-        if (!uid || seenIds.has(uid)) return false;
-        seenIds.add(uid);
-        return true;
-      })
-      .map(m => ({
-        userId:    cleanUserId(m.userId),
-        globalId:  String(m.globalId || m.globalID || "").trim(),
-        name:      m.name      || "",
-        phone:     m.phone     || "",
-        avatar:    m.avatar    || "",
-        role:      m.role      || "",
-        groupLink: m.groupLink || m._groupLink || "",
-      }));
-
-    const withGlobal    = members.filter(m => m.globalId).length;
-    const withoutGlobal = members.filter(m => !m.globalId).length;
-    console.log(`[runBatchAction] 🚀 ${members?.length} members (dedupe+clean)`);
-    console.log(`[runBatchAction] globalId: ${withGlobal} có, ${withoutGlobal} không có`);
+    console.log(`[runBatchAction] 🚀 Nhận batch: ${members?.length} members, ${accountIds?.length} accounts`);
     console.log(`[runBatchAction] Hành động: addFriend=${doAddFriend}, sendMsg=${doSendMessage}, sendImg=${doSendImage}`);
-    console.log(`[runBatchAction] Sample:`, members?.slice(0, 3).map(m => `${m.name}(uid:${m.userId} gid:${m.globalId})`));
+    console.log(`[runBatchAction] Members:`, members?.map(m => `${m.name}(${m.userId})`));
 
     if (!members?.length) {
-      console.error("[runBatchAction] ❌ Không có members nào hợp lệ!");
+      console.error("[runBatchAction] ❌ Không có members nào được truyền vào!");
       this.emit("batch:done", { totalMembers: 0, processed: 0 });
-      return { success: false, error: "Không có members hợp lệ" };
+      return { success: false, error: "Không có members" };
     }
 
+    // ✅ FIX 2: Chờ _restoreAccounts() xong — _restoreDone đảm bảo accounts Map đã đầy
     if (!this._restoreDone && this._restorePromise) {
       console.log("[runBatchAction] ⏳ Đang chờ restore accounts...");
       await this._restorePromise;
@@ -709,14 +552,19 @@ export class ZaloManager {
     }
 
     if (this.accounts.size === 0) {
-      console.error("[runBatchAction] ❌ Không có tài khoản nào!");
+      console.error("[runBatchAction] ❌ Không có tài khoản nào — cookie có thể hết hạn!");
       this.emit("batch:done", { totalMembers: 0, processed: 0 });
       return { success: false, error: "Không có tài khoản nào khả dụng" };
     }
 
+    // ✅ Force reset — không chờ batch cũ, kill ngay
+    if (this._batchRunning) {
+      console.log("[runBatchAction] ⚠️ Batch cũ chưa dừng — force reset!");
+    }
     this._batchRunning = true;
     this._batchAbort   = false;
 
+    const totalMembers = members.length * maxLoops;
     const delay = (ms) => new Promise(r => setTimeout(r, ms));
 
     const abortableDelay = async (ms) => {
@@ -744,112 +592,67 @@ export class ZaloManager {
         for (const member of members) {
           if (this._batchAbort) break;
 
-          const accountId = accountIds[accIdx % accountIds.length];
-          const acc       = this.accounts.get(accountId);
-          const accName   = acc?.info?.name || accountId;
+          const accountId  = accountIds[accIdx % accountIds.length];
+          const acc        = this.accounts.get(accountId);
+          const accName    = acc?.info?.name || accountId;
           accIdx++;
 
-          // ✅ FIX: try/catch từng member riêng — lỗi 1 người KHÔNG dừng cả batch
-          try {
-            const effectiveId = member.globalId || member.userId;
-            const idType      = member.globalId ? "globalId" : "userId(fallback)";
-            console.log(`[runBatchAction] 🔄 (${processed + 1}/${members.length}) ${member.name} [${idType}: ${effectiveId}] via ${accName}`);
+          console.log(`[runBatchAction] 🔄 Xử lý (${processed + 1}/${members.length}) - ${member.name} [${member.userId}] via acc: ${accName}`);
 
-            const actionPromises = [];
-            if (doAddFriend)
-              actionPromises.push(this.addFriend(accountId, member, member.name, friendMsg));
-            if (doSendMessage)
-              actionPromises.push(this.sendMessage(accountId, member, member.name, messageText));
-            if (doSendImage && imageSources.length)
-              actionPromises.push(this.sendImages(accountId, member, member.name, imageSources));
+          const actionPromises = [];
+          if (doAddFriend)                        actionPromises.push(this.addFriend(accountId, member.userId, member.name, friendMsg));
+          if (doSendMessage)                      actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText));
+          if (doSendImage && imageSources.length) actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources));
 
-            const results = await Promise.allSettled(actionPromises);
+          const results = await Promise.allSettled(actionPromises);
 
-            const actionResults = results.map((r) => {
-              if (r.status === "fulfilled") return r.value;
-              return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
-            });
+          const actionResults = results.map((r) => {
+            if (r.status === "fulfilled") return r.value;
+            return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
+          });
 
-            const anySuccess    = actionResults.some(r => r.success);
-            const allSuccess    = actionResults.every(r => r.success);
-            const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
+          const anySuccess = actionResults.some(r => r.success);
+          const allSuccess = actionResults.every(r => r.success);
+          const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
 
-            const summaryParts = actionResults.map(r => {
-              const icon  = r.success ? "✅" : "❌";
-              const label = { addFriend: "Kết bạn", sendMessage: "Nhắn tin", sendImage: "Gửi ảnh" }[r.action] || r.action;
-              return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
-            });
+          const summaryParts = actionResults.map(r => {
+            const icon  = r.success ? "✅" : "❌";
+            const label = { addFriend: "Kết bạn", sendMessage: "Nhắn tin", sendImage: "Gửi ảnh" }[r.action] || r.action;
+            return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
+          });
 
-            this.emit("action:result", {
-              accountId,
-              accountName: accName,
-              userId:      member.userId,
-              globalId:    effectiveId,
-              memberName:  member.name,
-              memberPhone: member.phone || "",
-              groupLink:   member.groupLink || "",
-              status:      overallStatus,
-              actions:     actionResults,
-              summary:     summaryParts.join(" | "),
-              timestamp:   new Date().toISOString(),
-            });
+          this.emit("action:result", {
+            accountId,
+            accountName: accName,
+            userId:      member.userId,
+            memberName:  member.name,
+            status:      overallStatus,
+            actions:     actionResults,
+            summary:     summaryParts.join(" | "),
+            timestamp:   new Date().toISOString(),
+          });
 
-            processed++;
-            console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name} | ${summaryParts.join(" | ")}`);
+          processed++;
+          console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name} | ${summaryParts.join(" | ")}`);
 
-          } catch (memberErr) {
-            // ✅ FIX: Lỗi 1 member → log + emit error → tiếp tục, KHÔNG dừng toàn bộ batch
-            console.error(`[runBatchAction] ❌ Lỗi member ${member.name}:`, memberErr.message);
-            processed++;
-            try {
-              this.emit("action:result", {
-                accountId,
-                accountName: accName,
-                userId:      member.userId,
-                globalId:    member.globalId || member.userId,
-                memberName:  member.name,
-                memberPhone: member.phone || "",
-                groupLink:   member.groupLink || "",
-                status:      "error",
-                actions:     [],
-                summary:     `❌ Lỗi xử lý: ${memberErr.message}`,
-                timestamp:   new Date().toISOString(),
-              });
-            } catch (_) {}
-          }
-
-          // ✅ FIX: Delay nằm ngoài try member — ABORTED thì break, lỗi khác bỏ qua
           const isLastOverall = (loop === maxLoops - 1) && (processed >= members.length);
           if (!isLastOverall && !this._batchAbort) {
-            try {
-              await randomDelay();
-            } catch (delayErr) {
-              if (delayErr.message === "ABORTED") {
-                console.log("[runBatchAction] ⏹ Dừng trong delay.");
-              } else {
-                console.warn("[runBatchAction] ⚠️ Delay lỗi (bỏ qua):", delayErr.message);
-              }
-              break;
-            }
+            await randomDelay();
           }
-        } // end for members
+        }
 
         if (loop < maxLoops - 1 && !this._batchAbort) {
           console.log(`[runBatchAction] 💤 Nghỉ ${interval2Loop} phút...`);
-          try {
-            await abortableDelay(interval2Loop * 60 * 1000);
-          } catch (_) {
-            console.log("[runBatchAction] ⏹ Dừng trong interval.");
-            break;
-          }
+          await abortableDelay(interval2Loop * 60 * 1000);
         }
-      } // end for loop
+      }
     } catch (err) {
-      console.error("[runBatchAction] ❌ Lỗi ngoài vòng lặp:", err.message);
+      if (err.message !== "ABORTED") {
+        console.error("[runBatchAction] ❌ Lỗi:", err.message);
+      }
     } finally {
-      this._batchRunning  = false;
-      this._batchAbort    = false;
-      this._batchStopping = false;
+      this._batchRunning = false;
+      this._batchAbort   = false;
     }
 
     this.emit("batch:done", { totalMembers: members.length * maxLoops, processed });

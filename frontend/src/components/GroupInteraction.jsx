@@ -77,20 +77,13 @@ function useCountdown(running, delayMin, delayMax) {
   const [countdown, setCountdown] = useState(0);
   const timerRef = useRef(null);
   useEffect(() => {
-    if (!running) {
-      setCountdown(0);
-      clearInterval(timerRef.current);
-      return;
-    }
+    if (!running) { setCountdown(0); clearInterval(timerRef.current); return; }
     const start = () => {
       const s = Math.round(delayMin + Math.random() * (delayMax - delayMin));
       setCountdown(s);
       clearInterval(timerRef.current);
       timerRef.current = setInterval(() => {
-        setCountdown(c => {
-          if (c <= 1) { start(); return 0; }
-          return c - 1;
-        });
+        setCountdown(c => { if (c <= 1) { start(); return 0; } return c - 1; });
       }, 1000);
     };
     start();
@@ -99,32 +92,7 @@ function useCountdown(running, delayMin, delayMax) {
   return countdown;
 }
 
-function isGroupLink(val) {
-  return val.includes("zalo.me") || val.startsWith("http");
-}
-
-function normalizeSentIds(sentUserIds) {
-  if (!sentUserIds || sentUserIds.size === 0) return new Set();
-  const normalized = new Set();
-  sentUserIds.forEach(id => normalized.add(String(id)));
-  return normalized;
-}
-
-// ✅ FIX: kiểm tra theo cả globalId lẫn userId và phone
-// sentSet chứa globalId (sau khi strip "z_" từ Firestore)
-// member có cả userId lẫn globalId — thử cả hai
-function isSentUser(sentSet, sentPhones, userId, globalId, phone) {
-  if (!sentSet || sentSet.size === 0) return false;
-  // ✅ ưu tiên globalId vì đó là key trong Firestore
-  if (globalId && sentSet.has(String(globalId))) return true;
-  // fallback userId (trường hợp globalId === userId hoặc BE cũ không có globalId)
-  if (userId && sentSet.has(String(userId))) return true;
-  // fallback phone
-  if (phone && sentPhones && sentPhones.has(String(phone))) return true;
-  return false;
-}
-
-// ── Multi-link/ID input component ──
+// ── Multi-link input component ──
 function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selectedAccountIds }) {
   const [expanded, setExpanded] = useState(false);
   const textareaRef = useRef(null);
@@ -140,24 +108,19 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
 
   const linkCount = groupLinks.filter(Boolean).length;
 
-  const renderEntryBadge = (val) => {
-    if (isGroupLink(val)) return "🔗";
-    if (/^\d{10,}$/.test(val)) return "🆔";
-    return "❓";
-  };
-
   if (!expanded) {
     return (
       <div className={styles.groupInput} style={{ flexWrap: "wrap", gap: 6 }}>
-        <span className={styles.inputLabel}>Link / ID nhóm</span>
+        <span className={styles.inputLabel}>Link nhóm</span>
         <div style={{ flex: 1, position: "relative", minWidth: 180 }}>
           <input
             className={styles.linkInput}
-            placeholder="https://zalo.me/g/xxxxxx hoặc Group ID"
+            placeholder="https://zalo.me/g/xxxxxx"
             value={groupLinks[0] || ""}
             onChange={(e) => {
-              const val = e.target.value.trim();
-              onChange(val ? [val] : []);
+              const newLinks = [...groupLinks];
+              newLinks[0] = e.target.value;
+              onChange(newLinks.filter(Boolean));
             }}
             style={{ paddingRight: 80 }}
           />
@@ -170,7 +133,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
                 cursor: "pointer", userSelect: "none",
               }}
               onClick={() => setExpanded(true)}
-              title="Xem tất cả"
+              title="Xem tất cả link"
             >
               +{linkCount - 1}
             </span>
@@ -179,10 +142,10 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => setExpanded(true)}
-          title="Thêm nhiều link/ID"
+          title="Thêm nhiều link"
           style={{ whiteSpace: "nowrap", fontSize: 12 }}
         >
-          ➕ Nhiều nhóm
+          ➕ Nhiều link
         </button>
         <button
           className="btn btn-primary btn-sm"
@@ -199,9 +162,9 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>Link / ID nhóm</span>
+        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>Link nhóm</span>
         <span style={{ fontSize: 12, color: "var(--text2)" }}>
-          Mỗi dòng một link hoặc Group ID — đã có <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> nhóm
+          Mỗi link một dòng — đã có <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> link
         </span>
         <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => setExpanded(false)}>
           ✕ Thu gọn
@@ -210,7 +173,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
       <textarea
         ref={textareaRef}
         className={styles.linkInput}
-        placeholder={"https://zalo.me/g/xxxxxx\n892075604681650409\nhttps://zalo.me/g/yyyyyy"}
+        placeholder={"https://zalo.me/g/xxxxxx\nhttps://zalo.me/g/yyyyyy\nhttps://zalo.me/g/zzzzzz"}
         value={raw}
         onChange={handleTextareaChange}
         rows={4}
@@ -222,15 +185,14 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         {linkCount > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4, flex: 1 }}>
-            {groupLinks.filter(Boolean).map((val, i) => (
+            {groupLinks.filter(Boolean).map((lnk, i) => (
               <span key={i} style={{
                 background: "var(--bg2)", border: "1px solid var(--border)",
                 borderRadius: 6, padding: "2px 8px", fontSize: 11,
-                display: "flex", alignItems: "center", gap: 4, maxWidth: 240,
+                display: "flex", alignItems: "center", gap: 4, maxWidth: 220,
               }}>
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {renderEntryBadge(val)}{" "}
-                  {isGroupLink(val) ? val.replace("https://zalo.me/g/", "") : val}
+                  🔗 {lnk.replace("https://zalo.me/g/", "")}
                 </span>
                 <span
                   style={{ cursor: "pointer", color: "#ef4444", fontWeight: 700, flexShrink: 0 }}
@@ -255,23 +217,23 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
 
 // ── Member filter options ──
 const ROLE_FILTERS = [
-  { value: "all",    label: "👥 Tất cả",       title: "Hiển thị tất cả thành viên" },
-  { value: "leader", label: "👑 Trưởng nhóm",   title: "Chỉ hiển thị Trưởng nhóm" },
-  { value: "deputy", label: "⭐ Phó nhóm",       title: "Chỉ hiển thị Phó nhóm" },
-  { value: "admin",  label: "🛡 Admin (TN+PN)",  title: "Hiển thị Trưởng nhóm & Phó nhóm" },
-  { value: "member", label: "🙋 Thành viên",     title: "Chỉ hiển thị thành viên thường" },
-  { value: "sent",   label: "📬 Đã nhắn",        title: "Chỉ hiển thị người đã được nhắn tin" },
-  { value: "unsent", label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
+  { value: "all",      label: "👥 Tất cả",       title: "Hiển thị tất cả thành viên" },
+  { value: "leader",   label: "👑 Trưởng nhóm",   title: "Chỉ hiển thị Trưởng nhóm" },
+  { value: "deputy",   label: "⭐ Phó nhóm",       title: "Chỉ hiển thị Phó nhóm" },
+  { value: "admin",    label: "🛡 Admin (TN+PN)",  title: "Hiển thị Trưởng nhóm & Phó nhóm" },
+  { value: "member",   label: "🙋 Thành viên",     title: "Chỉ hiển thị thành viên thường" },
+  { value: "sent",     label: "📬 Đã nhắn",        title: "Chỉ hiển thị người đã được nhắn tin" },
+  { value: "unsent",   label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
 ];
 
-function filterByRole(members, roleFilter, sentSet, sentPhones) {
+function filterByRole(members, roleFilter, sentUserIds) {
   switch (roleFilter) {
     case "leader":  return members.filter(m => m.role === "Trưởng nhóm");
     case "deputy":  return members.filter(m => m.role === "Phó nhóm");
     case "admin":   return members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm");
     case "member":  return members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
-    case "sent":    return members.filter(m => isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone));
-    case "unsent":  return members.filter(m => !isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone));
+    case "sent":    return members.filter(m => sentUserIds?.has(m.userId));
+    case "unsent":  return members.filter(m => !sentUserIds?.has(m.userId));
     default:        return members;
   }
 }
@@ -281,8 +243,9 @@ export function GroupInteraction() {
   const { user } = useAuth();
 
   const {
-    groupLinks: storeGroupLinks,
-    setGroupLinks,
+    // ── group links (store) ──────────────────────────────────────────────────
+    groupLinks, setGroupLinks,   // ← dùng store thay local state
+    // ────────────────────────────────────────────────────────────────────────
     fetchMembers, loadingMembers,
     members, selectedMembers,
     toggleSelectMember, toggleSelectAllMembers,
@@ -290,42 +253,17 @@ export function GroupInteraction() {
     running, runBatch, stopBatch,
     logs, selectedAccountIds,
     selectMemberRange, clearMemberRange,
-    sentDetails,
+    sentUserIds, sentDetails,
   } = useStore();
 
-  const sentUserIds = useStore(s => s.sentUserIds);
-  const sentPhones  = useStore(s => s.sentPhones);
-  const sentVersion = useStore(s => s.sentVersion);
-
-  const sentSet = React.useMemo(
-    () => normalizeSentIds(sentUserIds),
-    [sentVersion] // eslint-disable-line react-hooks/exhaustive-deps
-  );
-
-  const sentPhonesNorm = React.useMemo(
-    () => {
-      if (!sentPhones || sentPhones.size === 0) return new Set();
-      const s = new Set();
-      sentPhones.forEach(p => { if (p) s.add(String(p)); });
-      return s;
-    },
-    [sentVersion] // eslint-disable-line react-hooks/exhaustive-deps
-  );
-
-  const [groupLinks, setGroupLinksLocal] = useState(
-    storeGroupLinks && storeGroupLinks.length > 0 ? storeGroupLinks : []
-  );
-
+  // Khi user thay đổi links → lưu thẳng vào store (sync groupLink đầu tiên tự động)
   const handleGroupLinksChange = (links) => {
-    const deduped = [...new Set(links.map(l => l.trim()).filter(Boolean))];
-    setGroupLinksLocal(deduped);
-    setGroupLinks(deduped);
+    setGroupLinks(links);
   };
 
   const handleFetchMembers = () => {
-    if (typeof fetchMembers === "function") {
-      fetchMembers(groupLinks);
-    }
+    // store.fetchMembers đã tự đọc groupLinks từ store nếu không truyền tham số
+    fetchMembers(groupLinks);
   };
 
   const [activeTab, setActiveTab]         = useState("members");
@@ -355,15 +293,14 @@ export function GroupInteraction() {
     }
   };
 
-  // ✅ roleFilterCounts dùng isSentUser với globalId
   const roleFilterCounts = {
     all:    members.length,
     leader: members.filter(m => m.role === "Trưởng nhóm").length,
     deputy: members.filter(m => m.role === "Phó nhóm").length,
     admin:  members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm").length,
     member: members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm").length,
-    sent:   members.filter(m => isSentUser(sentSet, sentPhonesNorm, m.userId, m.globalId, m.phone)).length,
-    unsent: members.filter(m => !isSentUser(sentSet, sentPhonesNorm, m.userId, m.globalId, m.phone)).length,
+    sent:   sentUserIds?.size || 0,
+    unsent: members.filter(m => !sentUserIds?.has(m.userId)).length,
   };
 
   return (
@@ -387,9 +324,9 @@ export function GroupInteraction() {
               🔗 Nhóm: <b>{groupLinks.length}</b>
             </div>
           )}
-          {(sentSet.size > 0 || sentPhonesNorm.size > 0) && (
+          {sentUserIds?.size > 0 && (
             <div className={styles.statChip} style={{ color: "#10b981" }}>
-              📬 Đã nhắn: <b>{roleFilterCounts.sent}</b>
+              📬 Đã nhắn: <b>{sentUserIds.size}</b>
             </div>
           )}
           {running && countdown > 0 && (
@@ -475,9 +412,9 @@ export function GroupInteraction() {
                   padding: "4px 10px", borderRadius: 20, fontSize: 12, fontWeight: 500,
                   cursor: "pointer", border: "1px solid",
                   transition: "all 0.15s",
-                  background: active ? "var(--primary,#3b82f6)" : "var(--bg2)",
-                  borderColor: active ? "var(--primary,#3b82f6)" : "var(--border)",
-                  color: active ? "#fff" : "var(--text2)",
+                  background:   active ? "var(--primary,#3b82f6)" : "var(--bg2)",
+                  borderColor:  active ? "var(--primary,#3b82f6)" : "var(--border)",
+                  color:        active ? "#fff" : "var(--text2)",
                 }}
               >
                 {f.label}
@@ -511,8 +448,7 @@ export function GroupInteraction() {
             loading={loadingMembers}
             searchText={searchText}
             setSearchText={setSearchText}
-            sentSet={sentSet}
-            sentPhones={sentPhonesNorm}
+            sentUserIds={sentUserIds}
             sentDetails={sentDetails}
           />
         )}
@@ -553,7 +489,7 @@ export function GroupInteraction() {
 function MemberTable({
   members, roleFilter, selectedMembers, onToggle, onToggleAll,
   onSelectRange, onClearRange, loading, searchText, setSearchText,
-  sentSet, sentPhones, sentDetails,
+  sentUserIds, sentDetails,
 }) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
@@ -563,12 +499,11 @@ function MemberTable({
     <div className={styles.loadingWrap}><div className={styles.spinner} /><span>Đang quét thành viên nhóm...</span></div>
   );
   if (!members.length) return (
-    <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link hoặc Group ID rồi nhấn "Quét" để bắt đầu</div></div>
+    <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div></div>
   );
 
-  const afterRole = filterByRole(members, roleFilter, sentSet, sentPhones);
-
-  const filtered = afterRole.filter((m) => {
+  const afterRole = filterByRole(members, roleFilter, sentUserIds);
+  const filtered  = afterRole.filter((m) => {
     const q = (searchText || "").toLowerCase();
     return m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
@@ -577,11 +512,8 @@ function MemberTable({
 
   const handleToggleAll = () => {
     const ids = filtered.map(m => m.userId);
-    if (allFilteredSelected) {
-      ids.forEach(id => { if (selectedMembers.includes(id)) onToggle(id); });
-    } else {
-      ids.forEach(id => { if (!selectedMembers.includes(id)) onToggle(id); });
-    }
+    if (allFilteredSelected) ids.forEach(id => { if (selectedMembers.includes(id)) onToggle(id); });
+    else ids.forEach(id => { if (!selectedMembers.includes(id)) onToggle(id); });
     lastClickedIndexRef.current = null;
   };
 
@@ -605,7 +537,7 @@ function MemberTable({
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
       rangeIds.forEach(id => {
         const isSel = selectedMembers.includes(id);
-        if (shouldSelect && !isSel)  onToggle(id);
+        if (shouldSelect && !isSel) onToggle(id);
         else if (!shouldSelect && isSel) onToggle(id);
       });
     } else {
@@ -614,7 +546,7 @@ function MemberTable({
     }
   };
 
-  const sentCount  = filtered.filter(m => isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone)).length;
+  const sentCount   = filtered.filter(m => sentUserIds?.has(m.userId)).length;
   const filterLabel = ROLE_FILTERS.find(f => f.value === roleFilter)?.label || "";
 
   return (
@@ -679,15 +611,9 @@ function MemberTable({
             </tr>
           ) : (
             filtered.map((m, idx) => {
-              const sel    = selectedMembers.includes(m.userId);
-              // ✅ isSentUser nhận thêm m.globalId
-              const isSent = isSentUser(sentSet, sentPhones, m.userId, m.globalId, m.phone);
-              // ✅ sentDetail tra cứu theo cả globalId lẫn userId
-              const sentDetail =
-                sentDetails?.[String(m.globalId)] ||
-                sentDetails?.[String(m.userId)]   ||
-                (m.phone ? Object.values(sentDetails || {}).find(d => d.phone && d.phone === m.phone) : null) ||
-                null;
+              const sel        = selectedMembers.includes(m.userId);
+              const isSent     = sentUserIds?.has(m.userId);
+              const sentDetail = sentDetails?.[m.userId] || null;
               return (
                 <tr
                   key={m.userId || m.stt}
@@ -876,10 +802,10 @@ const ACTION_BADGE = {
   system:      <span className="badge badge-green">⚙ Hệ thống</span>,
 };
 
-function LogRow({ log }) {
+function LogRow({ log, i }) {
   if (Array.isArray(log.actions) && log.actions.length > 0) {
     return (
-      <tr>
+      <tr key={i}>
         <td className={styles.mono} style={{ fontSize: 10 }}>
           {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
         </td>
@@ -915,7 +841,7 @@ function LogRow({ log }) {
   }
 
   return (
-    <tr>
+    <tr key={i}>
       <td className={styles.mono} style={{ fontSize: 10 }}>
         {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
       </td>
@@ -954,7 +880,7 @@ function LogPanel({ logs }) {
           </tr>
         </thead>
         <tbody>
-          {logs.map((log, i) => <LogRow key={i} log={log} />)}
+          {logs.map((log, i) => <LogRow key={i} log={log} i={i} />)}
         </tbody>
       </table>
     </div>
@@ -967,20 +893,40 @@ function LogPanel({ logs }) {
 
 const TOAST_CONFIG = {
   success: {
-    bg: "#0e1f14", border: "#1a4026", iconBg: "#1a4026", iconClr: "#4ade80",
-    titleClr: "#86efac", bar: "#22c55e", icon: "✓",
+    bg:      "#0e1f14",
+    border:  "#1a4026",
+    iconBg:  "#1a4026",
+    iconClr: "#4ade80",
+    titleClr:"#86efac",
+    bar:     "#22c55e",
+    icon:    "✓",
   },
   error: {
-    bg: "#1f0e0e", border: "#401a1a", iconBg: "#401a1a", iconClr: "#f87171",
-    titleClr: "#fca5a5", bar: "#ef4444", icon: "✕",
+    bg:      "#1f0e0e",
+    border:  "#401a1a",
+    iconBg:  "#401a1a",
+    iconClr: "#f87171",
+    titleClr:"#fca5a5",
+    bar:     "#ef4444",
+    icon:    "✕",
   },
   warning: {
-    bg: "#1e180a", border: "#3d2f0a", iconBg: "#3d2f0a", iconClr: "#fbbf24",
-    titleClr: "#fcd34d", bar: "#f59e0b", icon: "⚠",
+    bg:      "#1e180a",
+    border:  "#3d2f0a",
+    iconBg:  "#3d2f0a",
+    iconClr: "#fbbf24",
+    titleClr:"#fcd34d",
+    bar:     "#f59e0b",
+    icon:    "⚠",
   },
   info: {
-    bg: "#0d1829", border: "#1a3060", iconBg: "#1a3060", iconClr: "#60a5fa",
-    titleClr: "#93c5fd", bar: "#3b82f6", icon: "i",
+    bg:      "#0d1829",
+    border:  "#1a3060",
+    iconBg:  "#1a3060",
+    iconClr: "#60a5fa",
+    titleClr:"#93c5fd",
+    bar:     "#3b82f6",
+    icon:    "i",
   },
 };
 
@@ -1002,12 +948,20 @@ function Toast({ toast, onClose }) {
     <div
       onClick={onClose}
       style={{
-        position: "relative", display: "flex", alignItems: "flex-start", gap: 10,
-        padding: "9px 13px 11px 11px", borderRadius: 9,
-        background: cfg.bg, border: `0.5px solid ${cfg.border}`,
-        minWidth: 220, maxWidth: 300,
-        cursor: "pointer", userSelect: "none", overflow: "hidden",
-        animation: "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
+        position:     "relative",
+        display:      "flex",
+        alignItems:   "flex-start",
+        gap:          10,
+        padding:      "9px 13px 11px 11px",
+        borderRadius: 9,
+        background:   cfg.bg,
+        border:       `0.5px solid ${cfg.border}`,
+        minWidth:     220,
+        maxWidth:     300,
+        cursor:       "pointer",
+        userSelect:   "none",
+        overflow:     "hidden",
+        animation:    "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
       }}
     >
       <div style={{
