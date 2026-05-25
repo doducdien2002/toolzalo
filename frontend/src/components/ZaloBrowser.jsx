@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import { useStore } from "../store/useStore";
 import axios from "axios";
-import styles from "./ZaloBrowser.module.css";
+
 
 const API = `${"https://toolzalo.onrender.com"}/api`;
 
@@ -388,7 +388,7 @@ export function ZaloBrowser() {
   // ── shared account state ──
   const [backendAccounts, setBackendAccounts] = useState([]);
   const [fetching,        setFetching]        = useState(false);
-  const [fetchError,      setFetchError]      = useState(null);
+  const [,      setFetchError]      = useState(null);
   const [retryCount,      setRetryCount]      = useState(0);
 
   // ── mode: "browser" | "chat" ──
