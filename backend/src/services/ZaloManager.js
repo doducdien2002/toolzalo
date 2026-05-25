@@ -306,112 +306,81 @@ export class ZaloManager {
   }
 
 async sendImages(accountId, userId, memberName, imageSources = []) {
-  console.log(`[sendImages] 📤 START — accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);
-
   const api = this.getApi(accountId);
-  if (!api) {
-    console.error(`[sendImages] ❌ Không tìm thấy API cho accountId=${accountId}`);
-    return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
-  }
-  if (!imageSources.length) {
-    return { success: true, action: "sendImage", skipped: true };
-  }
+  if (!api) return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
+  if (!imageSources.length) return { success: true, action: "sendImage", skipped: true };
 
   const delay = (ms) => new Promise(r => setTimeout(r, ms));
-  const resolved = [];
   const tempFiles = [];
-
-  for (const src of imageSources) {
-    console.log(`[sendImages] 🔍 Resolving:`, src);
-    const r = await this._resolveImagePath(src);
-    console.log(`[sendImages] ✅ Resolved → filePath=${r.filePath} exists=${fs.existsSync(r.filePath)}`);
-    resolved.push(r);
-  }
-
   let successCount = 0;
   const errors = [];
 
-  for (let i = 0; i < resolved.length; i++) {
-    let { filePath, isTemp } = resolved[i];
+  for (let i = 0; i < imageSources.length; i++) {
+    const src = imageSources[i];
+    let filePath;
+
+    if (src.type === "url") {
+      const res = await fetch(src.value);
+      const buffer = Buffer.from(await res.arrayBuffer());
+      filePath = path.join(rootDir, `uploads/tmp_${Date.now()}.jpg`);
+      fs.writeFileSync(filePath, buffer);
+      tempFiles.push(filePath);
+    } else {
+      filePath = path.resolve(rootDir, src.value);
+    }
 
     if (!fs.existsSync(filePath)) {
-      console.error(`[sendImages] ❌ File không tồn tại: ${filePath}`);
-      errors.push({ index: i + 1, filename: path.basename(filePath), error: "File không tồn tại" });
+      errors.push({ index: i + 1, error: "File không tồn tại" });
       continue;
     }
 
-    // Convert sang jpg nếu không phải jpg
+    // Convert sang JPG nếu cần
     const ext = path.extname(filePath).toLowerCase();
     if (ext !== ".jpg" && ext !== ".jpeg") {
-      const convertedPath = path.join(rootDir, `uploads/tmp_converted_${Date.now()}.jpg`);
+      const converted = path.join(rootDir, `uploads/tmp_converted_${Date.now()}.jpg`);
       try {
-        await sharp(filePath).jpeg({ quality: 90 }).toFile(convertedPath);
-        console.log(`[sendImages] 🔄 Converted ${ext} → .jpg`);
-        if (isTemp) tempFiles.push(filePath);
-        filePath = convertedPath;
-        isTemp = true;
-        tempFiles.push(convertedPath);
+        await sharp(filePath).jpeg({ quality: 90 }).toFile(converted);
+        filePath = converted;
+        tempFiles.push(converted);
       } catch (err) {
-        console.error(`[sendImages] ❌ Convert thất bại:`, err.message);
-        errors.push({ index: i + 1, filename: path.basename(filePath), error: "Convert thất bại: " + err.message });
+        errors.push({ index: i + 1, error: "Convert thất bại: " + err.message });
         continue;
       }
     }
 
-    if (isTemp) tempFiles.push(filePath);
-
-    console.log(`[sendImages] 📁 File size: ${fs.statSync(filePath).size} bytes`);
-
     try {
-      // ✅ Bước 1: Upload attachment trước
-      console.log(`[sendImages] 📤 uploadAttachment: ${filePath}`);
-      const uploaded = await api.uploadAttachment([filePath], userId, ThreadType.User);
-      console.log(`[sendImages] 📦 uploadAttachment result:`, JSON.stringify(uploaded, null, 2));
-
-      if (!uploaded?.length) {
-        console.error(`[sendImages] ❌ uploadAttachment trả về rỗng`);
-        errors.push({ index: i + 1, filename: path.basename(filePath), error: "Upload thất bại" });
-        continue;
-      }
-
-      // ✅ Bước 2: Gửi message kèm attachment đã upload
-      console.log(`[sendImages] 🚀 Gửi message với attachment đã upload`);
+      // ✅ Dùng sendMessage với attachments trực tiếp — KHÔNG gọi uploadAttachment riêng
       const result = await api.sendMessage(
-        { msg: "", attachments: uploaded },
+        {
+          msg: "",
+          attachments: [filePath],  // truyền path trực tiếp
+        },
         userId,
         ThreadType.User
       );
-      console.log(`[sendImages] ✅ RAW RESULT:`, JSON.stringify(result, null, 2));
 
-      if (!result?.attachment?.length && result?.message === null) {
-        console.error(`[sendImages] ⚠️ Zalo trả về rỗng`);
-        errors.push({ index: i + 1, filename: path.basename(filePath), error: "Zalo không nhận ảnh" });
-      } else {
-        successCount++;
-      }
+      console.log(`[sendImages] ✅ Result:`, JSON.stringify(result));
+      successCount++;
 
-      if (i < resolved.length - 1) await delay(1500);
+      if (i < imageSources.length - 1) await delay(1500);
     } catch (err) {
-      console.error(`[sendImages] ❌ [${i+1}] error:`, err.message, err.stack);
+      console.error(`[sendImages] ❌ [${i + 1}] error:`, err.message);
       errors.push({ index: i + 1, filename: path.basename(filePath), error: err.message });
     }
   }
 
-  // Xóa file tạm
+  // Xóa temp files
   for (const tmp of tempFiles) {
     try { fs.unlinkSync(tmp); } catch (_) {}
   }
 
-  const finalResult = {
+  return {
     success: errors.length === 0,
     action: "sendImage",
-    message: `Gửi ${successCount}/${resolved.length} ảnh thành công`,
+    message: `Gửi ${successCount}/${imageSources.length} ảnh thành công`,
     ...(errors.length > 0 && { errors }),
   };
-  console.log(`[sendImages] 🏁 DONE — result:`, JSON.stringify(finalResult));
-  return finalResult;
 }
-
   _friendlyError(action, rawError = "") {
     const msg = rawError.toLowerCase();
 
