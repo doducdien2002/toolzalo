@@ -279,20 +279,49 @@ export class ZaloManager {
     }
   }
 
-  async sendMessage(accountId, userId, memberName, messageText) {
-    const api = this.getApi(accountId);
-    if (!api) return { success: false, action: "sendMessage", error: "Account not found" };
-    const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
-    try {
-      console.log(`[sendMessage] 📤 uid=${userId} text="${finalText}"`);
-      await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
-      return { success: true, action: "sendMessage", message: "Nhắn tin thành công" };
-    } catch (err) {
-      console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
-      return { success: false, action: "sendMessage", message: this._friendlyError("sendMessage", err.message), rawError: err.message };
-    }
-  }
+ async sendMessage(accountId, userId, memberName, messageText) {
+  const api = this.getApi(accountId);
+  if (!api) return { success: false, action: "sendMessage", error: "Account not found" };
 
+  const acc = this.accounts.get(accountId);
+  const accName = acc?.info?.name || accountId;
+
+  const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
+
+  try {
+    console.log(`[sendMessage] 📤 uid=${userId} text="${finalText}"`);
+
+    const result = await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
+
+    this.emit("chat:message", {
+      accountId,
+      threadId: userId,
+      message: {
+        msgId: result?.message?.msgId || result?.msgId || `${Date.now()}_${Math.random()}`,
+        accountId,
+        threadId: userId,
+        type: "user",
+        content: finalText,
+        senderId: accountId,
+        senderName: accName,
+        isMe: true,
+        timestamp: Date.now(),
+        receiverName: memberName,
+        memberName,
+      },
+    });
+
+    return { success: true, action: "sendMessage", message: "Nhắn tin thành công" };
+  } catch (err) {
+    console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
+    return {
+      success: false,
+      action: "sendMessage",
+      message: this._friendlyError("sendMessage", err.message),
+      rawError: err.message,
+    };
+  }
+}
   async _resolveImagePath(imageSource) {
     if (imageSource.type === "url") {
       const res     = await fetch(imageSource.value);
