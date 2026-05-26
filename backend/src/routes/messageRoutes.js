@@ -65,15 +65,17 @@ messageRoutes.post("/send", async (req, res) => {
 // ─── BATCH ACTION ─────────────────────────────────────────────────────────────
 messageRoutes.post("/batch", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
+
   const {
+    uid,
     accountIds,
     members,
     doAddFriend,
     doSendMessage,
-    doSendImage,        // ← mới
+    doSendImage,
     friendMsg,
     messageText,
-    imageSources,       // ← mới: [{ type, value }, ...]
+    imageSources,
     delayMin,
     delayMax,
     interval2Loop,
@@ -92,15 +94,15 @@ messageRoutes.post("/batch", async (req, res) => {
     return res.status(400).json({ success: false, error: "Vui lòng upload ít nhất 1 ảnh trước khi gửi" });
   }
 
-  // Trả response ngay, chạy batch async
   res.json({ success: true, message: "Batch đã bắt đầu" });
 
   zaloManager.runBatchAction({
+    uid,
     accountIds,
     members,
-    doAddFriend:  !!doAddFriend,
+    doAddFriend: !!doAddFriend,
     doSendMessage: !!doSendMessage,
-    doSendImage:  !!doSendImage,
+    doSendImage: !!doSendImage,
     friendMsg,
     messageText,
     imageSources: imageSources || [],

@@ -40,6 +40,8 @@ function persistAccounts(accounts) {
 
 export class ZaloManager {
   constructor(io) {
+    this._batchToken = null;
+this._batchOwnerUid = null;
     this.io              = io;
     this.accounts        = new Map();
     this._batchRunning   = false;
@@ -76,12 +78,26 @@ export class ZaloManager {
     this.io.emit(event, data);
   }
 
-  stopBatch() {
-    if (this._batchRunning) {
-      this._batchAbort = true;
-      console.log("[stopBatch] ⏹ Đã yêu cầu dừng batch.");
-    }
+  stopBatch(reason = "manual_stop") {
+  if (this._batchToken) {
+    this._batchToken.aborted = true;
+    this._batchToken.reason = reason;
   }
+
+  this._batchAbort = true;
+  console.log(`[stopBatch] Đã yêu cầu dừng batch. reason=${reason}`);
+}
+
+stopBatchByUid(uid, reason = "client_disconnected") {
+  if (!uid) return false;
+
+  if (this._batchRunning && this._batchOwnerUid === uid) {
+    this.stopBatch(reason);
+    return true;
+  }
+
+  return false;
+}
 
   getAccountById(accountId) {
     const acc = this.accounts.get(accountId);
@@ -565,6 +581,7 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
   }
 
   async runBatchAction({
+    uid,
     accountIds, members,
     doAddFriend = false, doSendMessage = false, doSendImage = false,
     friendMsg, messageText, imageSources = [],
@@ -594,24 +611,36 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
     }
 
     // ✅ Force reset — không chờ batch cũ, kill ngay
-    if (this._batchRunning) {
-      console.log("[runBatchAction] ⚠️ Batch cũ chưa dừng — force reset!");
-    }
-    this._batchRunning = true;
-    this._batchAbort   = false;
+  if (this._batchRunning && this._batchToken) {
+  console.log("[runBatchAction] Hủy batch cũ trước khi chạy batch mới");
+  this._batchToken.aborted = true;
+  this._batchToken.reason = "new_batch_started";
+}
+
+const batchToken = {
+  id: `${Date.now()}_${Math.random()}`,
+  aborted: false,
+  reason: "",
+};
+
+this._batchToken = batchToken;
+this._batchOwnerUid = uid || null;
+this._batchRunning = true;
+this._batchAbort = false;
 
     const totalMembers = members.length * maxLoops;
     const delay = (ms) => new Promise(r => setTimeout(r, ms));
 
     const abortableDelay = async (ms) => {
-      const step = 200;
-      let elapsed = 0;
-      while (elapsed < ms) {
-        if (this._batchAbort) throw new Error("ABORTED");
-        await delay(Math.min(step, ms - elapsed));
-        elapsed += step;
-      }
-    };
+  const step = 200;
+  let elapsed = 0;
+
+  while (elapsed < ms) {
+    if (batchToken.aborted) throw new Error("ABORTED");
+    await delay(Math.min(step, ms - elapsed));
+    elapsed += step;
+  }
+};
 
     const randomDelay = async () => {
       const ms = (delayMin + Math.random() * (delayMax - delayMin)) * 1000;
@@ -686,11 +715,14 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
       if (err.message !== "ABORTED") {
         console.error("[runBatchAction] ❌ Lỗi:", err.message);
       }
-    } finally {
-      this._batchRunning = false;
-      this._batchAbort   = false;
-    }
-
+    }finally {
+  if (this._batchToken === batchToken) {
+    this._batchRunning = false;
+    this._batchAbort = false;
+    this._batchToken = null;
+    this._batchOwnerUid = null;
+  }
+}
     this.emit("batch:done", { totalMembers: members.length * maxLoops, processed });
     console.log(`[runBatchAction] 🏁 Xong! Đã xử lý ${processed}/${members.length * maxLoops}`);
     return { success: true };
