@@ -240,22 +240,6 @@ function filterByRole(members, roleFilter, sentUserIds) {
 
 
 export function GroupInteraction() {
-  useEffect(() => {
-  const stopIfRunning = () => {
-    const state = useStore.getState();
-    if (state.running) {
-      state.stopBatch("page_unload");
-    }
-  };
-
-  window.addEventListener("beforeunload", stopIfRunning);
-  window.addEventListener("pagehide", stopIfRunning);
-
-  return () => {
-    window.removeEventListener("beforeunload", stopIfRunning);
-    window.removeEventListener("pagehide", stopIfRunning);
-  };
-}, []);
   const { user } = useAuth();
 
   const {
@@ -366,9 +350,7 @@ export function GroupInteraction() {
   ▶ Chạy ({selectedMembers.length})
 </button>
         ) : (
-         <button className={styles.stopBtn} onClick={() => stopBatch("manual_stop")}>
-  ⏹ Dừng
-</button>
+          <button className={styles.stopBtn} onClick={stopBatch}>⏹ Dừng</button>
         )}
 
         <button className={styles.actionBtn} onClick={() => setShowConfig(true)}>

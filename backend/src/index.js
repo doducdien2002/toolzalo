@@ -1134,32 +1134,9 @@ io.on("connection", (socket) => {
   });
 
   // ── batch:stop ────────────────────────────────────────────────────────────────
-  socket.on("batch:stop", (payload = {}) => {
-  const uid = payload.uid || socket.data.uid;
-  const reason = payload.reason || "manual_stop";
+  socket.on("batch:stop", () => { zaloManager.stopBatch(); });
 
-  if (uid && typeof zaloManager.stopBatchByUid === "function") {
-    const stopped = zaloManager.stopBatchByUid(uid, reason);
-    if (!stopped) zaloManager.stopBatch(reason);
-  } else {
-    zaloManager.stopBatch(reason);
-  }
-
-  console.log(`[batch:stop] uid=${uid || "unknown"} reason=${reason}`);
-});
-
-  socket.on("disconnect", (reason) => {
-  const uid = socket.data.uid;
-
-  if (uid && typeof zaloManager.stopBatchByUid === "function") {
-    zaloManager.stopBatchByUid(uid, "client_disconnected");
-  }
-
-  socket._stopMsg = true;
-  socket._stopInvite = true;
-
-  console.log(`Client disconnected: ${socket.id}, uid=${uid || "unknown"}, reason=${reason}`);
-});
+  socket.on("disconnect", () => console.log("Client disconnected:", socket.id));
 });
 
 app.use((err, req, res, next) => {

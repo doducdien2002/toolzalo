@@ -12,15 +12,6 @@ import { db } from "../firebase";
 const BACKEND_URL = "https://toolzalo.onrender.com";
 const API         = `${BACKEND_URL}/api`;
 const socket      = io(BACKEND_URL);
-function emitAuthUid(uid) {
-  if (!uid) return;
-
-  if (socket.connected) {
-    socket.emit("auth:uid", uid);
-  } else {
-    socket.once("connect", () => socket.emit("auth:uid", uid));
-  }
-}
 axios.defaults.withCredentials = true;
 
 setInterval(() => {
@@ -309,38 +300,6 @@ function clearMembersCache() {
 //─────────────────────────────────────────────────────────────────────────────
 
 export const useStore = create((set, get) => {
-  socket.on("connect", () => {
-  const uid = get()._currentUid;
-  if (uid) socket.emit("auth:uid", uid);
-});
-
-socket.on("batch:stopped", (data = {}) => {
-  const keepAlive = get()._keepAlive;
-  if (keepAlive) clearInterval(keepAlive);
-
-  const timer = get()._safetyTimer;
-  if (timer) clearTimeout(timer);
-
-  set({
-    running: false,
-    _processedCount: 0,
-    _keepAlive: null,
-    _safetyTimer: null,
-  });
-
-  get().addToast({
-    type: "warning",
-    message: `🛑 Tiến trình đã dừng${data.reason ? ` (${data.reason})` : ""}`,
-    duration: 5000,
-  });
-
-  get().addLog({
-    action: "system",
-    status: "error",
-    message: `🛑 Tiến trình đã dừng${data.processed != null ? ` sau ${data.processed} lượt` : ""}.`,
-    timestamp: new Date().toISOString(),
-  });
-});
 
   socket.on("account:added",   () => get().fetchAccounts());
   socket.on("account:removed", () => get().fetchAccounts());
@@ -510,7 +469,6 @@ socket.on("batch:stopped", (data = {}) => {
     setCurrentUid: async (uid) => {
       set({ _currentUid: uid });
       if (!uid) return;
-      emitAuthUid(uid);
 
       const savedLinks = loadGroupLinks();
       const linksToUse = savedLinks.length ? savedLinks : get().groupLinks;
@@ -1005,34 +963,22 @@ console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
       }
     },
 
-    stopBatch: (reason = "manual_stop") => {
-  const timer = get()._safetyTimer;
-  const keepAlive = get()._keepAlive;
+    stopBatch: () => {
+      const timer     = get()._safetyTimer;
+      const keepAlive = get()._keepAlive;
+      if (timer)      { clearTimeout(timer);     set({ _safetyTimer: null }); }
+      if (keepAlive)  { clearInterval(keepAlive); set({ _keepAlive: null });  }
 
-  if (timer) clearTimeout(timer);
-  if (keepAlive) clearInterval(keepAlive);
-
-  socket.emit("batch:stop", {
-    uid: get()._currentUid,
-    reason,
-  });
-
-  set({
-    running: false,
-    _processedCount: 0,
-    _safetyTimer: null,
-    _keepAlive: null,
-  });
-
-  get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
-
-  get().addLog({
-    action: "system",
-    status: "error",
-    message: "🛑 Người dùng đã dừng.",
-    timestamp: new Date().toISOString(),
-  });
-},
+      socket.emit("batch:stop");
+      set({ running: false, _processedCount: 0 });
+      get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
+      get().addLog({
+        action:    "system",
+        status:    "error",
+        message:   "🛑 Người dùng đã dừng.",
+        timestamp: new Date().toISOString(),
+      });
+    },
 
     // ── Socket emit helpers ──────────────────────────────────────────────────
     emitSendByPhone: (payload) => {
