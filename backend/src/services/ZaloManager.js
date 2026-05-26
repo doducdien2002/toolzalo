@@ -40,6 +40,7 @@ function persistAccounts(accounts) {
 
 export class ZaloManager {
   constructor(io) {
+    this._activeBatchId = null;
     this.io              = io;
     this.accounts        = new Map();
     this._batchRunning   = false;
@@ -76,12 +77,15 @@ export class ZaloManager {
     this.io.emit(event, data);
   }
 
-  stopBatch() {
-    if (this._batchRunning) {
-      this._batchAbort = true;
-      console.log("[stopBatch] ⏹ Đã yêu cầu dừng batch.");
-    }
+ stopBatch() {
+  if (this._batchRunning) {
+    this._batchAbort = true;
+    console.log("[stopBatch] ⏹ Đã yêu cầu dừng batch.");
+    return { success: true };
   }
+
+  return { success: false, error: "Không có batch nào đang chạy." };
+}
 
   getAccountById(accountId) {
     const acc = this.accounts.get(accountId);
@@ -565,134 +569,195 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
   }
 
   async runBatchAction({
-    accountIds, members,
-    doAddFriend = false, doSendMessage = false, doSendImage = false,
-    friendMsg, messageText, imageSources = [],
-    delayMin = 3, delayMax = 8, interval2Loop = 5, maxLoops = 1,
-  }) {
-    console.log(`[runBatchAction] 🚀 Nhận batch: ${members?.length} members, ${accountIds?.length} accounts`);
-    console.log(`[runBatchAction] Hành động: addFriend=${doAddFriend}, sendMsg=${doSendMessage}, sendImg=${doSendImage}`);
-    console.log(`[runBatchAction] Members:`, members?.map(m => `${m.name}(${m.userId})`));
+  accountIds, members,
+  doAddFriend = false, doSendMessage = false, doSendImage = false,
+  friendMsg, messageText, imageSources = [],
+  delayMin = 3, delayMax = 8, interval2Loop = 5, maxLoops = 1,
+}) {
+  const batchId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
 
-    if (!members?.length) {
-      console.error("[runBatchAction] ❌ Không có members nào được truyền vào!");
-      this.emit("batch:done", { totalMembers: 0, processed: 0 });
-      return { success: false, error: "Không có members" };
-    }
+  console.log(`[runBatchAction:${batchId}] 🚀 Nhận batch: ${members?.length || 0} members, ${accountIds?.length || 0} accounts`);
+  console.log(`[runBatchAction:${batchId}] Hành động: addFriend=${doAddFriend}, sendMsg=${doSendMessage}, sendImg=${doSendImage}`);
 
-    // ✅ FIX 2: Chờ _restoreAccounts() xong — _restoreDone đảm bảo accounts Map đã đầy
-    if (!this._restoreDone && this._restorePromise) {
-      console.log("[runBatchAction] ⏳ Đang chờ restore accounts...");
-      await this._restorePromise;
-      console.log(`[runBatchAction] ✅ Restore xong, accounts: ${this.accounts.size}`);
-    }
-
-    if (this.accounts.size === 0) {
-      console.error("[runBatchAction] ❌ Không có tài khoản nào — cookie có thể hết hạn!");
-      this.emit("batch:done", { totalMembers: 0, processed: 0 });
-      return { success: false, error: "Không có tài khoản nào khả dụng" };
-    }
-
-    // ✅ Force reset — không chờ batch cũ, kill ngay
-    if (this._batchRunning) {
-      console.log("[runBatchAction] ⚠️ Batch cũ chưa dừng — force reset!");
-    }
-    this._batchRunning = true;
-    this._batchAbort   = false;
-
-    const totalMembers = members.length * maxLoops;
-    const delay = (ms) => new Promise(r => setTimeout(r, ms));
-
-    const abortableDelay = async (ms) => {
-      const step = 200;
-      let elapsed = 0;
-      while (elapsed < ms) {
-        if (this._batchAbort) throw new Error("ABORTED");
-        await delay(Math.min(step, ms - elapsed));
-        elapsed += step;
-      }
+  if (this._batchRunning) {
+    console.warn(`[runBatchAction:${batchId}] ⚠️ Từ chối batch mới vì batch đang chạy.`);
+    return {
+      success: false,
+      error: "Batch đang chạy, vui lòng chờ hoàn tất hoặc bấm Dừng trước.",
     };
+  }
 
-    const randomDelay = async () => {
-      const ms = (delayMin + Math.random() * (delayMax - delayMin)) * 1000;
-      await abortableDelay(ms);
+  if (!members?.length) {
+    console.error(`[runBatchAction:${batchId}] ❌ Không có members nào được truyền vào!`);
+    this.emit("batch:done", { totalMembers: 0, processed: 0 });
+    return { success: false, error: "Không có members" };
+  }
+
+  if (!accountIds?.length) {
+    console.error(`[runBatchAction:${batchId}] ❌ Không có accountIds!`);
+    this.emit("batch:done", { totalMembers: 0, processed: 0 });
+    return {
+      success: false,
+      authError: true,
+      error: "Vui lòng đăng nhập lại hoặc chọn tài khoản gửi.",
     };
+  }
 
-    let accIdx    = 0;
-    let processed = 0;
+  if (!this._restoreDone && this._restorePromise) {
+    console.log(`[runBatchAction:${batchId}] ⏳ Đang chờ restore accounts...`);
+    await this._restorePromise;
+    console.log(`[runBatchAction:${batchId}] ✅ Restore xong, accounts: ${this.accounts.size}`);
+  }
 
-    try {
-      for (let loop = 0; loop < maxLoops; loop++) {
+  maxLoops = Math.max(1, Number(maxLoops) || 1);
+  delayMin = Math.max(1, Number(delayMin) || 1);
+  delayMax = Math.max(delayMin, Number(delayMax) || delayMin);
+  interval2Loop = Math.max(1, Number(interval2Loop) || 1);
+
+  const validAccountIds = accountIds.filter((id) => {
+    const acc = this.accounts.get(id);
+    return acc?.api && acc?.status === "Live";
+  });
+
+  if (!validAccountIds.length) {
+    console.error(`[runBatchAction:${batchId}] ❌ Không có tài khoản live hợp lệ!`);
+    this.emit("batch:done", { totalMembers: 0, processed: 0 });
+    return {
+      success: false,
+      authError: true,
+      error: "Tất cả tài khoản đã hết phiên. Vui lòng đăng nhập lại.",
+    };
+  }
+
+  this._batchRunning = true;
+  this._batchAbort = false;
+this._activeBatchId = batchId;
+  const totalMembers = members.length * maxLoops;
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const abortableDelay = async (ms) => {
+    const step = 200;
+    let elapsed = 0;
+
+    while (elapsed < ms) {
+      if (this._batchAbort) throw new Error("ABORTED");
+      await delay(Math.min(step, ms - elapsed));
+      elapsed += step;
+    }
+  };
+
+  const randomDelay = async () => {
+    const ms = (delayMin + Math.random() * (delayMax - delayMin)) * 1000;
+    await abortableDelay(ms);
+  };
+
+  let accIdx = 0;
+  let processed = 0;
+
+  try {
+    for (let loop = 0; loop < maxLoops; loop++) {
+      if (this._batchAbort) break;
+
+      for (const member of members) {
         if (this._batchAbort) break;
 
-        for (const member of members) {
-          if (this._batchAbort) break;
+        const accountId = validAccountIds[accIdx % validAccountIds.length];
+        const acc = this.accounts.get(accountId);
+        const accName = acc?.info?.name || accountId;
+        accIdx++;
 
-          const accountId  = accountIds[accIdx % accountIds.length];
-          const acc        = this.accounts.get(accountId);
-          const accName    = acc?.info?.name || accountId;
-          accIdx++;
+        console.log(
+          `[runBatchAction:${batchId}] 🔄 Xử lý (${processed + 1}/${totalMembers}) - ${member.name} [${member.userId}] via acc: ${accName}`
+        );
 
-          console.log(`[runBatchAction] 🔄 Xử lý (${processed + 1}/${members.length}) - ${member.name} [${member.userId}] via acc: ${accName}`);
+        const actionPromises = [];
 
-          const actionPromises = [];
-          if (doAddFriend)                        actionPromises.push(this.addFriend(accountId, member.userId, member.name, friendMsg));
-          if (doSendMessage)                      actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText));
-          if (doSendImage && imageSources.length) actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources));
-
-          const results = await Promise.allSettled(actionPromises);
-
-          const actionResults = results.map((r) => {
-            if (r.status === "fulfilled") return r.value;
-            return { success: false, action: "unknown", message: r.reason?.message || "Lỗi không xác định" };
-          });
-
-          const anySuccess = actionResults.some(r => r.success);
-          const allSuccess = actionResults.every(r => r.success);
-          const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
-
-          const summaryParts = actionResults.map(r => {
-            const icon  = r.success ? "✅" : "❌";
-            const label = { addFriend: "Kết bạn", sendMessage: "Nhắn tin", sendImage: "Gửi ảnh" }[r.action] || r.action;
-            return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
-          });
-
-          this.emit("action:result", {
-            accountId,
-            accountName: accName,
-            userId:      member.userId,
-            memberName:  member.name,
-            status:      overallStatus,
-            actions:     actionResults,
-            summary:     summaryParts.join(" | "),
-            timestamp:   new Date().toISOString(),
-          });
-
-          processed++;
-          console.log(`[runBatchAction] ✅ ${processed}/${members.length} - ${member.name} | ${summaryParts.join(" | ")}`);
-
-          const isLastOverall = (loop === maxLoops - 1) && (processed >= members.length);
-          if (!isLastOverall && !this._batchAbort) {
-            await randomDelay();
-          }
+        if (doAddFriend) {
+          actionPromises.push(this.addFriend(accountId, member.userId, member.name, friendMsg));
         }
 
-        if (loop < maxLoops - 1 && !this._batchAbort) {
-          console.log(`[runBatchAction] 💤 Nghỉ ${interval2Loop} phút...`);
-          await abortableDelay(interval2Loop * 60 * 1000);
+        if (doSendMessage) {
+          actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText));
+        }
+
+        if (doSendImage && imageSources.length) {
+          actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources));
+        }
+
+        const results = await Promise.allSettled(actionPromises);
+
+        const actionResults = results.map((r) => {
+          if (r.status === "fulfilled") return r.value;
+          return {
+            success: false,
+            action: "unknown",
+            message: r.reason?.message || "Lỗi không xác định",
+          };
+        });
+
+               const anySuccess = actionResults.some((r) => r.success);
+        const allSuccess = actionResults.length > 0 && actionResults.every((r) => r.success);
+        const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
+
+        const summaryParts = actionResults.map((r) => {
+          const icon = r.success ? "✅" : "❌";
+          const label = {
+            addFriend: "Kết bạn",
+            sendMessage: "Nhắn tin",
+            sendImage: "Gửi ảnh",
+          }[r.action] || r.action;
+
+          return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
+        });
+
+        this.emit("action:result", {
+          accountId,
+          accountName: accName,
+          userId: member.userId,
+          globalId: member.globalId || member.userId,
+          memberName: member.name,
+          memberPhone: member.phone || "",
+          status: overallStatus,
+          actions: actionResults,
+          summary: summaryParts.join(" | "),
+          timestamp: new Date().toISOString(),
+        });
+
+        processed++;
+
+        console.log(
+          `[runBatchAction:${batchId}] ✅ ${processed}/${totalMembers} - ${member.name} | ${summaryParts.join(" | ")}`
+        );
+
+        const isLastOverall = loop === maxLoops - 1 && processed >= totalMembers;
+
+        if (!isLastOverall && !this._batchAbort) {
+          await randomDelay();
         }
       }
-    } catch (err) {
-      if (err.message !== "ABORTED") {
-        console.error("[runBatchAction] ❌ Lỗi:", err.message);
+
+      if (loop < maxLoops - 1 && !this._batchAbort) {
+        console.log(`[runBatchAction:${batchId}] 💤 Nghỉ ${interval2Loop} phút...`);
+        await abortableDelay(interval2Loop * 60 * 1000);
       }
-    } finally {
-      this._batchRunning = false;
-      this._batchAbort   = false;
     }
-
-    this.emit("batch:done", { totalMembers: members.length * maxLoops, processed });
-    console.log(`[runBatchAction] 🏁 Xong! Đã xử lý ${processed}/${members.length * maxLoops}`);
-    return { success: true };
+  } catch (err) {
+    if (err.message !== "ABORTED") {
+      console.error(`[runBatchAction:${batchId}] ❌ Lỗi:`, err.message);
+    }
+  } finally {
+    this._batchRunning = false;
+    this._batchAbort = false;
+    this._activeBatchId = null;
   }
+
+  this.emit("batch:done", { totalMembers, processed });
+  console.log(`[runBatchAction:${batchId}] 🏁 Xong! Đã xử lý ${processed}/${totalMembers}`);
+
+  return {
+    success: true,
+    totalMembers,
+    processed,
+  };
+}
 }

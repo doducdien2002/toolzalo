@@ -4,16 +4,16 @@ import { useAuth } from "../AuthContext";
 import { SchedulerModal } from "./SchedulerModal";
 import styles from "./GroupInteraction.module.css";
 
-
 function roleLabel(role) {
   if (role === "Trưởng nhóm") return <span className="tag-role-0">👑 Trưởng nhóm</span>;
-  if (role === "Phó nhóm")    return <span className="tag-role-1">⭐ Phó nhóm</span>;
+  if (role === "Phó nhóm") return <span className="tag-role-1">⭐ Phó nhóm</span>;
   return <span className="tag-role-2">Thành viên</span>;
 }
 
 function StatusCell({ statusObj, isSent, sentDetail }) {
   if (statusObj) {
     const { badges = [], status } = statusObj;
+
     if (badges.length > 0) {
       return (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
@@ -30,12 +30,17 @@ function StatusCell({ statusObj, isSent, sentDetail }) {
         </div>
       );
     }
+
     return (
-      <span className={
-        status === "success" ? "badge badge-green" :
-        status === "error"   ? "badge badge-red"   :
-        "badge badge-yellow"
-      }>
+      <span
+        className={
+          status === "success"
+            ? "badge badge-green"
+            : status === "error"
+              ? "badge badge-red"
+              : "badge badge-yellow"
+        }
+      >
         {statusObj.label}
       </span>
     );
@@ -76,42 +81,61 @@ function StatusCell({ statusObj, isSent, sentDetail }) {
 function useCountdown(running, delayMin, delayMax) {
   const [countdown, setCountdown] = useState(0);
   const timerRef = useRef(null);
+
   useEffect(() => {
-    if (!running) { setCountdown(0); clearInterval(timerRef.current); return; }
+    if (!running) {
+      setCountdown(0);
+      clearInterval(timerRef.current);
+      return;
+    }
+
     const start = () => {
-      const s = Math.round(delayMin + Math.random() * (delayMax - delayMin));
+      const min = Math.max(1, Number(delayMin) || 1);
+      const max = Math.max(min, Number(delayMax) || min);
+      const s = Math.round(min + Math.random() * (max - min));
+
       setCountdown(s);
       clearInterval(timerRef.current);
+
       timerRef.current = setInterval(() => {
-        setCountdown(c => { if (c <= 1) { start(); return 0; } return c - 1; });
+        setCountdown((c) => {
+          if (c <= 1) {
+            start();
+            return 0;
+          }
+
+          return c - 1;
+        });
       }, 1000);
     };
+
     start();
+
     return () => clearInterval(timerRef.current);
   }, [running, delayMin, delayMax]);
+
   return countdown;
 }
 
-// ── Multi-link input component ──
-function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selectedAccountIds }) {
+function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
   const [expanded, setExpanded] = useState(false);
   const textareaRef = useRef(null);
 
   const parseLinks = (raw) =>
-    [...new Set(raw.split(/[\n,]+/).map(s => s.trim()).filter(Boolean))];
+    [...new Set(raw.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean))];
 
   const raw = groupLinks.join("\n");
+  const linkCount = groupLinks.filter(Boolean).length;
 
   const handleTextareaChange = (e) => {
     onChange(parseLinks(e.target.value));
   };
 
-  const linkCount = groupLinks.filter(Boolean).length;
-
   if (!expanded) {
     return (
       <div className={styles.groupInput} style={{ flexWrap: "wrap", gap: 6 }}>
         <span className={styles.inputLabel}>Link nhóm</span>
+
         <div style={{ flex: 1, position: "relative", minWidth: 180 }}>
           <input
             className={styles.linkInput}
@@ -124,13 +148,22 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
             }}
             style={{ paddingRight: 80 }}
           />
+
           {linkCount > 1 && (
             <span
               style={{
-                position: "absolute", right: 38, top: "50%", transform: "translateY(-50%)",
-                background: "var(--primary,#3b82f6)", color: "#fff",
-                borderRadius: 12, padding: "1px 7px", fontSize: 11, fontWeight: 700,
-                cursor: "pointer", userSelect: "none",
+                position: "absolute",
+                right: 38,
+                top: "50%",
+                transform: "translateY(-50%)",
+                background: "var(--primary,#3b82f6)",
+                color: "#fff",
+                borderRadius: 12,
+                padding: "1px 7px",
+                fontSize: 11,
+                fontWeight: 700,
+                cursor: "pointer",
+                userSelect: "none",
               }}
               onClick={() => setExpanded(true)}
               title="Xem tất cả link"
@@ -139,6 +172,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
             </span>
           )}
         </div>
+
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => setExpanded(true)}
@@ -147,10 +181,11 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
         >
           ➕ Nhiều link
         </button>
+
         <button
           className="btn btn-primary btn-sm"
           onClick={onFetch}
-          disabled={loadingMembers || !selectedAccountIds.length || !linkCount}
+          disabled={loadingMembers}
           title="Quét thành viên"
         >
           {loadingMembers ? "⏳ Đang quét..." : "🔍 Quét"}
@@ -162,14 +197,24 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>Link nhóm</span>
-        <span style={{ fontSize: 12, color: "var(--text2)" }}>
-          Mỗi link một dòng — đã có <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> link
+        <span className={styles.inputLabel} style={{ flexShrink: 0 }}>
+          Link nhóm
         </span>
-        <button className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => setExpanded(false)}>
+
+        <span style={{ fontSize: 12, color: "var(--text2)" }}>
+          Mỗi link một dòng — đã có{" "}
+          <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> link
+        </span>
+
+        <button
+          className="btn btn-ghost btn-sm"
+          style={{ marginLeft: "auto" }}
+          onClick={() => setExpanded(false)}
+        >
           ✕ Thu gọn
         </button>
       </div>
+
       <textarea
         ref={textareaRef}
         className={styles.linkInput}
@@ -178,34 +223,53 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
         onChange={handleTextareaChange}
         rows={4}
         style={{
-          resize: "vertical", fontFamily: "monospace", fontSize: 12,
-          lineHeight: 1.6, padding: "8px 10px", width: "100%", boxSizing: "border-box",
+          resize: "vertical",
+          fontFamily: "monospace",
+          fontSize: 12,
+          lineHeight: 1.6,
+          padding: "8px 10px",
+          width: "100%",
+          boxSizing: "border-box",
         }}
       />
+
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         {linkCount > 0 && (
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4, flex: 1 }}>
             {groupLinks.filter(Boolean).map((lnk, i) => (
-              <span key={i} style={{
-                background: "var(--bg2)", border: "1px solid var(--border)",
-                borderRadius: 6, padding: "2px 8px", fontSize: 11,
-                display: "flex", alignItems: "center", gap: 4, maxWidth: 220,
-              }}>
+              <span
+                key={i}
+                style={{
+                  background: "var(--bg2)",
+                  border: "1px solid var(--border)",
+                  borderRadius: 6,
+                  padding: "2px 8px",
+                  fontSize: 11,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  maxWidth: 220,
+                }}
+              >
                 <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   🔗 {lnk.replace("https://zalo.me/g/", "")}
                 </span>
+
                 <span
                   style={{ cursor: "pointer", color: "#ef4444", fontWeight: 700, flexShrink: 0 }}
                   onClick={() => onChange(groupLinks.filter((_, j) => j !== i))}
-                >✕</span>
+                >
+                  ✕
+                </span>
               </span>
             ))}
           </div>
         )}
+
         <button
           className="btn btn-primary btn-sm"
           onClick={onFetch}
-          disabled={loadingMembers || !selectedAccountIds.length || !linkCount}
+          disabled={loadingMembers}
           style={{ whiteSpace: "nowrap", flexShrink: 0 }}
         >
           {loadingMembers ? "⏳ Đang quét..." : `🔍 Quét ${linkCount > 1 ? `(${linkCount} nhóm)` : ""}`}
@@ -215,74 +279,153 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers, selecte
   );
 }
 
-// ── Member filter options ──
 const ROLE_FILTERS = [
-  { value: "all",      label: "👥 Tất cả",       title: "Hiển thị tất cả thành viên" },
-  { value: "leader",   label: "👑 Trưởng nhóm",   title: "Chỉ hiển thị Trưởng nhóm" },
-  { value: "deputy",   label: "⭐ Phó nhóm",       title: "Chỉ hiển thị Phó nhóm" },
-  { value: "admin",    label: "🛡 Admin (TN+PN)",  title: "Hiển thị Trưởng nhóm & Phó nhóm" },
-  { value: "member",   label: "🙋 Thành viên",     title: "Chỉ hiển thị thành viên thường" },
-  { value: "sent",     label: "📬 Đã nhắn",        title: "Chỉ hiển thị người đã được nhắn tin" },
-  { value: "unsent",   label: "📭 Chưa nhắn",      title: "Chỉ hiển thị người chưa được nhắn tin" },
+  { value: "all", label: "👥 Tất cả", title: "Hiển thị tất cả thành viên" },
+  { value: "leader", label: "👑 Trưởng nhóm", title: "Chỉ hiển thị Trưởng nhóm" },
+  { value: "deputy", label: "⭐ Phó nhóm", title: "Chỉ hiển thị Phó nhóm" },
+  { value: "admin", label: "🛡 Admin (TN+PN)", title: "Hiển thị Trưởng nhóm & Phó nhóm" },
+  { value: "member", label: "🙋 Thành viên", title: "Chỉ hiển thị thành viên thường" },
+  { value: "sent", label: "📬 Đã nhắn", title: "Chỉ hiển thị người đã được nhắn tin" },
+  { value: "unsent", label: "📭 Chưa nhắn", title: "Chỉ hiển thị người chưa được nhắn tin" },
 ];
 
 function filterByRole(members, roleFilter, sentUserIds) {
   switch (roleFilter) {
-    case "leader":  return members.filter(m => m.role === "Trưởng nhóm");
-    case "deputy":  return members.filter(m => m.role === "Phó nhóm");
-    case "admin":   return members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm");
-    case "member":  return members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
-    case "sent":    return members.filter(m => sentUserIds?.has(m.userId));
-    case "unsent":  return members.filter(m => !sentUserIds?.has(m.userId));
-    default:        return members;
+    case "leader":
+      return members.filter((m) => m.role === "Trưởng nhóm");
+    case "deputy":
+      return members.filter((m) => m.role === "Phó nhóm");
+    case "admin":
+      return members.filter((m) => m.role === "Trưởng nhóm" || m.role === "Phó nhóm");
+    case "member":
+      return members.filter((m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm");
+    case "sent":
+      return members.filter((m) => sentUserIds?.has(m.userId));
+    case "unsent":
+      return members.filter((m) => !sentUserIds?.has(m.userId));
+    default:
+      return members;
   }
 }
-
 
 export function GroupInteraction() {
   const { user } = useAuth();
 
   const {
-    // ── group links (store) ──────────────────────────────────────────────────
-    groupLinks, setGroupLinks,   // ← dùng store thay local state
-    // ────────────────────────────────────────────────────────────────────────
-    fetchMembers, loadingMembers,
-    members, selectedMembers,
-    toggleSelectMember, toggleSelectAllMembers,
-    batchConfig, setBatchConfig, saveBatchConfig,
-    running, runBatch, stopBatch,
-    logs, selectedAccountIds,
-    selectMemberRange, clearMemberRange,
-    sentUserIds, sentDetails,
+    groupLinks,
+    setGroupLinks,
+    fetchMembers,
+    loadingMembers,
+    members,
+    selectedMembers,
+    toggleSelectMember,
+    toggleSelectAllMembers,
+    batchConfig,
+    setBatchConfig,
+    saveBatchConfig,
+    running,
+    runBatch,
+    stopBatch,
+    logs,
+    selectedAccountIds,
+    selectMemberRange,
+    clearMemberRange,
+    sentUserIds,
+    sentDetails,
   } = useStore();
 
-  // Khi user thay đổi links → lưu thẳng vào store (sync groupLink đầu tiên tự động)
+  const [activeTab, setActiveTab] = useState("members");
+  const [showConfig, setShowConfig] = useState(false);
+  const [showScheduler, setShowScheduler] = useState(false);
+  const [searchText, setSearchText] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [saving, setSaving] = useState(false);
+  const [startingBatch, setStartingBatch] = useState(false);
+  const startingBatchRef = useRef(false);
+
+  const countdown = useCountdown(running, batchConfig.delayMin, batchConfig.delayMax);
+
+  const noAction = !batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage;
+  const imageMissing = batchConfig.doSendImage && !(batchConfig.imageSources?.length);
+
+  const notifyRunError = (message) => {
+    alert(message);
+  };
+
+  const getRunBlockReason = () => {
+    if (!selectedAccountIds.length) return "Vui lòng đăng nhập lại hoặc chọn tài khoản gửi.";
+    if (!selectedMembers.length) return "Vui lòng chọn thành viên trước khi chạy.";
+    if (noAction) return "Hãy chọn ít nhất một hành động.";
+    if (imageMissing) return "Hãy upload ảnh trước khi gửi.";
+    return "";
+  };
+
+  const runBlockReason = getRunBlockReason();
+
   const handleGroupLinksChange = (links) => {
     setGroupLinks(links);
   };
 
   const handleFetchMembers = () => {
-    // store.fetchMembers đã tự đọc groupLinks từ store nếu không truyền tham số
+    const linkCount = groupLinks.filter(Boolean).length;
+
+    if (!selectedAccountIds.length) {
+      notifyRunError("Vui lòng đăng nhập lại hoặc chọn tài khoản trước khi quét nhóm.");
+      return;
+    }
+
+    if (!linkCount) {
+      notifyRunError("Vui lòng nhập link nhóm trước khi quét.");
+      return;
+    }
+
     fetchMembers(groupLinks);
   };
 
-  const [activeTab, setActiveTab]         = useState("members");
-  const [showConfig, setShowConfig]       = useState(false);
-  const [showScheduler, setShowScheduler] = useState(false);
-  const [searchText, setSearchText]       = useState("");
-  const [roleFilter, setRoleFilter]       = useState("all");
-  const [saving, setSaving]               = useState(false);
-  const countdown = useCountdown(running, batchConfig.delayMin, batchConfig.delayMax);
+  const handleRunBatch = async () => {
+    const reason = getRunBlockReason();
 
-  const noAction     = !batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage;
-  const imageMissing = batchConfig.doSendImage && !(batchConfig.imageSources?.length);
-  const canRun = selectedMembers.length > 0
-    && selectedAccountIds.length > 0
-    && !noAction
-    && !imageMissing;
+    if (running || startingBatchRef.current) {
+      notifyRunError("Batch đang chạy, vui lòng chờ hoàn tất hoặc bấm Dừng.");
+      return;
+    }
+
+    if (reason) {
+      notifyRunError(reason);
+      return;
+    }
+
+    startingBatchRef.current = true;
+    setStartingBatch(true);
+
+    try {
+      const result = await runBatch();
+
+      if (result?.authError) {
+        notifyRunError(result.error || "Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.");
+        return;
+      }
+
+      if (result?.success === false) {
+        notifyRunError(result.error || "Không thể chạy batch.");
+      }
+    } catch (err) {
+      notifyRunError(err?.message || "Không thể chạy batch.");
+    } finally {
+      startingBatchRef.current = false;
+      setStartingBatch(false);
+    }
+  };
+
+  const handleStopBatch = () => {
+    startingBatchRef.current = false;
+    setStartingBatch(false);
+    stopBatch();
+  };
 
   const handleSaveConfig = async () => {
     setSaving(true);
+
     try {
       await saveBatchConfig(user?.uid, batchConfig);
       setShowConfig(false);
@@ -294,63 +437,69 @@ export function GroupInteraction() {
   };
 
   const roleFilterCounts = {
-    all:    members.length,
-    leader: members.filter(m => m.role === "Trưởng nhóm").length,
-    deputy: members.filter(m => m.role === "Phó nhóm").length,
-    admin:  members.filter(m => m.role === "Trưởng nhóm" || m.role === "Phó nhóm").length,
-    member: members.filter(m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm").length,
-    sent:   sentUserIds?.size || 0,
-    unsent: members.filter(m => !sentUserIds?.has(m.userId)).length,
+    all: members.length,
+    leader: members.filter((m) => m.role === "Trưởng nhóm").length,
+    deputy: members.filter((m) => m.role === "Phó nhóm").length,
+    admin: members.filter((m) => m.role === "Trưởng nhóm" || m.role === "Phó nhóm").length,
+    member: members.filter((m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm").length,
+    sent: sentUserIds?.size || 0,
+    unsent: members.filter((m) => !sentUserIds?.has(m.userId)).length,
   };
 
   return (
     <div className={styles.wrap}>
-
-      {/* ── Top Bar ── */}
       <div className={styles.topBar}>
         <MultiLinkInput
           groupLinks={groupLinks}
           onChange={handleGroupLinksChange}
           onFetch={handleFetchMembers}
           loadingMembers={loadingMembers}
-          selectedAccountIds={selectedAccountIds}
         />
 
         <div className={styles.stats}>
-          <div className={styles.statChip}>🔵 Bôi đen: <b>{selectedMembers.length}</b></div>
-          <div className={styles.statChip}>👥 Tổng: <b>{members.length}</b></div>
+          <div className={styles.statChip}>
+            🔵 Bôi đen: <b>{selectedMembers.length}</b>
+          </div>
+
+          <div className={styles.statChip}>
+            👥 Tổng: <b>{members.length}</b>
+          </div>
+
           {groupLinks.length > 1 && (
             <div className={styles.statChip} style={{ color: "var(--primary,#3b82f6)" }}>
               🔗 Nhóm: <b>{groupLinks.length}</b>
             </div>
           )}
+
           {sentUserIds?.size > 0 && (
             <div className={styles.statChip} style={{ color: "#10b981" }}>
               📬 Đã nhắn: <b>{sentUserIds.size}</b>
             </div>
           )}
+
           {running && countdown > 0 && (
-            <div className={styles.countdown}>⏱ <b>{countdown}s</b></div>
+            <div className={styles.countdown}>
+              ⏱ <b>{countdown}s</b>
+            </div>
           )}
         </div>
       </div>
 
-      {/* ── Action Bar ── */}
       <div className={styles.actionBar}>
         {!running ? (
-         <button
-  className={styles.runBtn}
-  onClick={runBatch}
-  title={
-    noAction ? "Hãy chọn ít nhất một hành động" :
-    imageMissing ? "Hãy upload ảnh trước khi gửi" : ""
-  }
-  style={!canRun ? { opacity: 0.75 } : undefined}
->
-  ▶ Chạy ({selectedMembers.length})
-</button>
+          <button
+            className={styles.runBtn}
+            onClick={handleRunBatch}
+            disabled={startingBatch}
+            title={runBlockReason || ""}
+            style={startingBatch ? { opacity: 0.75, cursor: "not-allowed" } : undefined}
+          >
+            {startingBatch ? "⏳ Đang chạy..." : `▶ Chạy (${selectedMembers.length})`}
+          </button>
         ) : (
-          <button className={styles.stopBtn} onClick={stopBatch}>⏹ Dừng</button>
+          <button className={styles.stopBtn} onClick={handleStopBatch}>
+            ⏹ Dừng
+          </button>
         )}
 
         <button className={styles.actionBtn} onClick={() => setShowConfig(true)}>
@@ -362,7 +511,6 @@ export function GroupInteraction() {
         </button>
       </div>
 
-      {/* ── Tab Bar ── */}
       <div className={styles.tabs}>
         <button
           className={`${styles.tab} ${activeTab === "members" ? styles.tabActive : ""}`}
@@ -391,40 +539,59 @@ export function GroupInteraction() {
         </button>
       </div>
 
-      {/* ── Role Filter Bar ── */}
       {activeTab === "members" && members.length > 0 && (
-        <div style={{
-          display: "flex", overflowX: "auto", gap: 6, padding: "8px 12px",
-          borderBottom: "1px solid var(--border)", background: "var(--bg)",
-          scrollbarWidth: "none",
-        }}>
-          {ROLE_FILTERS.map(f => {
-            const count  = roleFilterCounts[f.value];
+        <div
+          style={{
+            display: "flex",
+            overflowX: "auto",
+            gap: 6,
+            padding: "8px 12px",
+            borderBottom: "1px solid var(--border)",
+            background: "var(--bg)",
+            scrollbarWidth: "none",
+          }}
+        >
+          {ROLE_FILTERS.map((f) => {
+            const count = roleFilterCounts[f.value];
             const active = roleFilter === f.value;
+
             return (
               <button
                 key={f.value}
                 title={f.title}
                 onClick={() => setRoleFilter(f.value)}
                 style={{
-                  whiteSpace: "nowrap", flexShrink: 0,
-                  display: "flex", alignItems: "center", gap: 5,
-                  padding: "4px 10px", borderRadius: 20, fontSize: 12, fontWeight: 500,
-                  cursor: "pointer", border: "1px solid",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "4px 10px",
+                  borderRadius: 20,
+                  fontSize: 12,
+                  fontWeight: 500,
+                  cursor: "pointer",
+                  border: "1px solid",
                   transition: "all 0.15s",
-                  background:   active ? "var(--primary,#3b82f6)" : "var(--bg2)",
-                  borderColor:  active ? "var(--primary,#3b82f6)" : "var(--border)",
-                  color:        active ? "#fff" : "var(--text2)",
+                  background: active ? "var(--primary,#3b82f6)" : "var(--bg2)",
+                  borderColor: active ? "var(--primary,#3b82f6)" : "var(--border)",
+                  color: active ? "#fff" : "var(--text2)",
                 }}
               >
                 {f.label}
                 {count !== undefined && (
-                  <span style={{
-                    background: active ? "rgba(255,255,255,0.25)" : "var(--bg)",
-                    borderRadius: 10, padding: "0 5px", fontSize: 10, fontWeight: 700,
-                    color: active ? "#fff" : "var(--text2)",
-                    minWidth: 18, textAlign: "center",
-                  }}>
+                  <span
+                    style={{
+                      background: active ? "rgba(255,255,255,0.25)" : "var(--bg)",
+                      borderRadius: 10,
+                      padding: "0 5px",
+                      fontSize: 10,
+                      fontWeight: 700,
+                      color: active ? "#fff" : "var(--text2)",
+                      minWidth: 18,
+                      textAlign: "center",
+                    }}
+                  >
                     {count}
                   </span>
                 )}
@@ -434,7 +601,6 @@ export function GroupInteraction() {
         </div>
       )}
 
-      {/* ── Content ── */}
       <div className={styles.content}>
         {activeTab === "members" && (
           <MemberTable
@@ -452,22 +618,32 @@ export function GroupInteraction() {
             sentDetails={sentDetails}
           />
         )}
+
         {activeTab === "logs" && <LogPanel logs={logs} />}
       </div>
 
-      {/* ── Config Modal ── */}
       {showConfig && (
-        <div className={styles.configOverlay} onClick={(e) => e.target === e.currentTarget && setShowConfig(false)}>
+        <div
+          className={styles.configOverlay}
+          onClick={(e) => e.target === e.currentTarget && setShowConfig(false)}
+        >
           <div className={styles.configModal}>
             <div className={styles.configModalHeader}>
               <div className={styles.configModalTitle}>⚙ Cấu hình tương tác</div>
-              <button className={styles.configModalClose} onClick={() => setShowConfig(false)}>✕</button>
+              <button className={styles.configModalClose} onClick={() => setShowConfig(false)}>
+                ✕
+              </button>
             </div>
+
             <div className={styles.configWrap}>
               <ConfigPanel config={batchConfig} onChange={setBatchConfig} />
             </div>
+
             <div className={styles.configModalFooter}>
-              <button className="btn btn-ghost" onClick={() => setShowConfig(false)}>Đóng</button>
+              <button className="btn btn-ghost" onClick={() => setShowConfig(false)}>
+                Đóng
+              </button>
+
               <button className="btn btn-primary" onClick={handleSaveConfig} disabled={saving}>
                 {saving ? "⏳ Đang lưu..." : "✓ Lưu cấu hình"}
               </button>
@@ -481,62 +657,94 @@ export function GroupInteraction() {
   );
 }
 
-
-
-/* ══════════════════════════════════════════════════════════════════════════════
-   MemberTable
-══════════════════════════════════════════════════════════════════════════════ */
 function MemberTable({
-  members, roleFilter, selectedMembers, onToggle, onToggleAll,
-  onSelectRange, onClearRange, loading, searchText, setSearchText,
-  sentUserIds, sentDetails,
+  members,
+  roleFilter,
+  selectedMembers,
+  onToggle,
+  onToggleAll,
+  onSelectRange,
+  onClearRange,
+  loading,
+  searchText,
+  setSearchText,
+  sentUserIds,
+  sentDetails,
 }) {
   const lastClickedIndexRef = useRef(null);
   const [fromStt, setFromStt] = useState("");
-  const [toStt, setToStt]     = useState("");
+  const [toStt, setToStt] = useState("");
 
-  if (loading) return (
-    <div className={styles.loadingWrap}><div className={styles.spinner} /><span>Đang quét thành viên nhóm...</span></div>
-  );
-  if (!members.length) return (
-    <div className={styles.emptyState}><div className={styles.emptyIcon}>👥</div><div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div></div>
-  );
+  if (loading) {
+    return (
+      <div className={styles.loadingWrap}>
+        <div className={styles.spinner} />
+        <span>Đang quét thành viên nhóm...</span>
+      </div>
+    );
+  }
+
+  if (!members.length) {
+    return (
+      <div className={styles.emptyState}>
+        <div className={styles.emptyIcon}>👥</div>
+        <div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div>
+      </div>
+    );
+  }
 
   const afterRole = filterByRole(members, roleFilter, sentUserIds);
-  const filtered  = afterRole.filter((m) => {
+  const filtered = afterRole.filter((m) => {
     const q = (searchText || "").toLowerCase();
     return m.name?.toLowerCase().includes(q) || m.phone?.includes(q);
   });
 
-  const allFilteredSelected = filtered.length > 0 && filtered.every(m => selectedMembers.includes(m.userId));
+  const allFilteredSelected = filtered.length > 0 && filtered.every((m) => selectedMembers.includes(m.userId));
 
   const handleToggleAll = () => {
-    const ids = filtered.map(m => m.userId);
-    if (allFilteredSelected) ids.forEach(id => { if (selectedMembers.includes(id)) onToggle(id); });
-    else ids.forEach(id => { if (!selectedMembers.includes(id)) onToggle(id); });
+    const ids = filtered.map((m) => m.userId);
+
+    if (allFilteredSelected) {
+      ids.forEach((id) => {
+        if (selectedMembers.includes(id)) onToggle(id);
+      });
+    } else {
+      ids.forEach((id) => {
+        if (!selectedMembers.includes(id)) onToggle(id);
+      });
+    }
+
     lastClickedIndexRef.current = null;
   };
 
   const handleSelectRange = () => {
-    const from = parseInt(fromStt), to = parseInt(toStt);
+    const from = parseInt(fromStt, 10);
+    const to = parseInt(toStt, 10);
+
     if (isNaN(from) || isNaN(to) || from > to) return;
-    onSelectRange(filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId));
+
+    onSelectRange(filtered.filter((m) => m.stt >= from && m.stt <= to).map((m) => m.userId));
   };
 
   const handleClearRange = () => {
-    const from = parseInt(fromStt), to = parseInt(toStt);
+    const from = parseInt(fromStt, 10);
+    const to = parseInt(toStt, 10);
+
     if (isNaN(from) || isNaN(to) || from > to) return;
-    onClearRange(filtered.filter(m => m.stt >= from && m.stt <= to).map(m => m.userId));
+
+    onClearRange(filtered.filter((m) => m.stt >= from && m.stt <= to).map((m) => m.userId));
   };
 
   const handleRowClick = (userId, index, e) => {
     if (e.shiftKey && lastClickedIndexRef.current !== null) {
       const from = Math.min(lastClickedIndexRef.current, index);
-      const to   = Math.max(lastClickedIndexRef.current, index);
-      const rangeIds     = filtered.slice(from, to + 1).map(m => m.userId);
+      const to = Math.max(lastClickedIndexRef.current, index);
+      const rangeIds = filtered.slice(from, to + 1).map((m) => m.userId);
       const shouldSelect = !selectedMembers.includes(filtered[lastClickedIndexRef.current].userId);
-      rangeIds.forEach(id => {
+
+      rangeIds.forEach((id) => {
         const isSel = selectedMembers.includes(id);
+
         if (shouldSelect && !isSel) onToggle(id);
         else if (!shouldSelect && isSel) onToggle(id);
       });
@@ -546,8 +754,8 @@ function MemberTable({
     }
   };
 
-  const sentCount   = filtered.filter(m => sentUserIds?.has(m.userId)).length;
-  const filterLabel = ROLE_FILTERS.find(f => f.value === roleFilter)?.label || "";
+  const sentCount = filtered.filter((m) => sentUserIds?.has(m.userId)).length;
+  const filterLabel = ROLE_FILTERS.find((f) => f.value === roleFilter)?.label || "";
 
   return (
     <div className={styles.tableWrap}>
@@ -557,33 +765,97 @@ function MemberTable({
           placeholder="🔍 Tìm kiếm theo tên hoặc SĐT..."
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
-          style={{ width: "100%", padding: "6px 10px", borderRadius: 6, border: "1px solid var(--border)", background: "var(--bg2)", color: "var(--text)", fontSize: 13, outline: "none", boxSizing: "border-box" }}
+          style={{
+            width: "100%",
+            padding: "6px 10px",
+            borderRadius: 6,
+            border: "1px solid var(--border)",
+            background: "var(--bg2)",
+            color: "var(--text)",
+            fontSize: 13,
+            outline: "none",
+            boxSizing: "border-box",
+          }}
         />
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4, flexWrap: "wrap", gap: 4 }}>
+
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            marginTop: 4,
+            flexWrap: "wrap",
+            gap: 4,
+          }}
+        >
           <div style={{ fontSize: 11, color: "var(--text2)" }}>
-            {roleFilter !== "all"
-              ? <><b style={{ color: "var(--primary,#3b82f6)" }}>{filterLabel}</b>: {filtered.length} / {members.length} thành viên</>
-              : searchText
-                ? <>Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên</>
-                : null
-            }
+            {roleFilter !== "all" ? (
+              <>
+                <b style={{ color: "var(--primary,#3b82f6)" }}>{filterLabel}</b>: {filtered.length} / {members.length} thành viên
+              </>
+            ) : searchText ? (
+              <>
+                Tìm thấy <b>{filtered.length}</b> / {members.length} thành viên
+              </>
+            ) : null}
           </div>
+
           {sentCount > 0 && (
             <div style={{ fontSize: 11, color: "#10b981" }}>
               📬 <b>{sentCount}</b> người đã được nhắn tin
             </div>
           )}
         </div>
+
         {members.length > 0 && (
           <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
             <span style={{ fontSize: 12, color: "var(--text2)" }}>Chọn STT từ</span>
-            <input type="number" min={1} value={fromStt} onChange={e => setFromStt(e.target.value)} placeholder="1"
-              style={{ width: 60, padding: "3px 6px", borderRadius: 4, border: "1px solid var(--border)", background: "var(--bg2)", color: "var(--text)", fontSize: 12, outline: "none" }} />
+
+            <input
+              type="number"
+              min={1}
+              value={fromStt}
+              onChange={(e) => setFromStt(e.target.value)}
+              placeholder="1"
+              style={{
+                width: 60,
+                padding: "3px 6px",
+                borderRadius: 4,
+                border: "1px solid var(--border)",
+                background: "var(--bg2)",
+                color: "var(--text)",
+                fontSize: 12,
+                outline: "none",
+              }}
+            />
+
             <span style={{ fontSize: 12, color: "var(--text2)" }}>đến</span>
-            <input type="number" min={1} value={toStt} onChange={e => setToStt(e.target.value)} placeholder="30"
-              style={{ width: 60, padding: "3px 6px", borderRadius: 4, border: "1px solid var(--border)", background: "var(--bg2)", color: "var(--text)", fontSize: 12, outline: "none" }} />
-            <button className="btn btn-primary btn-sm" onClick={handleSelectRange}>✓ Chọn</button>
-            <button className="btn btn-ghost btn-sm" onClick={handleClearRange}>✕ Bỏ</button>
+
+            <input
+              type="number"
+              min={1}
+              value={toStt}
+              onChange={(e) => setToStt(e.target.value)}
+              placeholder="30"
+              style={{
+                width: 60,
+                padding: "3px 6px",
+                borderRadius: 4,
+                border: "1px solid var(--border)",
+                background: "var(--bg2)",
+                color: "var(--text)",
+                fontSize: 12,
+                outline: "none",
+              }}
+            />
+
+            <button className="btn btn-primary btn-sm" onClick={handleSelectRange}>
+              ✓ Chọn
+            </button>
+
+            <button className="btn btn-ghost btn-sm" onClick={handleClearRange}>
+              ✕ Bỏ
+            </button>
           </div>
         )}
       </div>
@@ -591,7 +863,9 @@ function MemberTable({
       <table className={styles.table}>
         <thead>
           <tr>
-            <th style={{ width: 32 }}><input type="checkbox" checked={allFilteredSelected} onChange={handleToggleAll} /></th>
+            <th style={{ width: 32 }}>
+              <input type="checkbox" checked={allFilteredSelected} onChange={handleToggleAll} />
+            </th>
             <th style={{ width: 36 }}>STT</th>
             <th style={{ width: 34 }}>Ảnh</th>
             <th>Tên</th>
@@ -602,6 +876,7 @@ function MemberTable({
             <th style={{ minWidth: 180 }}>Trạng thái</th>
           </tr>
         </thead>
+
         <tbody>
           {filtered.length === 0 ? (
             <tr>
@@ -611,34 +886,52 @@ function MemberTable({
             </tr>
           ) : (
             filtered.map((m, idx) => {
-              const sel        = selectedMembers.includes(m.userId);
-              const isSent     = sentUserIds?.has(m.userId);
+              const sel = selectedMembers.includes(m.userId);
+              const isSent = sentUserIds?.has(m.userId);
               const sentDetail = sentDetails?.[m.userId] || null;
+
               return (
                 <tr
                   key={m.userId || m.stt}
-                  className={`${sel ? styles.rowSelected : ""} ${(m.statusObj || isSent) ? styles.rowDone : ""}`}
+                  className={`${sel ? styles.rowSelected : ""} ${m.statusObj || isSent ? styles.rowDone : ""}`}
                   onClick={(e) => handleRowClick(m.userId, idx, e)}
                   style={{ userSelect: "none" }}
                 >
                   <td onClick={(e) => e.stopPropagation()}>
-                    <input type="checkbox" checked={sel} onChange={() => {
-                      onToggle(m.userId);
-                      lastClickedIndexRef.current = idx;
-                    }} />
+                    <input
+                      type="checkbox"
+                      checked={sel}
+                      onChange={() => {
+                        onToggle(m.userId);
+                        lastClickedIndexRef.current = idx;
+                      }}
+                    />
                   </td>
+
                   <td className={styles.mono}>{m.stt}</td>
+
                   <td>
-                    {m.avatar
-                      ? <img src={m.avatar} alt="" className={styles.memberAvatar} referrerPolicy="no-referrer" onError={(e) => { e.target.style.display = "none"; }} />
-                      : <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
-                    }
+                    {m.avatar ? (
+                      <img
+                        src={m.avatar}
+                        alt=""
+                        className={styles.memberAvatar}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.target.style.display = "none";
+                        }}
+                      />
+                    ) : (
+                      <div className={styles.avatarPlaceholder}>{m.name?.[0] || "?"}</div>
+                    )}
                   </td>
+
                   <td className={styles.memberName}>{m.name}</td>
                   <td className={styles.mono}>{m.gender}</td>
                   <td className={styles.mono}>{m.dob || "—"}</td>
                   <td className={styles.mono}>{m.phone || "—"}</td>
                   <td>{roleLabel(m.role)}</td>
+
                   <td className={styles.statusCell}>
                     <StatusCell statusObj={m.statusObj} isSent={isSent} sentDetail={sentDetail} />
                   </td>
@@ -652,30 +945,41 @@ function MemberTable({
   );
 }
 
-/* ══════════════════════════════════════════════════════════════════════════════
-   ConfigPanel
-══════════════════════════════════════════════════════════════════════════════ */
 function ConfigPanel({ config, onChange }) {
   const fileInputRef = useRef(null);
-  const [uploading, setUploading]     = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const imageSources = config.imageSources || [];
 
+  const sanitizeNumber = (value, fallback = 1) => Math.max(1, Number(value) || fallback);
+
   const handleFileChange = async (e) => {
     const files = Array.from(e.target.files);
+
     if (!files.length) return;
-    setUploading(true); setUploadError("");
+
+    setUploading(true);
+    setUploadError("");
+
     try {
       const formData = new FormData();
       files.forEach((f) => formData.append("images", f));
-      const res  = await fetch(`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/messages/upload-images`, { method: "POST", body: formData });
+
+      const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/messages/upload-images`, {
+        method: "POST",
+        body: formData,
+      });
+
       const data = await res.json();
+
       if (!data.success) throw new Error(data.error || "Upload thất bại");
+
       onChange({ imageSources: [...imageSources, ...data.files] });
     } catch (err) {
       setUploadError(err.message);
     } finally {
       setUploading(false);
+
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
@@ -685,9 +989,26 @@ function ConfigPanel({ config, onChange }) {
       <div className={styles.configSection}>
         <div className={styles.configTitle}>🎯 Chọn hành động</div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--bg2)", border: "1px solid var(--border)", borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
-          <input type="checkbox" id="skipLeaders" checked={!!config.skipLeaders}
-            onChange={(e) => onChange({ skipLeaders: e.target.checked })} style={{ cursor: "pointer", width: 15, height: 15 }} />
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            background: "var(--bg2)",
+            border: "1px solid var(--border)",
+            borderRadius: 8,
+            padding: "8px 12px",
+            marginBottom: 10,
+          }}
+        >
+          <input
+            type="checkbox"
+            id="skipLeaders"
+            checked={!!config.skipLeaders}
+            onChange={(e) => onChange({ skipLeaders: e.target.checked })}
+            style={{ cursor: "pointer", width: 15, height: 15 }}
+          />
+
           <label htmlFor="skipLeaders" style={{ cursor: "pointer", fontSize: 13, userSelect: "none" }}>
             🚫 Bỏ qua <b>Trưởng nhóm</b> & <b>Phó nhóm</b> khi chạy
           </label>
@@ -695,13 +1016,23 @@ function ConfigPanel({ config, onChange }) {
 
         <div className={styles.actionCheckbox}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={config.doAddFriend} onChange={(e) => onChange({ doAddFriend: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={!!config.doAddFriend}
+              onChange={(e) => onChange({ doAddFriend: e.target.checked })}
+            />
             <span>🤝 Kết bạn</span>
           </label>
+
           {config.doAddFriend && (
             <div className={styles.configField} style={{ marginTop: 6 }}>
               <label>Lời nhắn kết bạn</label>
-              <textarea rows={3} value={config.friendMsg} onChange={(e) => onChange({ friendMsg: e.target.value })} placeholder="Xin chào {name}, mình muốn kết bạn!" />
+              <textarea
+                rows={3}
+                value={config.friendMsg || ""}
+                onChange={(e) => onChange({ friendMsg: e.target.value })}
+                placeholder="Xin chào {name}, mình muốn kết bạn!"
+              />
               <span className={styles.hint}>Dùng {"{name}"} để thay tên thành viên</span>
             </div>
           )}
@@ -709,13 +1040,23 @@ function ConfigPanel({ config, onChange }) {
 
         <div className={styles.actionCheckbox}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={config.doSendMessage} onChange={(e) => onChange({ doSendMessage: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={!!config.doSendMessage}
+              onChange={(e) => onChange({ doSendMessage: e.target.checked })}
+            />
             <span>💬 Nhắn tin</span>
           </label>
+
           {config.doSendMessage && (
             <div className={styles.configField} style={{ marginTop: 6 }}>
               <label>Nội dung tin nhắn</label>
-              <textarea rows={4} value={config.messageText} onChange={(e) => onChange({ messageText: e.target.value })} placeholder="Xin chào {name}..." />
+              <textarea
+                rows={4}
+                value={config.messageText || ""}
+                onChange={(e) => onChange({ messageText: e.target.value })}
+                placeholder="Xin chào {name}..."
+              />
               <span className={styles.hint}>Dùng {"{name}"} để thay tên thành viên</span>
             </div>
           )}
@@ -723,41 +1064,118 @@ function ConfigPanel({ config, onChange }) {
 
         <div className={styles.actionCheckbox}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={!!config.doSendImage} onChange={(e) => onChange({ doSendImage: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={!!config.doSendImage}
+              onChange={(e) => onChange({ doSendImage: e.target.checked })}
+            />
             <span>🖼 Gửi ảnh</span>
           </label>
+
           {config.doSendImage && (
             <div className={styles.configField} style={{ marginTop: 8 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <button className="btn btn-primary btn-sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
                   {uploading ? "⏳ Đang upload..." : "📁 Chọn ảnh"}
                 </button>
+
                 {imageSources.length > 0 && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => onChange({ imageSources: [] })}>🗑 Xoá tất cả</button>
+                  <button className="btn btn-ghost btn-sm" onClick={() => onChange({ imageSources: [] })}>
+                    🗑 Xoá tất cả
+                  </button>
                 )}
+
                 <span className={styles.hint} style={{ margin: 0 }}>
                   {imageSources.length > 0 ? `${imageSources.length} ảnh đã chọn` : "Chọn 1 hoặc nhiều ảnh"}
                 </span>
               </div>
-              <input ref={fileInputRef} type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp" style={{ display: "none" }} onChange={handleFileChange} />
-              {uploadError && <div className={styles.warnText} style={{ marginTop: 4 }}>⚠️ {uploadError}</div>}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/gif,image/webp"
+                style={{ display: "none" }}
+                onChange={handleFileChange}
+              />
+
+              {uploadError && (
+                <div className={styles.warnText} style={{ marginTop: 4 }}>
+                  ⚠️ {uploadError}
+                </div>
+              )}
+
               {imageSources.length > 0 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, maxHeight: 220, overflowY: "auto", padding: 4 }}>
+                <div
+                  style={{
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 8,
+                    marginTop: 10,
+                    maxHeight: 220,
+                    overflowY: "auto",
+                    padding: 4,
+                  }}
+                >
                   {imageSources.map((img, idx) => (
                     <div key={idx} style={{ position: "relative" }}>
-                      <img src={`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}${img.previewUrl}`} alt={img.originalName}
+                      <img
+                        src={`${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}${img.previewUrl}`}
+                        alt={img.originalName}
                         title={`${idx + 1}. ${img.originalName}`}
-                        style={{ width: 72, height: 72, objectFit: "cover", borderRadius: 6, border: "2px solid var(--border)" }} />
-                      <div style={{ position: "absolute", top: 2, left: 4, fontSize: 10, fontWeight: 700, color: "#fff", textShadow: "0 0 4px #000" }}>{idx + 1}</div>
-                      <button onClick={() => onChange({ imageSources: imageSources.filter((_, i) => i !== idx) })}
-                        style={{ position: "absolute", top: -6, right: -6, width: 18, height: 18, borderRadius: "50%", background: "#ef4444", color: "#fff", border: "none", cursor: "pointer", fontSize: 11, lineHeight: "18px", textAlign: "center", padding: 0 }}
-                      >✕</button>
+                        style={{
+                          width: 72,
+                          height: 72,
+                          objectFit: "cover",
+                          borderRadius: 6,
+                          border: "2px solid var(--border)",
+                        }}
+                      />
+
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: 2,
+                          left: 4,
+                          fontSize: 10,
+                          fontWeight: 700,
+                          color: "#fff",
+                          textShadow: "0 0 4px #000",
+                        }}
+                      >
+                        {idx + 1}
+                      </div>
+
+                      <button
+                        onClick={() => onChange({ imageSources: imageSources.filter((_, i) => i !== idx) })}
+                        style={{
+                          position: "absolute",
+                          top: -6,
+                          right: -6,
+                          width: 18,
+                          height: 18,
+                          borderRadius: "50%",
+                          background: "#ef4444",
+                          color: "#fff",
+                          border: "none",
+                          cursor: "pointer",
+                          fontSize: 11,
+                          lineHeight: "18px",
+                          textAlign: "center",
+                          padding: 0,
+                        }}
+                      >
+                        ✕
+                      </button>
                     </div>
                   ))}
                 </div>
               )}
+
               {imageSources.length === 0 && !uploading && (
-                <div className={styles.warnText} style={{ marginTop: 6 }}>⚠️ Chưa có ảnh nào — hãy chọn ảnh trước khi chạy</div>
+                <div className={styles.warnText} style={{ marginTop: 6 }}>
+                  ⚠️ Chưa có ảnh nào — hãy chọn ảnh trước khi chạy
+                </div>
               )}
             </div>
           )}
@@ -770,36 +1188,64 @@ function ConfigPanel({ config, onChange }) {
 
       <div className={styles.configSection}>
         <div className={styles.configTitle}>⏱ Thời gian & vòng lặp</div>
+
         <div className={styles.configField}>
           <label>Delay giữa các lượt (giây)</label>
+
           <div className={styles.rangeRow}>
-            <input type="number" value={config.delayMin} min={1} onChange={(e) => onChange({ delayMin: +e.target.value })} />
+            <input
+              type="number"
+              value={config.delayMin || 1}
+              min={1}
+              onChange={(e) => onChange({ delayMin: sanitizeNumber(e.target.value) })}
+            />
+
             <span>→</span>
-            <input type="number" value={config.delayMax} min={1} onChange={(e) => onChange({ delayMax: +e.target.value })} />
+
+            <input
+              type="number"
+              value={config.delayMax || 1}
+              min={1}
+              onChange={(e) => {
+                const delayMin = sanitizeNumber(config.delayMin);
+                const delayMax = Math.max(delayMin, sanitizeNumber(e.target.value));
+                onChange({ delayMax });
+              }}
+            />
           </div>
+
           <span className={styles.hint}>Random trong khoảng này để tránh bị block</span>
         </div>
+
         <div className={styles.configField}>
           <label>Số vòng lặp</label>
-          <input type="number" value={config.maxLoops} min={1} onChange={(e) => onChange({ maxLoops: +e.target.value })} />
+          <input
+            type="number"
+            value={config.maxLoops || 1}
+            min={1}
+            onChange={(e) => onChange({ maxLoops: sanitizeNumber(e.target.value) })}
+          />
         </div>
+
         <div className={styles.configField}>
           <label>Nghỉ giữa vòng lặp (phút)</label>
-          <input type="number" value={config.interval2Loop} min={1} onChange={(e) => onChange({ interval2Loop: +e.target.value })} />
+          <input
+            type="number"
+            value={config.interval2Loop || 1}
+            min={1}
+            onChange={(e) => onChange({ interval2Loop: sanitizeNumber(e.target.value) })}
+          />
         </div>
       </div>
     </div>
   );
 }
 
-/* ══════════════════════════════════════════════════════════════════════════════
-   LogPanel
-══════════════════════════════════════════════════════════════════════════════ */
 const ACTION_BADGE = {
-  addFriend:   <span className="badge badge-blue">🤝 Kết bạn</span>,
+  addFriend: <span className="badge badge-blue">🤝 Kết bạn</span>,
   sendMessage: <span className="badge badge-yellow">💬 Nhắn tin</span>,
-  sendImage:   <span className="badge badge-purple">🖼 Gửi ảnh</span>,
-  system:      <span className="badge badge-green">⚙ Hệ thống</span>,
+  sendImage: <span className="badge badge-purple">🖼 Gửi ảnh</span>,
+  system: <span className="badge badge-green">⚙ Hệ thống</span>,
 };
 
 function LogRow({ log, i }) {
@@ -809,8 +1255,10 @@ function LogRow({ log, i }) {
         <td className={styles.mono} style={{ fontSize: 10 }}>
           {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
         </td>
+
         <td>{log.accountName || "—"}</td>
-        <td>{log.memberName  || "—"}</td>
+        <td>{log.memberName || "—"}</td>
+
         <td>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
             {log.actions.map((a, j) => (
@@ -818,16 +1266,19 @@ function LogRow({ log, i }) {
             ))}
           </div>
         </td>
+
         <td>
           {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
           {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
-          {log.status === "error"   && <span className="badge badge-red">✗ Lỗi</span>}
+          {log.status === "error" && <span className="badge badge-red">✗ Lỗi</span>}
         </td>
+
         <td style={{ fontSize: 11 }}>
           <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {log.actions.map((a, j) => {
-              const lbl   = { addFriend: "🤝 Kết bạn", sendMessage: "💬 Nhắn tin", sendImage: "🖼 Gửi ảnh" }[a.action] || a.action;
+              const lbl = { addFriend: "🤝 Kết bạn", sendMessage: "💬 Nhắn tin", sendImage: "🖼 Gửi ảnh" }[a.action] || a.action;
               const color = a.success ? "var(--green,#22c55e)" : "var(--red,#ef4444)";
+
               return (
                 <span key={j} style={{ color }}>
                   {a.success ? "✓" : "✗"} {lbl}: {a.message}
@@ -845,26 +1296,31 @@ function LogRow({ log, i }) {
       <td className={styles.mono} style={{ fontSize: 10 }}>
         {log.timestamp ? new Date(log.timestamp).toLocaleTimeString("vi-VN") : ""}
       </td>
+
       <td>{log.accountName || "—"}</td>
-      <td>{log.memberName  || "—"}</td>
+      <td>{log.memberName || "—"}</td>
       <td>{ACTION_BADGE[log.action] || null}</td>
+
       <td>
         {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
         {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
-        {log.status === "error"   && <span className="badge badge-red">✗ Lỗi</span>}
+        {log.status === "error" && <span className="badge badge-red">✗ Lỗi</span>}
       </td>
+
       <td style={{ fontSize: 11, color: "var(--text2)" }}>{log.message || log.summary}</td>
     </tr>
   );
 }
 
 function LogPanel({ logs }) {
-  if (!logs.length) return (
-    <div className={styles.emptyState}>
-      <div className={styles.emptyIcon}>📊</div>
-      <div>Chưa có hoạt động nào</div>
-    </div>
-  );
+  if (!logs.length) {
+    return (
+      <div className={styles.emptyState}>
+        <div className={styles.emptyIcon}>📊</div>
+        <div>Chưa có hoạt động nào</div>
+      </div>
+    );
+  }
 
   return (
     <div className={styles.logWrap}>
@@ -879,54 +1335,49 @@ function LogPanel({ logs }) {
             <th>Chi tiết</th>
           </tr>
         </thead>
-        <tbody>
-          {logs.map((log, i) => <LogRow key={i} log={log} i={i} />)}
-        </tbody>
+
+        <tbody>{logs.map((log, i) => <LogRow key={i} log={log} i={i} />)}</tbody>
       </table>
     </div>
   );
 }
 
-/* ══════════════════════════════════════════════════════════════════════════════
-   Toast + ToastContainer
-══════════════════════════════════════════════════════════════════════════════ */
-
 const TOAST_CONFIG = {
   success: {
-    bg:      "#0e1f14",
-    border:  "#1a4026",
-    iconBg:  "#1a4026",
+    bg: "#0e1f14",
+    border: "#1a4026",
+    iconBg: "#1a4026",
     iconClr: "#4ade80",
-    titleClr:"#86efac",
-    bar:     "#22c55e",
-    icon:    "✓",
+    titleClr: "#86efac",
+    bar: "#22c55e",
+    icon: "✓",
   },
   error: {
-    bg:      "#1f0e0e",
-    border:  "#401a1a",
-    iconBg:  "#401a1a",
+    bg: "#1f0e0e",
+    border: "#401a1a",
+    iconBg: "#401a1a",
     iconClr: "#f87171",
-    titleClr:"#fca5a5",
-    bar:     "#ef4444",
-    icon:    "✕",
+    titleClr: "#fca5a5",
+    bar: "#ef4444",
+    icon: "✕",
   },
   warning: {
-    bg:      "#1e180a",
-    border:  "#3d2f0a",
-    iconBg:  "#3d2f0a",
+    bg: "#1e180a",
+    border: "#3d2f0a",
+    iconBg: "#3d2f0a",
     iconClr: "#fbbf24",
-    titleClr:"#fcd34d",
-    bar:     "#f59e0b",
-    icon:    "⚠",
+    titleClr: "#fcd34d",
+    bar: "#f59e0b",
+    icon: "⚠",
   },
   info: {
-    bg:      "#0d1829",
-    border:  "#1a3060",
-    iconBg:  "#1a3060",
+    bg: "#0d1829",
+    border: "#1a3060",
+    iconBg: "#1a3060",
     iconClr: "#60a5fa",
-    titleClr:"#93c5fd",
-    bar:     "#3b82f6",
-    icon:    "i",
+    titleClr: "#93c5fd",
+    bar: "#3b82f6",
+    icon: "i",
   },
 };
 
@@ -939,37 +1390,46 @@ function Toast({ toast, onClose }) {
   }, [onClose, duration]);
 
   const cfg = TOAST_CONFIG[toast.type] || TOAST_CONFIG.info;
-
-  const parts   = (toast.message || "").split("\n");
-  const title   = parts[0];
+  const parts = (toast.message || "").split("\n");
+  const title = parts[0];
   const subtext = parts.slice(1).join(" ").trim();
 
   return (
     <div
       onClick={onClose}
       style={{
-        position:     "relative",
-        display:      "flex",
-        alignItems:   "flex-start",
-        gap:          10,
-        padding:      "9px 13px 11px 11px",
+        position: "relative",
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 10,
+        padding: "9px 13px 11px 11px",
         borderRadius: 9,
-        background:   cfg.bg,
-        border:       `0.5px solid ${cfg.border}`,
-        minWidth:     220,
-        maxWidth:     300,
-        cursor:       "pointer",
-        userSelect:   "none",
-        overflow:     "hidden",
-        animation:    "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
+        background: cfg.bg,
+        border: `0.5px solid ${cfg.border}`,
+        minWidth: 220,
+        maxWidth: 300,
+        cursor: "pointer",
+        userSelect: "none",
+        overflow: "hidden",
+        animation: "toastSlideIn 0.22s cubic-bezier(.16,1,.3,1) both",
       }}
     >
-      <div style={{
-        width: 22, height: 22, borderRadius: "50%",
-        background: cfg.iconBg, color: cfg.iconClr,
-        display: "flex", alignItems: "center", justifyContent: "center",
-        fontSize: 11, fontWeight: 700, flexShrink: 0, marginTop: 1,
-      }}>
+      <div
+        style={{
+          width: 22,
+          height: 22,
+          borderRadius: "50%",
+          background: cfg.iconBg,
+          color: cfg.iconClr,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: 11,
+          fontWeight: 700,
+          flexShrink: 0,
+          marginTop: 1,
+        }}
+      >
         {cfg.icon}
       </div>
 
@@ -977,6 +1437,7 @@ function Toast({ toast, onClose }) {
         <div style={{ fontSize: 12.5, fontWeight: 500, color: cfg.titleClr, lineHeight: 1.35, wordBreak: "break-word" }}>
           {title}
         </div>
+
         {subtext && (
           <div style={{ fontSize: 11.5, color: "rgba(255,255,255,0.38)", marginTop: 2, lineHeight: 1.3, wordBreak: "break-word" }}>
             {subtext}
@@ -986,11 +1447,17 @@ function Toast({ toast, onClose }) {
 
       <div style={{ fontSize: 12, color: "rgba(255,255,255,0.2)", flexShrink: 0, marginTop: 2, lineHeight: 1 }}>✕</div>
 
-      <div style={{
-        position: "absolute", bottom: 0, left: 0, height: 2,
-        background: cfg.bar, borderRadius: "0 0 9px 9px",
-        animation: `toastProgress ${duration}ms linear forwards`,
-      }} />
+      <div
+        style={{
+          position: "absolute",
+          bottom: 0,
+          left: 0,
+          height: 2,
+          background: cfg.bar,
+          borderRadius: "0 0 9px 9px",
+          animation: `toastProgress ${duration}ms linear forwards`,
+        }}
+      />
     </div>
   );
 }
@@ -1010,11 +1477,20 @@ export function ToastContainer() {
           to   { width: 0%;   }
         }
       `}</style>
-      <div style={{
-        position: "fixed", bottom: 72, right: 16, zIndex: 9998,
-        display: "flex", flexDirection: "column", alignItems: "flex-end",
-        gap: 7, pointerEvents: "none",
-      }}>
+
+      <div
+        style={{
+          position: "fixed",
+          bottom: 72,
+          right: 16,
+          zIndex: 9998,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "flex-end",
+          gap: 7,
+          pointerEvents: "none",
+        }}
+      >
         {toasts.map((t) => (
           <div key={t.id} style={{ pointerEvents: "auto" }}>
             <Toast toast={t} onClose={() => removeToast(t.id)} />

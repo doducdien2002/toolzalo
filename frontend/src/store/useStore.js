@@ -362,7 +362,7 @@ export const useStore = create((set, get) => {
     const processed = get()._processedCount;
 
     setTimeout(() => {
-      set({ running: false, _processedCount: 0 });
+      set({ running: false, _startingBatch: false, _processedCount: 0 });
 
       const isIncomplete = totalMembers > 0 && processed < totalMembers;
 
@@ -856,130 +856,328 @@ console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
 
     // ── Run batch ────────────────────────────────────────────────────────────
     running: false,
+_startingBatch: false,
 
-    runBatch: async () => {
-      const {
-        selectedAccountIds, members, selectedMembers,
-        batchConfig, _currentUid,
-        groupLinks, groupLink,
-      } = get();
+   runBatch: async () => {
+  const {
+    selectedAccountIds,
+    members,
+    selectedMembers,
+    batchConfig,
+    _currentUid,
+    groupLinks,
+    groupLink,
+  } = get();
 
-      if (get().running) {
-        get().addToast({ type: "warning", message: "⚠️ Đang chạy rồi, vui lòng chờ!" });
-        return;
-      }
-      if (!selectedAccountIds.length) {
-        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một tài khoản!" });
-        return;
-      }
-      if (!selectedMembers.length) {
-        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một thành viên!" });
-        return;
-      }
-      if (!batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage) {
-        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một hành động!" });
-        return;
-      }
-      if (batchConfig.doSendImage && !batchConfig.imageSources?.length) {
-        get().addToast({ type: "warning", message: "⚠️ Vui lòng upload ảnh trước khi gửi!" });
-        return;
-      }
+  if (get().running || get()._startingBatch) {
+    const result = {
+      success: false,
+      error: "Batch đang chạy hoặc đang khởi động, vui lòng chờ.",
+    };
 
-      let targets = members.filter(m => selectedMembers.includes(m.userId));
-      if (batchConfig.skipLeaders) {
-        targets = targets.filter(
-          m => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
-        );
-      }
-      if (!targets.length) {
-        get().addToast({ type: "warning", message: "⚠️ Không có thành viên nào để xử lý!" });
-        return;
-      }
+    get().addToast({
+      type: "warning",
+      message: `⚠️ ${result.error}`,
+    });
 
-      // get().addToast({ type: "info", message: "⏳ Đang chờ server khởi động & restore tài khoản...", duration: 10000 });
+    return result;
+  }
 
-      let serverReady = false;
-      for (let i = 0; i < 40; i++) {
-        try {
-          const { data } = await axios.get(`${API}/health`, { timeout: 5000 });
-          if (data.ready && data.accounts > 0) { serverReady = true; break; }
-        } catch (err) {
-          console.warn(`[runBatch] Poll ${i + 1}/40 lỗi:`, err.message);
+  if (!selectedAccountIds.length) {
+    const result = {
+      success: false,
+      authError: true,
+      error: "Vui lòng đăng nhập lại hoặc chọn tài khoản gửi.",
+    };
+
+    get().addToast({
+      type: "warning",
+      message: `⚠️ ${result.error}`,
+    });
+
+    return result;
+  }
+
+  if (!selectedMembers.length) {
+    const result = {
+      success: false,
+      error: "Vui lòng chọn ít nhất một thành viên.",
+    };
+
+    get().addToast({
+      type: "warning",
+      message: `⚠️ ${result.error}`,
+    });
+
+    return result;
+  }
+
+  if (!batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage) {
+    const result = {
+      success: false,
+      error: "Vui lòng chọn ít nhất một hành động.",
+    };
+
+    get().addToast({
+      type: "warning",
+      message: `⚠️ ${result.error}`,
+    });
+
+    return result;
+  }
+
+  if (batchConfig.doSendImage && !batchConfig.imageSources?.length) {
+    const result = {
+      success: false,
+      error: "Vui lòng upload ảnh trước khi gửi.",
+    };
+
+    get().addToast({
+      type: "warning",
+      message: `⚠️ ${result.error}`,
+    });
+
+    return result;
+  }
+
+  let targets = members.filter((m) => selectedMembers.includes(m.userId));
+
+  if (batchConfig.skipLeaders) {
+    targets = targets.filter(
+      (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
+    );
+  }
+
+  if (!targets.length) {
+    const result = {
+      success: false,
+      error: "Không có thành viên nào để xử lý.",
+    };
+
+    get().addToast({
+      type: "warning",
+      message: `⚠️ ${result.error}`,
+    });
+
+    return result;
+  }
+
+  set({ _startingBatch: true });
+
+  try {
+    let serverReady = false;
+    let healthData = null;
+
+    for (let i = 0; i < 40; i++) {
+      try {
+        const { data } = await axios.get(`${API}/health`, { timeout: 5000 });
+        healthData = data;
+
+        if (data.ready && data.accounts > 0) {
+          serverReady = true;
+          break;
         }
-        await new Promise(r => setTimeout(r, 2000));
+      } catch (err) {
+        console.warn(`[runBatch] Poll ${i + 1}/40 lỗi:`, err.message);
       }
 
-      if (!serverReady) {
-        get().addToast({
-          type:     "error",
-          message:  "❌ Server chưa sẵn sàng sau 80s — kiểm tra lại tài khoản hoặc thử lại!",
-          duration: 8000,
-        });
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+
+    if (!serverReady) {
+      const result = {
+        success: false,
+        authError: true,
+        error: healthData?.accounts === 0
+          ? "Server chưa có tài khoản khả dụng. Vui lòng đăng nhập lại."
+          : "Server chưa sẵn sàng sau 80s. Vui lòng kiểm tra lại tài khoản.",
+      };
+
+      get().addToast({
+        type: "error",
+        message: `❌ ${result.error}`,
+        duration: 8000,
+      });
+
+      return result;
+    }
+
+    set({
+      running: true,
+      _startingBatch: false,
+      _processedCount: 0,
+    });
+
+    const keepAlive = setInterval(async () => {
+      if (!get().running) {
+        clearInterval(keepAlive);
         return;
       }
-
-      // get().addToast({ type: "success", message: "✅ Server sẵn sàng, đang bắt đầu...", duration: 3000 });
-
-      set({ running: true, _processedCount: 0 });
-      // get().addToast({ type: "info", message: `🚀 Bắt đầu xử lý ${targets.length} thành viên...`, duration: 3000 });
-
-      const keepAlive = setInterval(async () => {
-        if (!get().running) { clearInterval(keepAlive); return; }
-        try { await axios.get(`${API}/health`, { timeout: 5000 }); } catch (_) {}
-      }, 25000);
-      set({ _keepAlive: keepAlive });
-
-      const safetyTimer = setTimeout(() => {
-        if (get().running) {
-          const keepAlive = get()._keepAlive;
-          if (keepAlive) { clearInterval(keepAlive); }
-          set({ running: false, _safetyTimer: null, _keepAlive: null, _processedCount: 0 });
-          get().addToast({ type: "warning", message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng." });
-        }
-      }, 15 * 60 * 1000);
-      set({ _safetyTimer: safetyTimer });
-
-      const primaryGroupLink = groupLinks[0] || groupLink || "";
 
       try {
-        await axios.post(`${API}/messages/batch`, {
-          accountIds: selectedAccountIds,
-          members:    targets,
-          uid:        _currentUid,
-          groupLink:  primaryGroupLink,
-          ...batchConfig,
+        await axios.get(`${API}/health`, { timeout: 5000 });
+      } catch (_) {}
+    }, 25000);
+
+    set({ _keepAlive: keepAlive });
+
+    const safetyTimer = setTimeout(() => {
+      if (get().running) {
+        const currentKeepAlive = get()._keepAlive;
+
+        if (currentKeepAlive) {
+          clearInterval(currentKeepAlive);
+        }
+
+        set({
+          running: false,
+          _startingBatch: false,
+          _safetyTimer: null,
+          _keepAlive: null,
+          _processedCount: 0,
         });
-      } catch (err) {
-        clearTimeout(safetyTimer);
-        clearInterval(get()._keepAlive);
-        set({ running: false, _safetyTimer: null, _keepAlive: null, _processedCount: 0 });
-        get().addToast({ type: "error", message: `❌ Lỗi: ${err.message}` });
-        get().addLog({
-          action:    "system",
-          status:    "error",
-          message:   `Lỗi: ${err.message}`,
-          timestamp: new Date().toISOString(),
+
+        get().addToast({
+          type: "warning",
+          message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng.",
         });
       }
-    },
+    }, 15 * 60 * 1000);
 
-    stopBatch: () => {
-      const timer     = get()._safetyTimer;
-      const keepAlive = get()._keepAlive;
-      if (timer)      { clearTimeout(timer);     set({ _safetyTimer: null }); }
-      if (keepAlive)  { clearInterval(keepAlive); set({ _keepAlive: null });  }
+    set({ _safetyTimer: safetyTimer });
 
-      socket.emit("batch:stop");
-      set({ running: false, _processedCount: 0 });
-      get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
+    const primaryGroupLink = groupLinks[0] || groupLink || "";
+
+    const delayMin = Math.max(1, Number(batchConfig.delayMin) || 1);
+    const delayMax = Math.max(delayMin, Number(batchConfig.delayMax) || delayMin);
+    const interval2Loop = Math.max(1, Number(batchConfig.interval2Loop) || 1);
+    const maxLoops = Math.max(1, Number(batchConfig.maxLoops) || 1);
+
+    const { data } = await axios.post(`${API}/messages/batch`, {
+      accountIds: selectedAccountIds,
+      members: targets,
+      uid: _currentUid,
+      groupLink: primaryGroupLink,
+      ...batchConfig,
+      delayMin,
+      delayMax,
+      interval2Loop,
+      maxLoops,
+    });
+
+    if (data?.success === false) {
+      clearTimeout(safetyTimer);
+      clearInterval(keepAlive);
+
+      set({
+        running: false,
+        _startingBatch: false,
+        _safetyTimer: null,
+        _keepAlive: null,
+        _processedCount: 0,
+      });
+
+      get().addToast({
+        type: data.authError ? "error" : "warning",
+        message: `❌ ${data.error || "Không thể chạy batch."}`,
+        duration: 8000,
+      });
+
       get().addLog({
-        action:    "system",
-        status:    "error",
-        message:   "🛑 Người dùng đã dừng.",
+        action: "system",
+        status: "error",
+        message: data.error || "Không thể chạy batch.",
         timestamp: new Date().toISOString(),
       });
-    },
 
+      return data;
+    }
+
+    return data || { success: true };
+  } catch (err) {
+    const timer = get()._safetyTimer;
+    const keepAlive = get()._keepAlive;
+
+    if (timer) clearTimeout(timer);
+    if (keepAlive) clearInterval(keepAlive);
+
+    const message =
+      err?.response?.data?.error ||
+      err?.response?.data?.message ||
+      err.message ||
+      "Không thể chạy batch.";
+
+    const authError = AUTH_KEYWORDS.some((k) =>
+      String(message).toLowerCase().includes(k)
+    );
+
+    set({
+      running: false,
+      _startingBatch: false,
+      _safetyTimer: null,
+      _keepAlive: null,
+      _processedCount: 0,
+    });
+
+    get().addToast({
+      type: "error",
+      message: `❌ ${message}`,
+      duration: 8000,
+    });
+
+    get().addLog({
+      action: "system",
+      status: "error",
+      message: `Lỗi: ${message}`,
+      timestamp: new Date().toISOString(),
+    });
+
+    return {
+      success: false,
+      authError,
+      error: message,
+    };
+  } finally {
+    if (!get().running) {
+      set({ _startingBatch: false });
+    }
+  }
+},
+
+   stopBatch: () => {
+  const timer = get()._safetyTimer;
+  const keepAlive = get()._keepAlive;
+
+  if (timer) {
+    clearTimeout(timer);
+  }
+
+  if (keepAlive) {
+    clearInterval(keepAlive);
+  }
+
+  set({
+    running: false,
+    _startingBatch: false,
+    _safetyTimer: null,
+    _keepAlive: null,
+    _processedCount: 0,
+  });
+
+  socket.emit("batch:stop");
+
+  get().addToast({
+    type: "warning",
+    message: "🛑 Đã dừng tiến trình!",
+  });
+
+  get().addLog({
+    action: "system",
+    status: "error",
+    message: "🛑 Người dùng đã dừng.",
+    timestamp: new Date().toISOString(),
+  });
+},
     // ── Socket emit helpers ──────────────────────────────────────────────────
     emitSendByPhone: (payload) => {
       const { _currentUid, groupLinks, groupLink } = get();
