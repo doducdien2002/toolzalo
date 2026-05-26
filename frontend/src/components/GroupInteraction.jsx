@@ -1396,7 +1396,7 @@ function Toast({ toast, onClose }) {
   }, duration);
 
   return () => clearTimeout(t);
-}, [toast.id, duration]);
+}, [toast.id, duration,onClose]);
 
   const cfg = TOAST_CONFIG[toast.type] || TOAST_CONFIG.info;
   const parts = (toast.message || "").split("\n");
@@ -1405,7 +1405,7 @@ function Toast({ toast, onClose }) {
 
   return (
     <div
-      onClick={onClose}
+      
       style={{
         position: "relative",
         display: "flex",
