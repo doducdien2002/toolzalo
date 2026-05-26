@@ -84,24 +84,27 @@ app.get("/api/users/:uid/batch-config", (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
 const conversationCache = new Map();
 
 function conversationCacheKey(accountIds, type, limit) {
   return `${accountIds}|${type}|${limit}`;
 }
+
 app.get("/api/chat/conversations", async (req, res) => {
   try {
     const { accountIds = "", type = "user", limit = 50 } = req.query;
     const cacheKey = conversationCacheKey(accountIds, type, limit);
-const cached = conversationCache.get(cacheKey);
+    const cached = conversationCache.get(cacheKey);
 
-if (cached && Date.now() - cached.createdAt < 60000) {
-  return res.json({
-    success: true,
-    conversations: cached.conversations,
-    cached: true,
-  });
-}
+    if (cached && Date.now() - cached.createdAt < 60000) {
+      return res.json({
+        success: true,
+        conversations: cached.conversations,
+        cached: true,
+      });
+    }
+
     const ids = String(accountIds).split(",").map(s => s.trim()).filter(Boolean);
     const conversations = [];
 
@@ -153,11 +156,11 @@ if (cached && Date.now() - cached.createdAt < 60000) {
     }
 
     conversationCache.set(cacheKey, {
-  createdAt: Date.now(),
-  conversations,
-});
+      createdAt: Date.now(),
+      conversations,
+    });
 
-res.json({ success: true, conversations, cached: false });
+    res.json({ success: true, conversations, cached: false });
   } catch (err) {
     console.error("[chat/conversations]", err);
     res.status(500).json({ success: false, error: err.message });
@@ -166,7 +169,6 @@ res.json({ success: true, conversations, cached: false });
 
 app.get("/api/chat/messages", (req, res) => {
   const { accountId, threadId, limit = 100 } = req.query;
-
   res.json({
     success: true,
     messages: getChatMessages(accountId, threadId, limit),
@@ -221,9 +223,14 @@ app.post("/api/chat/send", async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+function makeBatchId() {
+  return `batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
 
 function parseGender(g) {
   if (g === 0 || g === "0") return "Nam";
@@ -271,6 +278,7 @@ function mapUser(u, accId, accName) {
     ownerAccountId: accId,
   };
 }
+
 const chatStore = new Map();
 
 function chatKey(accountId, threadId) {
@@ -292,10 +300,10 @@ function saveChatMessage(accountId, raw) {
         : typeof raw.content === "string"
           ? raw.content
           : "",
-    senderId: raw.uidFrom || raw.senderId || "",
-    senderName: raw.dName || raw.senderName || "",
-    isMe: !!raw.isSelf || !!raw.isMe,
-    timestamp: raw.ts || raw.timestamp || Date.now(),
+    senderId:   raw.uidFrom || raw.senderId || "",
+    senderName: raw.dName   || raw.senderName || "",
+    isMe:       !!raw.isSelf || !!raw.isMe,
+    timestamp:  raw.ts || raw.timestamp || Date.now(),
   };
 
   const list = chatStore.get(chatKey(accountId, threadId)) || [];
@@ -308,6 +316,7 @@ function getChatMessages(accountId, threadId, limit = 100) {
   const list = chatStore.get(chatKey(accountId, threadId)) || [];
   return list.slice(-Number(limit));
 }
+
 function classifyError(err, accountId, accName) {
   const msg = err?.message || String(err) || "";
   const low = msg.toLowerCase();
@@ -394,6 +403,7 @@ const checkIsFriend = async (api, userId) => {
 };
 
 const runSendLoop = async (socket, {
+  batchId,
   label,
   accountIds,
   targets,
@@ -413,7 +423,7 @@ const runSendLoop = async (socket, {
   let done = 0, successCount = 0, failCount = 0;
   socket._stopMsg = false;
 
-  console.log(`[${label}] ▶ START ${total} targets`);
+  console.log(`[${label}] ▶ START batchId=${batchId} total=${total}`);
 
   for (const target of targets) {
     if (socket._stopMsg) {
@@ -432,6 +442,7 @@ const runSendLoop = async (socket, {
       failCount++;
       console.error(`[${label}] ❌ Không có api accId=${accId}`);
       socket.emit("msg:progress", {
+        batchId,
         done: ++done, total,
         phone: displayName,
         success: false,
@@ -489,36 +500,37 @@ const runSendLoop = async (socket, {
         }
       }
 
-if (doSendMessage && messageText) {
-  const text = messageText.replace("{name}", displayName);
-  try {
-    const result = await api.sendMessage({ msg: text }, finalUid, ThreadType.User);
+      if (doSendMessage && messageText) {
+        const text = messageText.replace("{name}", displayName);
+        try {
+          const result = await api.sendMessage({ msg: text }, finalUid, ThreadType.User);
 
-    const saved = saveChatMessage(accId, {
-      msgId: result?.message?.msgId,
-      threadId: finalUid,
-      type: ThreadType.User,
-      content: text,
-      senderId: accId,
-      senderName: accName,
-      isMe: true,
-      timestamp: Date.now(),
-    });
+          const saved = saveChatMessage(accId, {
+            msgId: result?.message?.msgId,
+            threadId: finalUid,
+            type: ThreadType.User,
+            content: text,
+            senderId: accId,
+            senderName: accName,
+            isMe: true,
+            timestamp: Date.now(),
+          });
 
-    io.emit("chat:message", {
-      accountId: accId,
-      threadId: finalUid,
-       message: {
-    ...saved,
-    receiverName: displayName,
-    memberName: displayName,
-  },
-    });
-  } catch (err) {
-    const errInfo = classifyError(err, accId, accName);
-    throw Object.assign(new Error(errInfo.message), { classified: errInfo });
-  }
-}
+          io.emit("chat:message", {
+            accountId: accId,
+            threadId: finalUid,
+            message: {
+              ...saved,
+              receiverName: displayName,
+              memberName: displayName,
+            },
+          });
+        } catch (err) {
+          const errInfo = classifyError(err, accId, accName);
+          throw Object.assign(new Error(errInfo.message), { classified: errInfo });
+        }
+      }
+
       if (doSendImage && imageSources?.length) {
         const result = await zaloManager.sendImages(accId, finalUid, displayName, imageSources);
         if (!result.success && !result.skipped) {
@@ -531,6 +543,7 @@ if (doSendMessage && messageText) {
 
       successCount++;
       socket.emit("msg:progress", {
+        batchId,
         done: ++done, total,
         phone: displayName,
         success: true,
@@ -543,6 +556,7 @@ if (doSendMessage && messageText) {
       const classified = err.classified || classifyError(err, accId, accName);
       console.error(`[${label}] ❌ ${displayName}: ${classified.message}`);
       socket.emit("msg:progress", {
+        batchId,
         done: ++done, total,
         phone: displayName,
         success: false,
@@ -562,6 +576,7 @@ if (doSendMessage && messageText) {
 
       if (classified.type === "ratelimit") {
         socket.emit("msg:error", {
+          batchId,
           message: classified.message,
           errorType: "ratelimit",
           accountId: accId,
@@ -578,8 +593,8 @@ if (doSendMessage && messageText) {
     }
   }
 
-  console.log(`[${label}] 🏁 success=${successCount} fail=${failCount} total=${total}`);
-  socket.emit("msg:done", { total, successCount, failCount });
+  console.log(`[${label}] 🏁 batchId=${batchId} success=${successCount} fail=${failCount} total=${total}`);
+  socket.emit("msg:done", { batchId, total, successCount, failCount });
 };
 
 // ── Socket.io ──────────────────────────────────────────────────────────────────
@@ -939,12 +954,17 @@ io.on("connection", (socket) => {
   socket.on("msg:send-by-phone", async (payload) => {
     const { accountIds, phones, doAddFriend, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
+
     if (!phones?.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     if (!accountIds?.length)
       return socket.emit("msg:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
 
+    const batchId = makeBatchId();
+    socket.emit("msg:started", { batchId });
+
     await runSendLoop(socket, {
+      batchId,
       label: "send-by-phone", accountIds, targets: phones,
       doAddFriend: !!doAddFriend, doSendMessage: !!doSendMessage, doSendImage: !!doSendImage,
       friendMsg, messageText, imageSources, delayMin, delayMax,
@@ -957,12 +977,17 @@ io.on("connection", (socket) => {
     const { accountIds, members, friendIds, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
     const targets = members?.length ? members : (friendIds || []);
+
     if (!targets.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     if (!accountIds?.length)
       return socket.emit("msg:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
 
+    const batchId = makeBatchId();
+    socket.emit("msg:started", { batchId });
+
     await runSendLoop(socket, {
+      batchId,
       label: "send-by-friends", accountIds, targets,
       doAddFriend: false, doSendMessage: !!doSendMessage, doSendImage: !!doSendImage,
       friendMsg, messageText, imageSources, delayMin, delayMax,
@@ -975,12 +1000,17 @@ io.on("connection", (socket) => {
     const { accountIds, members, memberIds, doAddFriend, doSendMessage, doSendImage,
             friendMsg, messageText, imageSources, delayMin, delayMax } = payload;
     const targets = members?.length ? members : (memberIds || []);
+
     if (!targets.length)
       return socket.emit("msg:done", { total: 0, successCount: 0, failCount: 0 });
     if (!accountIds?.length)
       return socket.emit("msg:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
 
+    const batchId = makeBatchId();
+    socket.emit("msg:started", { batchId });
+
     await runSendLoop(socket, {
+      batchId,
       label: "send-by-group", accountIds, targets,
       doAddFriend: !!doAddFriend, doSendMessage: !!doSendMessage, doSendImage: !!doSendImage,
       friendMsg, messageText, imageSources, delayMin, delayMax,
@@ -989,16 +1019,11 @@ io.on("connection", (socket) => {
   });
 
   // ── invite:send — Mời bạn bè vào nhóm ────────────────────────────────────────
-  // API zca-js: api.inviteUserToGroups(userId, groupId | groupId[])
-  // Return: { grid_message_map: { [groupId]: { error_code, error_message, data } } }
-  // error_code === 0 → thành công
-  // Lưu ý: tài khoản mời phải là admin/phó nhóm của nhóm đó
-  // ─────────────────────────────────────────────────────────────────────────────
   socket.on("invite:send", async (payload) => {
     const {
       accountIds = [],
-      friends    = [],   // [{ userId, name }]
-      groupIds   = [],   // string[]
+      friends    = [],
+      groupIds   = [],
       delayMin   = 3,
       delayMax   = 8,
     } = payload;
@@ -1010,13 +1035,16 @@ io.on("connection", (socket) => {
     if (!accountIds.length)
       return socket.emit("invite:error", { message: "Chưa chọn tài khoản.", errorType: "validation" });
 
+    const batchId   = makeBatchId();
+    socket.emit("invite:started", { batchId });
+
     const total     = friends.length;
     const delay_min = delayMin ?? 3;
     const delay_max = delayMax ?? 8;
     let done = 0, successCount = 0, failCount = 0;
     socket._stopInvite = false;
 
-    console.log(`[invite:send] ▶ START ${total} friends → ${groupIds.length} groups`);
+    console.log(`[invite:send] ▶ START batchId=${batchId} total=${total} → ${groupIds.length} groups`);
 
     for (const friend of friends) {
       if (socket._stopInvite) {
@@ -1034,6 +1062,7 @@ io.on("connection", (socket) => {
       if (!api) {
         failCount++;
         socket.emit("invite:progress", {
+          batchId,
           done: ++done, total,
           userId, name: userName,
           success: false,
@@ -1046,11 +1075,9 @@ io.on("connection", (socket) => {
       }
 
       try {
-        // Mời user vào tất cả groupIds trong 1 lần gọi (zca-js hỗ trợ truyền mảng)
         const result  = await api.inviteUserToGroups(userId, groupIds);
         const gridMap = result?.grid_message_map || {};
 
-        // Phân tích kết quả từng nhóm
         const groupResults = groupIds.map(gid => {
           const v = gridMap[gid] || {};
           return {
@@ -1073,6 +1100,7 @@ io.on("connection", (socket) => {
         );
 
         socket.emit("invite:progress", {
+          batchId,
           done: ++done, total,
           userId, name: userName,
           success: allSuccess,
@@ -1087,6 +1115,7 @@ io.on("connection", (socket) => {
         console.error(`[invite:send] ❌ ${userName}: ${errInfo.message}`);
 
         socket.emit("invite:progress", {
+          batchId,
           done: ++done, total,
           userId, name: userName,
           success: false, partial: false,
@@ -1103,6 +1132,7 @@ io.on("connection", (socket) => {
 
         if (errInfo.type === "ratelimit") {
           socket.emit("invite:error", {
+            batchId,
             message: errInfo.message, errorType: "ratelimit",
             accountId: accId, accountName: accName,
           });
@@ -1117,8 +1147,8 @@ io.on("connection", (socket) => {
       }
     }
 
-    console.log(`[invite:send] 🏁 success=${successCount} fail=${failCount} total=${total}`);
-    socket.emit("invite:done", { total, successCount, failCount });
+    console.log(`[invite:send] 🏁 batchId=${batchId} success=${successCount} fail=${failCount} total=${total}`);
+    socket.emit("invite:done", { batchId, total, successCount, failCount });
   });
 
   // ── invite:stop ───────────────────────────────────────────────────────────────

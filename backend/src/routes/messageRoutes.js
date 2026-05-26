@@ -63,7 +63,7 @@ messageRoutes.post("/send", async (req, res) => {
 });
 
 // ─── BATCH ACTION ─────────────────────────────────────────────────────────────
- messageRoutes.post("/batch", async (req, res) => {
+messageRoutes.post("/batch", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
 
   const {
@@ -110,13 +110,6 @@ messageRoutes.post("/send", async (req, res) => {
     });
   }
 
-  if (zaloManager._batchRunning) {
-    return res.status(409).json({
-      success: false,
-      error: "Batch đang chạy, vui lòng chờ hoàn tất hoặc bấm Dừng trước.",
-    });
-  }
-
   const validAccountIds = accountIds.filter((id) => {
     const acc = zaloManager.accounts.get(id);
     return acc?.api && acc?.status === "Live";
@@ -130,13 +123,17 @@ messageRoutes.post("/send", async (req, res) => {
     });
   }
 
+  const batchId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+
   res.json({
     success: true,
     message: "Batch đã bắt đầu",
+    batchId,
   });
 
   zaloManager.runBatchAction({
-   accountIds: validAccountIds,
+    batchId,
+    accountIds: validAccountIds,
     members,
     doAddFriend: !!doAddFriend,
     doSendMessage: !!doSendMessage,
@@ -151,4 +148,13 @@ messageRoutes.post("/send", async (req, res) => {
   }).catch((err) => {
     console.error("[messages/batch async]", err);
   });
+});
+
+// ─── STOP BATCH ───────────────────────────────────────────────────────────────
+messageRoutes.post("/batch/stop", (req, res) => {
+  const zaloManager = req.app.get("zaloManager");
+  const { batchId } = req.body;
+
+  const result = zaloManager.stopBatch(batchId);
+  res.json(result);
 });

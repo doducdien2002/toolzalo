@@ -83,35 +83,41 @@ function useCountdown(running, delayMin, delayMax) {
   const timerRef = useRef(null);
 
   useEffect(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+
     if (!running) {
       setCountdown(0);
-      clearInterval(timerRef.current);
       return;
     }
 
-    const start = () => {
+    const getNextSeconds = () => {
       const min = Math.max(1, Number(delayMin) || 1);
       const max = Math.max(min, Number(delayMax) || min);
-      const s = Math.round(min + Math.random() * (max - min));
-
-      setCountdown(s);
-      clearInterval(timerRef.current);
-
-      timerRef.current = setInterval(() => {
-        setCountdown((c) => {
-          if (c <= 1) {
-            start();
-            return 0;
-          }
-
-          return c - 1;
-        });
-      }, 1000);
+      return Math.round(min + Math.random() * (max - min));
     };
 
-    start();
+    let current = getNextSeconds();
+    setCountdown(current);
 
-    return () => clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => {
+      current -= 1;
+
+      if (current <= 0) {
+        current = getNextSeconds();
+      }
+
+      setCountdown(current);
+    }, 1000);
+
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [running, delayMin, delayMax]);
 
   return countdown;
@@ -1384,10 +1390,13 @@ const TOAST_CONFIG = {
 function Toast({ toast, onClose }) {
   const duration = toast.duration || 4000;
 
-  useEffect(() => {
-    const t = setTimeout(onClose, duration);
-    return () => clearTimeout(t);
-  }, [onClose, duration]);
+ useEffect(() => {
+  const t = setTimeout(() => {
+    onClose();
+  }, duration);
+
+  return () => clearTimeout(t);
+}, [toast.id, duration]);
 
   const cfg = TOAST_CONFIG[toast.type] || TOAST_CONFIG.info;
   const parts = (toast.message || "").split("\n");

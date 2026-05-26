@@ -352,7 +352,9 @@ export const useStore = create((set, get) => {
     });
   });
 
-  socket.on("batch:done", ({ totalMembers }) => {
+socket.on("batch:done", ({ batchId, totalMembers }) => {
+  const currentBatchId = get()._currentBatchId;
+  if (batchId && currentBatchId && batchId !== currentBatchId) return;
     const keepAlive = get()._keepAlive;
     if (keepAlive) { clearInterval(keepAlive); set({ _keepAlive: null }); }
 
@@ -362,7 +364,12 @@ export const useStore = create((set, get) => {
     const processed = get()._processedCount;
 
     setTimeout(() => {
-      set({ running: false, _startingBatch: false, _processedCount: 0 });
+      set({
+  running: false,
+  _startingBatch: false,
+  _currentBatchId: null,
+  _processedCount: 0,
+});
 
       const isIncomplete = totalMembers > 0 && processed < totalMembers;
 
@@ -466,9 +473,14 @@ export const useStore = create((set, get) => {
       }
     },
 
-    setCurrentUid: async (uid) => {
-      set({ _currentUid: uid });
-      if (!uid) return;
+  setCurrentUid: async (uid) => {
+  if (!uid) return;
+
+  if (get()._currentUid === uid) {
+    return;
+  }
+
+  set({ _currentUid: uid });
 
       const savedLinks = loadGroupLinks();
       const linksToUse = savedLinks.length ? savedLinks : get().groupLinks;
@@ -679,37 +691,7 @@ export const useStore = create((set, get) => {
           userId:   String(m.userId).trim(),
           globalId: String(m.globalId || m.userId).trim(),
         }));
-const ytXo = reindexed.find(m => m.name?.includes("Ýt") || m.name?.includes("Na Ma"));
-console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
-        const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } = await loadSentForLinks(allLinks);
-
-        console.log("[fetchMembers] allLinks:", allLinks);
-        console.log("[fetchMembers] firestoreIds (globalIds):", [...firestoreIds].slice(0, 5));
-        console.log("[fetchMembers] sample member:", reindexed.slice(0, 3).map(m => `userId=${m.userId} globalId=${m.globalId}`));
-
-        let matchCount = 0;
-        reindexed.forEach(m => {
-          const hitByGlobal = firestoreIds.has(String(m.globalId).trim());
-          const hitByUser   = firestoreIds.has(String(m.userId).trim());
-          if (hitByGlobal || hitByUser) {
-            matchCount++;
-            console.log(`  MATCH: ${m.name} globalId=${m.globalId} userId=${m.userId} (byGlobal=${hitByGlobal} byUser=${hitByUser})`);
-          }
-        });
-        console.log(`[fetchMembers] match ${matchCount}/${firestoreIds.size} sentIds với ${reindexed.length} members`);
-
-        // ✅ FIX: debug log khi không match được
-        if (matchCount < firestoreIds.size && firestoreIds.size > 0) {
-          const memberGlobalIds = new Set(reindexed.map(m => String(m.globalId).trim()));
-          const memberUserIds   = new Set(reindexed.map(m => String(m.userId).trim()));
-          const unmatchedIds    = [...firestoreIds].filter(id =>
-            !memberGlobalIds.has(id) && !memberUserIds.has(id)
-          );
-          console.warn("[fetchMembers] Unmatched Firestore ids (sample):", unmatchedIds.slice(0, 5));
-          console.warn("[fetchMembers] Sample member globalIds:", [...memberGlobalIds].slice(0, 5));
-          console.warn("[fetchMembers] Sample member userIds:", [...memberUserIds].slice(0, 5));
-        }
-
+const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } = await loadSentForLinks(allLinks);
         saveMembersCache(reindexed);
 
         set(s => ({
@@ -855,8 +837,9 @@ console.log("Ýt Xơ Na Ma Pát:", ytXo?.userId, ytXo?.globalId);
     },
 
     // ── Run batch ────────────────────────────────────────────────────────────
-    running: false,
+running: false,
 _startingBatch: false,
+_currentBatchId: null,
 
    runBatch: async () => {
   const {
@@ -998,53 +981,15 @@ _startingBatch: false,
         message: `❌ ${result.error}`,
         duration: 8000,
       });
-
+set({
+  running: false,
+  _startingBatch: false,
+  _currentBatchId: null,
+});
       return result;
     }
 
-    set({
-      running: true,
-      _startingBatch: false,
-      _processedCount: 0,
-    });
-
-    const keepAlive = setInterval(async () => {
-      if (!get().running) {
-        clearInterval(keepAlive);
-        return;
-      }
-
-      try {
-        await axios.get(`${API}/health`, { timeout: 5000 });
-      } catch (_) {}
-    }, 25000);
-
-    set({ _keepAlive: keepAlive });
-
-    const safetyTimer = setTimeout(() => {
-      if (get().running) {
-        const currentKeepAlive = get()._keepAlive;
-
-        if (currentKeepAlive) {
-          clearInterval(currentKeepAlive);
-        }
-
-        set({
-          running: false,
-          _startingBatch: false,
-          _safetyTimer: null,
-          _keepAlive: null,
-          _processedCount: 0,
-        });
-
-        get().addToast({
-          type: "warning",
-          message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng.",
-        });
-      }
-    }, 15 * 60 * 1000);
-
-    set({ _safetyTimer: safetyTimer });
+   
 
     const primaryGroupLink = groupLinks[0] || groupLink || "";
 
@@ -1053,7 +998,7 @@ _startingBatch: false,
     const interval2Loop = Math.max(1, Number(batchConfig.interval2Loop) || 1);
     const maxLoops = Math.max(1, Number(batchConfig.maxLoops) || 1);
 
-    const { data } = await axios.post(`${API}/messages/batch`, {
+        const { data } = await axios.post(`${API}/messages/batch`, {
       accountIds: selectedAccountIds,
       members: targets,
       uid: _currentUid,
@@ -1066,12 +1011,10 @@ _startingBatch: false,
     });
 
     if (data?.success === false) {
-      clearTimeout(safetyTimer);
-      clearInterval(keepAlive);
-
       set({
         running: false,
         _startingBatch: false,
+        _currentBatchId: null,
         _safetyTimer: null,
         _keepAlive: null,
         _processedCount: 0,
@@ -1093,6 +1036,58 @@ _startingBatch: false,
       return data;
     }
 
+    const batchId = data?.batchId;
+
+    if (!batchId) {
+      throw new Error("Server không trả batchId.");
+    }
+
+    set({
+      running: true,
+      _startingBatch: false,
+      _currentBatchId: batchId,
+      _processedCount: 0,
+    });
+
+    const keepAlive = setInterval(async () => {
+      if (!get().running || get()._currentBatchId !== batchId) {
+        clearInterval(keepAlive);
+        return;
+      }
+
+      try {
+        await axios.get(`${API}/health`, { timeout: 5000 });
+      } catch (_) {}
+    }, 25000);
+
+    set({ _keepAlive: keepAlive });
+
+    const safetyTimer = setTimeout(() => {
+      if (get().running && get()._currentBatchId === batchId) {
+        const currentKeepAlive = get()._keepAlive;
+
+        if (currentKeepAlive) {
+          clearInterval(currentKeepAlive);
+        }
+
+        set({
+          running: false,
+          _startingBatch: false,
+          _currentBatchId: null,
+          _safetyTimer: null,
+          _keepAlive: null,
+          _processedCount: 0,
+        });
+
+        get().addToast({
+          type: "warning",
+          message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng.",
+        });
+      }
+    }, 15 * 60 * 1000);
+
+    set({ _safetyTimer: safetyTimer });
+
     return data || { success: true };
   } catch (err) {
     const timer = get()._safetyTimer;
@@ -1111,13 +1106,14 @@ _startingBatch: false,
       String(message).toLowerCase().includes(k)
     );
 
-    set({
-      running: false,
-      _startingBatch: false,
-      _safetyTimer: null,
-      _keepAlive: null,
-      _processedCount: 0,
-    });
+  set({
+  running: false,
+  _startingBatch: false,
+  _currentBatchId: null,
+  _safetyTimer: null,
+  _keepAlive: null,
+  _processedCount: 0,
+});
 
     get().addToast({
       type: "error",
@@ -1144,27 +1140,30 @@ _startingBatch: false,
   }
 },
 
-   stopBatch: () => {
+ stopBatch: async () => {
   const timer = get()._safetyTimer;
   const keepAlive = get()._keepAlive;
+  const batchId = get()._currentBatchId;
 
-  if (timer) {
-    clearTimeout(timer);
-  }
+  if (timer) clearTimeout(timer);
+  if (keepAlive) clearInterval(keepAlive);
 
-  if (keepAlive) {
-    clearInterval(keepAlive);
+  try {
+    if (batchId) {
+      await axios.post(`${API}/messages/batch/stop`, { batchId });
+    }
+  } catch (err) {
+    console.warn("[stopBatch] backend stop lỗi:", err.message);
   }
 
   set({
     running: false,
     _startingBatch: false,
+    _currentBatchId: null,
     _safetyTimer: null,
     _keepAlive: null,
     _processedCount: 0,
   });
-
-  socket.emit("batch:stop");
 
   get().addToast({
     type: "warning",
