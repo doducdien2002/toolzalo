@@ -53,7 +53,6 @@ async function loadSentFromFirestore(groupLink) {
     if (snap.exists()) {
       const data = snap.data();
 
-      // ✅ FIX: strip "z_" prefix và normalize tất cả ids
       const ids = new Set(
         (data.userIds || []).map(id => {
           const s = String(id).trim();
@@ -109,7 +108,6 @@ function subscribeGroupSentLog(links, onUpdate) {
       if (!snap.exists()) return;
       const data = snap.data();
 
-      // ✅ FIX: strip "z_" và normalize
       const ids = new Set(
         (data.userIds || []).map(id => {
           const s = String(id).trim();
@@ -135,7 +133,6 @@ function subscribeGroupSentLog(links, onUpdate) {
 }
 
 // ── Ghi sentLog lên groupSentLog (CHUNG) ────────────────────────────────────
-// ✅ FIX: nhận thêm tham số userId để lưu cả 2 ids (globalId + userId)
 async function saveSentToFirestore(groupLink, globalId, userId, phone, detail, sentByUid) {
   if (!groupLink || !globalId) {
     console.warn("[saveSent] SKIP - thiếu groupLink hoặc globalId:", { groupLink, globalId });
@@ -150,7 +147,6 @@ async function saveSentToFirestore(groupLink, globalId, userId, phone, detail, s
 
     const existing     = snap.exists() ? snap.data() : { userIds: [], phones: [], users: {} };
 
-    // ✅ FIX: lưu cả z_globalId VÀ z_userId để FE match được dù quét trả về id nào
     const existingIds = (existing.userIds || []).map(String);
     const idsToAdd    = [...new Set([
       ...existingIds,
@@ -180,7 +176,6 @@ async function saveSentToFirestore(groupLink, globalId, userId, phone, detail, s
     const users = {
       ...migratedUsers,
       [toUserKey(globalStr)]: userDetail,
-      // ✅ FIX: lưu thêm key userId nếu khác globalId
       ...(userStr !== globalStr ? { [toUserKey(userStr)]: { ...userDetail, userId: userStr } } : {}),
     };
 
@@ -237,7 +232,6 @@ function handleActionResult(result, store) {
     const successBadges = badges.filter(b => b.success);
     const detail        = { badges: successBadges, accountName, phone: memberPhone || "" };
 
-    // ✅ FIX: add cả globalId lẫn userId vào sentUserIds
     store.addSentUserIds([globalId]);
     if (globalId !== userId) store.addSentUserIds([userId]);
     if (memberPhone) store.addSentPhones([memberPhone]);
@@ -247,7 +241,6 @@ function handleActionResult(result, store) {
 
     const link = store.groupLinks?.[0] || store.groupLink || "";
     if (link) {
-      // ✅ FIX: truyền thêm userId vào saveSentToFirestore
       saveSentToFirestore(link, globalId, userId, memberPhone || "", detail, store._currentUid);
     } else {
       console.warn("[handleActionResult] ⚠️ Không có groupLink, bỏ qua saveSent!");
@@ -301,18 +294,15 @@ function clearMembersCache() {
 
 export const useStore = create((set, get) => {
 
-  socket.on("account:added",   () => get().fetchAccounts());
-  socket.on("account:removed", () => get().fetchAccounts());
+  // ✅ FIX: dùng .off().on() để tránh listener bị đăng ký nhiều lần
+  socket.off("account:added").on("account:added",   () => get().fetchAccounts());
+  socket.off("account:removed").on("account:removed", () => get().fetchAccounts());
 
-  socket.on("account:upgraded", ({ accountId, info }) => {
+  socket.off("account:upgraded").on("account:upgraded", ({ accountId, info }) => {
     get().updateAccount(accountId, { ...info, status: "Live" });
   });
 
-  // socket.on("connect",       () => get().addToast({ type: "success", message: " Đã kết nối server" }));
-  // socket.on("disconnect",    () => get().addToast({ type: "error",   message: " Mất kết nối server",       duration: 6000 }));
-  // socket.on("connect_error", () => get().addToast({ type: "error",   message: " Không thể kết nối server", duration: 6000 }));
-
-  socket.on("action:result", (result) => {
+  socket.off("action:result").on("action:result", (result) => {
     const store = get();
     if (result.actions && Array.isArray(result.actions)) {
       handleActionResult(result, store);
@@ -330,7 +320,7 @@ export const useStore = create((set, get) => {
     store.addLog(result);
   });
 
-  socket.on("scheduler:done", (data) => {
+  socket.off("scheduler:done").on("scheduler:done", (data) => {
     if (data.sentUserIds?.length) {
       set(s => ({
         sentUserIds: new Set([...s.sentUserIds, ...data.sentUserIds.map(String)]),
@@ -344,7 +334,7 @@ export const useStore = create((set, get) => {
     });
   });
 
-  socket.on("scheduler:error", (data) => {
+  socket.off("scheduler:error").on("scheduler:error", (data) => {
     get().addToast({
       type:    "error",
       message: `❌ Lịch "${data.name}" lỗi: ${data.error}`,
@@ -352,9 +342,10 @@ export const useStore = create((set, get) => {
     });
   });
 
-socket.on("batch:done", ({ batchId, totalMembers }) => {
-  const currentBatchId = get()._currentBatchId;
-  if (batchId && currentBatchId && batchId !== currentBatchId) return;
+  socket.off("batch:done").on("batch:done", ({ batchId, totalMembers }) => {
+    const currentBatchId = get()._currentBatchId;
+    if (batchId && currentBatchId && batchId !== currentBatchId) return;
+
     const keepAlive = get()._keepAlive;
     if (keepAlive) { clearInterval(keepAlive); set({ _keepAlive: null }); }
 
@@ -365,11 +356,11 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
 
     setTimeout(() => {
       set({
-  running: false,
-  _startingBatch: false,
-  _currentBatchId: null,
-  _processedCount: 0,
-});
+        running: false,
+        _startingBatch: false,
+        _currentBatchId: null,
+        _processedCount: 0,
+      });
 
       const isIncomplete = totalMembers > 0 && processed < totalMembers;
 
@@ -400,26 +391,26 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
     // ── Toast ────────────────────────────────────────────────────────────────
     toasts: [],
 
- addToast: ({ type = "info", message, duration = 4000 }) => {
-  const now = Date.now();
+    addToast: ({ type = "info", message, duration = 4000 }) => {
+      const now = Date.now();
 
-  set((s) => {
-    const duplicated = s.toasts.some(t =>
-      t.type === type &&
-      t.message === message &&
-      now - (t.createdAt || 0) < 2500
-    );
+      set((s) => {
+        const duplicated = s.toasts.some(t =>
+          t.type === type &&
+          t.message === message &&
+          now - (t.createdAt || 0) < 2500
+        );
 
-    if (duplicated) return s;
+        if (duplicated) return s;
 
-    return {
-      toasts: [
-        ...s.toasts,
-        { id: `${now}_${Math.random()}`, type, message, duration, createdAt: now },
-      ].slice(-5),
-    };
-  });
-},
+        return {
+          toasts: [
+            ...s.toasts,
+            { id: `${now}_${Math.random()}`, type, message, duration, createdAt: now },
+          ].slice(-5),
+        };
+      });
+    },
 
     removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     clearAllToasts: () => set({ toasts: [] }),
@@ -473,14 +464,14 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
       }
     },
 
-  setCurrentUid: async (uid) => {
-  if (!uid) return;
+    setCurrentUid: async (uid) => {
+      if (!uid) return;
 
-  if (get()._currentUid === uid) {
-    return;
-  }
+      if (get()._currentUid === uid) {
+        return;
+      }
 
-  set({ _currentUid: uid });
+      set({ _currentUid: uid });
 
       const savedLinks = loadGroupLinks();
       const linksToUse = savedLinks.length ? savedLinks : get().groupLinks;
@@ -498,7 +489,6 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
         }
 
         subscribeGroupSentLog(linksToUse, ({ ids, phones, details }) => {
-          // ✅ FIX: luôn merge, không replace
           set(s => ({
             sentUserIds: new Set([...s.sentUserIds, ...ids]),
             sentPhones:  new Set([...s.sentPhones,  ...phones]),
@@ -630,7 +620,6 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
         return;
       }
 
-      // ✅ FIX: hủy subscription cũ TRƯỚC KHI reset state
       subscribeGroupSentLog([], () => {});
 
       set({
@@ -645,8 +634,8 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
       get().clearAllToasts();
 
       try {
-        let allMembers = [];
-        const errors   = [];
+        let allMembers  = [];
+        const errors    = [];
         const successes = [];
 
         for (const link of allLinks) {
@@ -691,7 +680,8 @@ socket.on("batch:done", ({ batchId, totalMembers }) => {
           userId:   String(m.userId).trim(),
           globalId: String(m.globalId || m.userId).trim(),
         }));
-const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } = await loadSentForLinks(allLinks);
+
+        const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } = await loadSentForLinks(allLinks);
         saveMembersCache(reindexed);
 
         set(s => ({
@@ -703,7 +693,6 @@ const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } 
           loadingMembers: false,
         }));
 
-        // ✅ FIX: subscribe realtime — merge thay vì replace
         subscribeGroupSentLog(allLinks, ({ ids, phones, details }) => {
           set(s => ({
             sentUserIds: new Set([...s.sentUserIds, ...ids]),
@@ -837,390 +826,243 @@ const { ids: firestoreIds, phones: firestorePhones, details: firestoreDetails } 
     },
 
     // ── Run batch ────────────────────────────────────────────────────────────
-running: false,
-_startingBatch: false,
-_currentBatchId: null,
-
-   runBatch: async () => {
-  const {
-    selectedAccountIds,
-    members,
-    selectedMembers,
-    batchConfig,
-    _currentUid,
-    groupLinks,
-    groupLink,
-  } = get();
-
-  if (get().running || get()._startingBatch) {
-    const result = {
-      success: false,
-      error: "Batch đang chạy hoặc đang khởi động, vui lòng chờ.",
-    };
-
-    get().addToast({
-      type: "warning",
-      message: `⚠️ ${result.error}`,
-    });
-
-    return result;
-  }
-
-  if (!selectedAccountIds.length) {
-    const result = {
-      success: false,
-      authError: true,
-      error: "Vui lòng đăng nhập lại hoặc chọn tài khoản gửi.",
-    };
-
-    get().addToast({
-      type: "warning",
-      message: `⚠️ ${result.error}`,
-    });
-
-    return result;
-  }
-
-  if (!selectedMembers.length) {
-    const result = {
-      success: false,
-      error: "Vui lòng chọn ít nhất một thành viên.",
-    };
-
-    get().addToast({
-      type: "warning",
-      message: `⚠️ ${result.error}`,
-    });
-
-    return result;
-  }
-
-  if (!batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage) {
-    const result = {
-      success: false,
-      error: "Vui lòng chọn ít nhất một hành động.",
-    };
-
-    get().addToast({
-      type: "warning",
-      message: `⚠️ ${result.error}`,
-    });
-
-    return result;
-  }
-
-  if (batchConfig.doSendImage && !batchConfig.imageSources?.length) {
-    const result = {
-      success: false,
-      error: "Vui lòng upload ảnh trước khi gửi.",
-    };
-
-    get().addToast({
-      type: "warning",
-      message: `⚠️ ${result.error}`,
-    });
-
-    return result;
-  }
-
-  let targets = members.filter((m) => selectedMembers.includes(m.userId));
-
-  if (batchConfig.skipLeaders) {
-    targets = targets.filter(
-      (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
-    );
-  }
-
-  if (!targets.length) {
-    const result = {
-      success: false,
-      error: "Không có thành viên nào để xử lý.",
-    };
-
-    get().addToast({
-      type: "warning",
-      message: `⚠️ ${result.error}`,
-    });
-
-    return result;
-  }
-
-  set({ _startingBatch: true });
-
-  try {
-    let serverReady = false;
-    let healthData = null;
-
-    for (let i = 0; i < 40; i++) {
-      try {
-        const { data } = await axios.get(`${API}/health`, { timeout: 5000 });
-        healthData = data;
-
-        if (data.ready && data.accounts > 0) {
-          serverReady = true;
-          break;
-        }
-      } catch (err) {
-        console.warn(`[runBatch] Poll ${i + 1}/40 lỗi:`, err.message);
-      }
-
-      await new Promise((r) => setTimeout(r, 2000));
-    }
-
-    if (!serverReady) {
-      const result = {
-        success: false,
-        authError: true,
-        error: healthData?.accounts === 0
-          ? "Server chưa có tài khoản khả dụng. Vui lòng đăng nhập lại."
-          : "Server chưa sẵn sàng sau 80s. Vui lòng kiểm tra lại tài khoản.",
-      };
-
-      get().addToast({
-        type: "error",
-        message: `❌ ${result.error}`,
-        duration: 8000,
-      });
-set({
-  running: false,
-  _startingBatch: false,
-  _currentBatchId: null,
-});
-      return result;
-    }
-
-   
-
-    const primaryGroupLink = groupLinks[0] || groupLink || "";
-
-    const delayMin = Math.max(1, Number(batchConfig.delayMin) || 1);
-    const delayMax = Math.max(delayMin, Number(batchConfig.delayMax) || delayMin);
-    const interval2Loop = Math.max(1, Number(batchConfig.interval2Loop) || 1);
-    const maxLoops = Math.max(1, Number(batchConfig.maxLoops) || 1);
-
-        const { data } = await axios.post(`${API}/messages/batch`, {
-      accountIds: selectedAccountIds,
-      members: targets,
-      uid: _currentUid,
-      groupLink: primaryGroupLink,
-      ...batchConfig,
-      delayMin,
-      delayMax,
-      interval2Loop,
-      maxLoops,
-    });
-
-    if (data?.success === false) {
-      set({
-        running: false,
-        _startingBatch: false,
-        _currentBatchId: null,
-        _safetyTimer: null,
-        _keepAlive: null,
-        _processedCount: 0,
-      });
-
-      get().addToast({
-        type: data.authError ? "error" : "warning",
-        message: `❌ ${data.error || "Không thể chạy batch."}`,
-        duration: 8000,
-      });
-
-      get().addLog({
-        action: "system",
-        status: "error",
-        message: data.error || "Không thể chạy batch.",
-        timestamp: new Date().toISOString(),
-      });
-
-      return data;
-    }
-
-    const batchId = data?.batchId;
-
-    if (!batchId) {
-      throw new Error("Server không trả batchId.");
-    }
-
-    set({
-      running: true,
-      _startingBatch: false,
-      _currentBatchId: batchId,
-      _processedCount: 0,
-    });
-
-    const keepAlive = setInterval(async () => {
-      if (!get().running || get()._currentBatchId !== batchId) {
-        clearInterval(keepAlive);
-        return;
-      }
-
-      try {
-        await axios.get(`${API}/health`, { timeout: 5000 });
-      } catch (_) {}
-    }, 25000);
-
-    set({ _keepAlive: keepAlive });
-
-    const safetyTimer = setTimeout(() => {
-      if (get().running && get()._currentBatchId === batchId) {
-        const currentKeepAlive = get()._keepAlive;
-
-        if (currentKeepAlive) {
-          clearInterval(currentKeepAlive);
-        }
-
-        set({
-          running: false,
-          _startingBatch: false,
-          _currentBatchId: null,
-          _safetyTimer: null,
-          _keepAlive: null,
-          _processedCount: 0,
-        });
-
-        get().addToast({
-          type: "warning",
-          message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng.",
-        });
-      }
-    }, 15 * 60 * 1000);
-
-    set({ _safetyTimer: safetyTimer });
-
-    return data || { success: true };
-  } catch (err) {
-    const timer = get()._safetyTimer;
-    const keepAlive = get()._keepAlive;
-
-    if (timer) clearTimeout(timer);
-    if (keepAlive) clearInterval(keepAlive);
-
-    const message =
-      err?.response?.data?.error ||
-      err?.response?.data?.message ||
-      err.message ||
-      "Không thể chạy batch.";
-
-    const authError = AUTH_KEYWORDS.some((k) =>
-      String(message).toLowerCase().includes(k)
-    );
-
-  set({
-  running: false,
-  _startingBatch: false,
-  _currentBatchId: null,
-  _safetyTimer: null,
-  _keepAlive: null,
-  _processedCount: 0,
-});
-
-    get().addToast({
-      type: "error",
-      message: `❌ ${message}`,
-      duration: 8000,
-    });
-
-    get().addLog({
-      action: "system",
-      status: "error",
-      message: `Lỗi: ${message}`,
-      timestamp: new Date().toISOString(),
-    });
-
-    return {
-      success: false,
-      authError,
-      error: message,
-    };
-  } finally {
-    if (!get().running) {
-      set({ _startingBatch: false });
-    }
-  }
-},
-
- stopBatch: async () => {
-  const timer = get()._safetyTimer;
-  const keepAlive = get()._keepAlive;
-  const batchId = get()._currentBatchId;
-
-  if (timer) clearTimeout(timer);
-  if (keepAlive) clearInterval(keepAlive);
-
-  try {
-    if (batchId) {
-      await axios.post(`${API}/messages/batch/stop`, { batchId });
-    }
-  } catch (err) {
-    console.warn("[stopBatch] backend stop lỗi:", err.message);
-  }
-
-  set({
     running: false,
     _startingBatch: false,
     _currentBatchId: null,
-    _safetyTimer: null,
-    _keepAlive: null,
-    _processedCount: 0,
-  });
 
-  get().addToast({
-    type: "warning",
-    message: "🛑 Đã dừng tiến trình!",
-  });
+    runBatch: async () => {
+      const {
+        selectedAccountIds,
+        members,
+        selectedMembers,
+        batchConfig,
+        _currentUid,
+        groupLinks,
+        groupLink,
+      } = get();
 
-  get().addLog({
-    action: "system",
-    status: "error",
-    message: "🛑 Người dùng đã dừng.",
-    timestamp: new Date().toISOString(),
-  });
-},
+      if (get().running || get()._startingBatch) {
+        get().addToast({ type: "warning", message: "⚠️ Batch đang chạy hoặc đang khởi động, vui lòng chờ." });
+        return { success: false, error: "Batch đang chạy hoặc đang khởi động, vui lòng chờ." };
+      }
+
+      if (!selectedAccountIds.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng đăng nhập lại hoặc chọn tài khoản gửi." });
+        return { success: false, authError: true, error: "Vui lòng đăng nhập lại hoặc chọn tài khoản gửi." };
+      }
+
+      if (!selectedMembers.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một thành viên." });
+        return { success: false, error: "Vui lòng chọn ít nhất một thành viên." };
+      }
+
+      if (!batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng chọn ít nhất một hành động." });
+        return { success: false, error: "Vui lòng chọn ít nhất một hành động." };
+      }
+
+      if (batchConfig.doSendImage && !batchConfig.imageSources?.length) {
+        get().addToast({ type: "warning", message: "⚠️ Vui lòng upload ảnh trước khi gửi." });
+        return { success: false, error: "Vui lòng upload ảnh trước khi gửi." };
+      }
+
+      let targets = members.filter((m) => selectedMembers.includes(m.userId));
+
+      if (batchConfig.skipLeaders) {
+        targets = targets.filter(
+          (m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm"
+        );
+      }
+
+      if (!targets.length) {
+        get().addToast({ type: "warning", message: "⚠️ Không có thành viên nào để xử lý." });
+        return { success: false, error: "Không có thành viên nào để xử lý." };
+      }
+
+      set({ _startingBatch: true });
+
+      try {
+        let serverReady = false;
+        let healthData  = null;
+
+        for (let i = 0; i < 40; i++) {
+          try {
+            const { data } = await axios.get(`${API}/health`, { timeout: 5000 });
+            healthData = data;
+
+            if (data.ready && data.accounts > 0) {
+              serverReady = true;
+              break;
+            }
+          } catch (err) {
+            console.warn(`[runBatch] Poll ${i + 1}/40 lỗi:`, err.message);
+          }
+
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+
+        if (!serverReady) {
+          const error = healthData?.accounts === 0
+            ? "Server chưa có tài khoản khả dụng. Vui lòng đăng nhập lại."
+            : "Server chưa sẵn sàng sau 80s. Vui lòng kiểm tra lại tài khoản.";
+
+          get().addToast({ type: "error", message: `❌ ${error}`, duration: 8000 });
+          set({ running: false, _startingBatch: false, _currentBatchId: null });
+          return { success: false, authError: true, error };
+        }
+
+        const primaryGroupLink = groupLinks[0] || groupLink || "";
+        const delayMin         = Math.max(1, Number(batchConfig.delayMin) || 1);
+        const delayMax         = Math.max(delayMin, Number(batchConfig.delayMax) || delayMin);
+        const interval2Loop    = Math.max(1, Number(batchConfig.interval2Loop) || 1);
+        const maxLoops         = Math.max(1, Number(batchConfig.maxLoops) || 1);
+
+        const { data } = await axios.post(`${API}/messages/batch`, {
+          accountIds: selectedAccountIds,
+          members:    targets,
+          uid:        _currentUid,
+          groupLink:  primaryGroupLink,
+          ...batchConfig,
+          delayMin,
+          delayMax,
+          interval2Loop,
+          maxLoops,
+        });
+
+        if (data?.success === false) {
+          set({
+            running: false, _startingBatch: false, _currentBatchId: null,
+            _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+          });
+          get().addToast({
+            type:    data.authError ? "error" : "warning",
+            message: `❌ ${data.error || "Không thể chạy batch."}`,
+            duration: 8000,
+          });
+          get().addLog({
+            action: "system", status: "error",
+            message: data.error || "Không thể chạy batch.",
+            timestamp: new Date().toISOString(),
+          });
+          return data;
+        }
+
+        const batchId = data?.batchId;
+        if (!batchId) throw new Error("Server không trả batchId.");
+
+        set({
+          running: true, _startingBatch: false,
+          _currentBatchId: batchId, _processedCount: 0,
+        });
+
+        const keepAlive = setInterval(async () => {
+          if (!get().running || get()._currentBatchId !== batchId) {
+            clearInterval(keepAlive);
+            return;
+          }
+          try { await axios.get(`${API}/health`, { timeout: 5000 }); } catch (_) {}
+        }, 25000);
+
+        set({ _keepAlive: keepAlive });
+
+        const safetyTimer = setTimeout(() => {
+          if (get().running && get()._currentBatchId === batchId) {
+            const kA = get()._keepAlive;
+            if (kA) clearInterval(kA);
+            set({
+              running: false, _startingBatch: false, _currentBatchId: null,
+              _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+            });
+            get().addToast({ type: "warning", message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng." });
+          }
+        }, 15 * 60 * 1000);
+
+        set({ _safetyTimer: safetyTimer });
+
+        return data || { success: true };
+
+      } catch (err) {
+        const timer     = get()._safetyTimer;
+        const keepAlive = get()._keepAlive;
+        if (timer)     clearTimeout(timer);
+        if (keepAlive) clearInterval(keepAlive);
+
+        const message = err?.response?.data?.error || err?.response?.data?.message || err.message || "Không thể chạy batch.";
+        const authError = AUTH_KEYWORDS.some((k) => String(message).toLowerCase().includes(k));
+
+        set({
+          running: false, _startingBatch: false, _currentBatchId: null,
+          _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+        });
+
+        get().addToast({ type: "error", message: `❌ ${message}`, duration: 8000 });
+        get().addLog({
+          action: "system", status: "error",
+          message: `Lỗi: ${message}`,
+          timestamp: new Date().toISOString(),
+        });
+
+        return { success: false, authError, error: message };
+      } finally {
+        if (!get().running) {
+          set({ _startingBatch: false });
+        }
+      }
+    },
+
+    stopBatch: async () => {
+      const timer     = get()._safetyTimer;
+      const keepAlive = get()._keepAlive;
+      const batchId   = get()._currentBatchId;
+
+      if (timer)     clearTimeout(timer);
+      if (keepAlive) clearInterval(keepAlive);
+
+      try {
+        if (batchId) {
+          await axios.post(`${API}/messages/batch/stop`, { batchId });
+        }
+      } catch (err) {
+        console.warn("[stopBatch] backend stop lỗi:", err.message);
+      }
+
+      set({
+        running: false, _startingBatch: false, _currentBatchId: null,
+        _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+      });
+
+      get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
+      get().addLog({
+        action: "system", status: "error",
+        message: "🛑 Người dùng đã dừng.",
+        timestamp: new Date().toISOString(),
+      });
+    },
+
     // ── Socket emit helpers ──────────────────────────────────────────────────
     emitSendByPhone: (payload) => {
       const { _currentUid, groupLinks, groupLink } = get();
-      socket.emit("msg:send-by-phone", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLinks[0] || groupLink,
-      });
+      socket.emit("msg:send-by-phone", { ...payload, uid: _currentUid, groupLink: groupLinks[0] || groupLink });
     },
 
     emitSendByFriends: (payload) => {
       const { _currentUid, groupLinks, groupLink } = get();
-      socket.emit("msg:send-by-friends", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLinks[0] || groupLink,
-      });
+      socket.emit("msg:send-by-friends", { ...payload, uid: _currentUid, groupLink: groupLinks[0] || groupLink });
     },
 
     emitSendByGroup: (payload) => {
       const { _currentUid, groupLinks, groupLink } = get();
-      socket.emit("msg:send-by-group", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLinks[0] || groupLink,
-      });
+      socket.emit("msg:send-by-group", { ...payload, uid: _currentUid, groupLink: groupLinks[0] || groupLink });
     },
 
     emitInviteSend: (payload) => {
       const { _currentUid, groupLinks, groupLink } = get();
-      socket.emit("invite:send", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLinks[0] || groupLink,
-      });
+      socket.emit("invite:send", { ...payload, uid: _currentUid, groupLink: groupLinks[0] || groupLink });
     },
 
     emitAddStranger: (payload) => {
       const { _currentUid, groupLinks, groupLink } = get();
-      socket.emit("invite:add-stranger", {
-        ...payload,
-        uid:       _currentUid,
-        groupLink: groupLinks[0] || groupLink,
-      });
+      socket.emit("invite:add-stranger", { ...payload, uid: _currentUid, groupLink: groupLinks[0] || groupLink });
     },
 
     // ── Logs ─────────────────────────────────────────────────────────────────
