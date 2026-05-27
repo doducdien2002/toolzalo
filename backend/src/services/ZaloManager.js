@@ -370,22 +370,34 @@ removeAccount(accountId) {
 
     const result = await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
 
+    const saved = saveChatMessage(accountId, {
+      msgId: result?.message?.msgId || result?.msgId,
+      threadId: userId,
+      type: ThreadType.User,
+      content: finalText,
+      senderId: accountId,
+      senderName: accName,
+      isMe: true,
+      timestamp: Date.now(),
+      receiverName: memberName,
+      memberName,
+    });
+
     this.emit("chat:message", {
       accountId,
       threadId: userId,
       message: {
-        msgId: result?.message?.msgId || result?.msgId || `${Date.now()}_${Math.random()}`,
-        accountId,
-        threadId: userId,
-        type: "user",
-        content: finalText,
-        senderId: accountId,
-        senderName: accName,
-        isMe: true,
-        timestamp: Date.now(),
+        ...saved,
         receiverName: memberName,
         memberName,
       },
+    });
+
+    this.emit("conversation:update", {
+      accountId,
+      threadId: userId,
+      type: "user",
+      message: saved,
     });
 
     return { success: true, action: "sendMessage", message: "Nhắn tin thành công" };

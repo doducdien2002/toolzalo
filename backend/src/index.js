@@ -6,7 +6,7 @@ import "express-async-errors";
 import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
-import { getChatMessages, saveChatMessage } from "./services/ChatMemoryStore.js";
+import { getChatMessages, getLastChatMessage, saveChatMessage } from "./services/ChatMemoryStore.js";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
 import { accountRoutes } from "./routes/accountRoutes.js";
@@ -92,6 +92,11 @@ function conversationCacheKey(accountIds, type, limit) {
   return `${accountIds}|${type}|${limit}`;
 }
 
+function withStoredLastMessage(conversation) {
+  const lastMessage = getLastChatMessage(conversation.ownerAccountId, conversation.threadId);
+  return lastMessage ? { ...conversation, lastMessage } : conversation;
+}
+
 app.get("/api/chat/conversations", async (req, res) => {
   try {
     const { accountIds = "", type = "user", limit = 50 } = req.query;
@@ -99,9 +104,13 @@ app.get("/api/chat/conversations", async (req, res) => {
     const cached = conversationCache.get(cacheKey);
 
     if (cached && Date.now() - cached.createdAt < 60000) {
+      const hydratedConversations = cached.conversations
+        .map(withStoredLastMessage)
+        .sort((a, b) => (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0));
+
       return res.json({
         success: true,
-        conversations: cached.conversations,
+        conversations: hydratedConversations,
         cached: true,
       });
     }
@@ -156,12 +165,16 @@ app.get("/api/chat/conversations", async (req, res) => {
       }
     }
 
+    const hydratedConversations = conversations
+      .map(withStoredLastMessage)
+      .sort((a, b) => (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0));
+
     conversationCache.set(cacheKey, {
       createdAt: Date.now(),
-      conversations,
+      conversations: hydratedConversations,
     });
 
-    res.json({ success: true, conversations, cached: false });
+    res.json({ success: true, conversations: hydratedConversations, cached: false });
   } catch (err) {
     console.error("[chat/conversations]", err);
     res.status(500).json({ success: false, error: err.message });
@@ -175,13 +188,12 @@ app.get("/api/chat/messages", async (req, res) => {
     return res.status(400).json({ success: false, error: "Thiếu accountId hoặc threadId." });
   }
 
-  const cached = getChatMessages(accountId, threadId, limit);
-  if (cached.length) {
-    return res.json({ success: true, cached: true, messages: cached });
-  }
-
+  const cachedMessages = getChatMessages(accountId, threadId, limit);
   const api = zaloManager.getApi(accountId);
   if (!api) {
+    if (cachedMessages.length) {
+      return res.json({ success: true, cached: true, messages: cachedMessages });
+    }
     return res.status(401).json({ success: false, error: "Tài khoản chưa đăng nhập." });
   }
 
@@ -189,7 +201,9 @@ app.get("/api/chat/messages", async (req, res) => {
     const isGroup = type === "group";
     let msgData = null;
 
-    if (typeof api.getMessageHistory === "function") {
+    if (isGroup && typeof api.getGroupChatHistory === "function") {
+      msgData = await api.getGroupChatHistory(threadId, Number(limit));
+    } else if (typeof api.getMessageHistory === "function") {
       msgData = await api.getMessageHistory(threadId, isGroup ? 1 : 0, {
         count: Number(limit),
       });
@@ -203,6 +217,7 @@ app.get("/api/chat/messages", async (req, res) => {
 
     const raw =
       msgData?.data?.msgs ||
+      msgData?.groupMsgs ||
       msgData?.msgs ||
       msgData?.messages ||
       (Array.isArray(msgData) ? msgData : []);
@@ -215,8 +230,15 @@ app.get("/api/chat/messages", async (req, res) => {
       }))
       .filter(Boolean);
 
-    return res.json({ success: true, cached: false, messages });
+    return res.json({
+      success: true,
+      cached: raw.length === 0,
+      messages: cachedMessages.length ? cachedMessages : messages,
+    });
   } catch (err) {
+    if (cachedMessages.length) {
+      return res.json({ success: true, cached: true, messages: cachedMessages, warning: err.message });
+    }
     return res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -270,6 +292,8 @@ app.post("/api/chat/send", async (req, res) => {
       type,
       message: saved,
     });
+
+    conversationCache.clear();
 
     res.json({ success: true, result, message: saved });
   } catch (err) {
@@ -330,44 +354,6 @@ function mapUser(u, accId, accName) {
     ownerName:      accName,
     ownerAccountId: accId,
   };
-}
-
-const chatStore = new Map();
-
-function chatKey(accountId, threadId) {
-  return `${accountId}:${threadId}`;
-}
-
-function saveChatMessage(accountId, raw) {
-  const threadId = raw.threadId;
-  if (!accountId || !threadId) return null;
-
-  const msg = {
-    msgId: raw.msgId || raw.cliMsgId || `${Date.now()}_${Math.random()}`,
-    accountId,
-    threadId,
-    type: raw.type === ThreadType.Group || raw.type === "group" ? "group" : "user",
-    content:
-      typeof raw.data?.content === "string"
-        ? raw.data.content
-        : typeof raw.content === "string"
-          ? raw.content
-          : "",
-    senderId:   raw.uidFrom || raw.senderId || "",
-    senderName: raw.dName   || raw.senderName || "",
-    isMe:       !!raw.isSelf || !!raw.isMe,
-    timestamp:  raw.ts || raw.timestamp || Date.now(),
-  };
-
-  const list = chatStore.get(chatKey(accountId, threadId)) || [];
-  chatStore.set(chatKey(accountId, threadId), [...list, msg].slice(-300));
-
-  return msg;
-}
-
-function getChatMessages(accountId, threadId, limit = 100) {
-  const list = chatStore.get(chatKey(accountId, threadId)) || [];
-  return list.slice(-Number(limit));
 }
 
 function classifyError(err, accountId, accName) {
@@ -568,6 +554,8 @@ const runSendLoop = async (socket, {
             isMe: true,
             timestamp: Date.now(),
           });
+
+          conversationCache.clear();
 
           io.emit("chat:message", {
             accountId: accId,

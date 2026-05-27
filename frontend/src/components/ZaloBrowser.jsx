@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { useStore } from "../store/useStore";
+import { API_URL } from "../config/backend";
 
-const API = "https://toolzalo.onrender.com/api";
+const API = API_URL;
 
 function timeAgo(ts) {
   if (!ts || ts <= 0) return "";

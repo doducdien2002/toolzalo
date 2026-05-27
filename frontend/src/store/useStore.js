@@ -8,9 +8,9 @@ import {
   onSnapshot,
 } from "firebase/firestore";
 import { db } from "../firebase";
+import { API_URL, BACKEND_URL } from "../config/backend";
 
-const BACKEND_URL = "https://toolzalo.onrender.com";
-const API         = `${BACKEND_URL}/api`;
+const API         = API_URL;
 const socket      = io(BACKEND_URL);
 axios.defaults.withCredentials = true;
 

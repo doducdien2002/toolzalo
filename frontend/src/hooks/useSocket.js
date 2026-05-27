@@ -1,7 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { io } from "socket.io-client";
-
-const BACKEND_URL = "https://toolzalo.onrender.com";
+import { BACKEND_URL } from "../config/backend";
 
 // Ping health trước khi connect socket, chờ backend wake up nếu đang sleep
 async function waitForBackend(maxTries = 15, intervalMs = 3000) {

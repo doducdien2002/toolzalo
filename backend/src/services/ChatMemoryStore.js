@@ -43,6 +43,11 @@ export function getChatMessages(accountId, threadId, limit = 100) {
   return list.slice(-Number(limit));
 }
 
+export function getLastChatMessage(accountId, threadId) {
+  const list = chatStore.get(chatKey(accountId, threadId)) || [];
+  return list.at(-1) || null;
+}
+
 export function clearChatMessages(accountId, threadId) {
   chatStore.delete(chatKey(accountId, threadId));
 }
