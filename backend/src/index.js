@@ -6,6 +6,7 @@ import "express-async-errors";
 import dotenv from "dotenv";
 import fs from "fs";
 import path from "path";
+import { getChatMessages, saveChatMessage } from "./services/ChatMemoryStore.js";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
 import { accountRoutes } from "./routes/accountRoutes.js";
@@ -167,12 +168,57 @@ app.get("/api/chat/conversations", async (req, res) => {
   }
 });
 
-app.get("/api/chat/messages", (req, res) => {
-  const { accountId, threadId, limit = 100 } = req.query;
-  res.json({
-    success: true,
-    messages: getChatMessages(accountId, threadId, limit),
-  });
+app.get("/api/chat/messages", async (req, res) => {
+  const { accountId, threadId, type = "user", limit = 100 } = req.query;
+
+  if (!accountId || !threadId) {
+    return res.status(400).json({ success: false, error: "Thiếu accountId hoặc threadId." });
+  }
+
+  const cached = getChatMessages(accountId, threadId, limit);
+  if (cached.length) {
+    return res.json({ success: true, cached: true, messages: cached });
+  }
+
+  const api = zaloManager.getApi(accountId);
+  if (!api) {
+    return res.status(401).json({ success: false, error: "Tài khoản chưa đăng nhập." });
+  }
+
+  try {
+    const isGroup = type === "group";
+    let msgData = null;
+
+    if (typeof api.getMessageHistory === "function") {
+      msgData = await api.getMessageHistory(threadId, isGroup ? 1 : 0, {
+        count: Number(limit),
+      });
+    } else if (typeof api.getMsgList === "function") {
+      msgData = await api.getMsgList({
+        threadId,
+        type: isGroup ? 1 : 0,
+        count: Number(limit),
+      });
+    }
+
+    const raw =
+      msgData?.data?.msgs ||
+      msgData?.msgs ||
+      msgData?.messages ||
+      (Array.isArray(msgData) ? msgData : []);
+
+    const messages = raw
+      .map((m) => saveChatMessage(accountId, {
+        ...m,
+        threadId,
+        type,
+      }))
+      .filter(Boolean);
+
+    return res.json({ success: true, cached: false, messages });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
 });
 
 app.post("/api/chat/send", async (req, res) => {
@@ -187,7 +233,7 @@ app.post("/api/chat/send", async (req, res) => {
     }
 
     const api = zaloManager.getApi(accountId);
-    const accInfo = zaloManager.getAccounts().find(a => a.accountId === accountId);
+    const accInfo = zaloManager.getAccounts().find((a) => a.accountId === accountId);
     const accName = accInfo?.name || accountId;
 
     if (!api) {
@@ -201,9 +247,9 @@ app.post("/api/chat/send", async (req, res) => {
     const result = await api.sendMessage({ msg: message }, threadId, threadType);
 
     const saved = saveChatMessage(accountId, {
-      msgId: result?.message?.msgId,
+      msgId: result?.message?.msgId || result?.msgId,
       threadId,
-      type: threadType,
+      type,
       content: message,
       senderId: accountId,
       senderName: accName,
@@ -214,16 +260,23 @@ app.post("/api/chat/send", async (req, res) => {
     io.emit("chat:message", {
       accountId,
       threadId,
+      type,
       message: saved,
     });
 
-    res.json({ success: true, message: saved });
+    io.emit("conversation:update", {
+      accountId,
+      threadId,
+      type,
+      message: saved,
+    });
+
+    res.json({ success: true, result, message: saved });
   } catch (err) {
     console.error("[chat/send]", err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const sleep  = (ms) => new Promise(r => setTimeout(r, ms));
 const random = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;

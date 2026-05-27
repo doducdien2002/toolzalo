@@ -5,6 +5,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
+import { saveChatMessage } from "./ChatMemoryStore.js";
 // Thêm vào đầu file, sau các import khác
 import { adminDb } from "../firebaseAdmin.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +41,7 @@ function persistAccounts(accounts) {
 
 export class ZaloManager {
   constructor(io) {
+    this._chatListeners = new Map();
 this.io = io;
 this.accounts = new Map();
 
@@ -165,10 +167,6 @@ stopBatch(batchId) {
 
       const api = await zalo.login({ cookie: parsedCookie, imei: imei || uuidv4(), userAgent: ua });
 
-      api.listener.start();
-      console.log(`[addAccount] ✅ Listener started for ${accountId}`);
-      await new Promise(r => setTimeout(r, 3000));
-
       const profile = await api.fetchAccountInfo();
       const info = {
         id:     profile?.profile?.userId      || accountId,
@@ -179,6 +177,7 @@ stopBatch(batchId) {
       };
 
       this.accounts.set(accountId, { api, info, status: "Live", cookie, imei, userAgent });
+      this._attachChatListener(accountId, api);
       persistAccounts(this.accounts);
       this.emit("account:added", { accountId, info });
       console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id})`);
@@ -201,12 +200,78 @@ stopBatch(batchId) {
       return { success: false, error: err.message };
     }
   }
+_attachChatListener(accountId, api) {
+  if (!api?.listener || this._chatListeners.has(accountId)) return;
 
-  removeAccount(accountId) {
-    this.accounts.delete(accountId);
-    persistAccounts(this.accounts);
-    this.emit("account:removed", { accountId });
+  const onMessage = (event) => {
+    try {
+      const raw = event?.data || event;
+      const threadId = String(event?.threadId || raw?.toId || raw?.grid || raw?.uidFrom || "");
+
+      const saved = saveChatMessage(accountId, {
+        ...raw,
+        threadId,
+        type: event?.type,
+        isSelf: event?.isSelf,
+      });
+
+      if (!saved) return;
+
+      this.io.emit("chat:message", {
+        accountId,
+        threadId,
+        type: saved.type,
+        message: saved,
+      });
+
+      this.io.emit("conversation:update", {
+        accountId,
+        threadId,
+        type: saved.type,
+        message: saved,
+      });
+    } catch (err) {
+      console.error(`[chat-listener:${accountId}] message error:`, err.message);
+    }
+  };
+
+  const onUndo = (data) => {
+    this.io.emit("chat:undo", { accountId, data });
+  };
+
+  const onReaction = (data) => {
+    this.io.emit("chat:reaction", { accountId, data });
+  };
+
+  api.listener.on("message", onMessage);
+  api.listener.on("undo", onUndo);
+  api.listener.on("reaction", onReaction);
+
+  try {
+    api.listener.start();
+    console.log(`[chat-listener] started for ${accountId}`);
+  } catch (err) {
+    console.error(`[chat-listener] start failed for ${accountId}:`, err.message);
   }
+
+  this._chatListeners.set(accountId, {
+    stop: () => {
+      api.listener.off?.("message", onMessage);
+      api.listener.off?.("undo", onUndo);
+      api.listener.off?.("reaction", onReaction);
+      api.listener.stop?.();
+    },
+  });
+}
+removeAccount(accountId) {
+  const listener = this._chatListeners.get(accountId);
+  listener?.stop?.();
+  this._chatListeners.delete(accountId);
+
+  this.accounts.delete(accountId);
+  persistAccounts(this.accounts);
+  this.emit("account:removed", { accountId });
+}
 
   getAccounts() {
     return [...this.accounts.entries()].map(([accountId, acc]) => ({
