@@ -1,8 +1,8 @@
-
-import { useStore } from "../store/useStore";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import React, { useState, useCallback, useEffect, useRef, useMemo } from "react";
-const API = `${"https://toolzalo.onrender.com"}/api`;
+import { useStore } from "../store/useStore";
+
+const API = "https://toolzalo.onrender.com/api";
 
 function timeAgo(ts) {
   if (!ts || ts <= 0) return "";
@@ -18,15 +18,13 @@ function formatTime(ts) {
   if (!ts || ts <= 0) return "";
   const ms = ts < 1e12 ? ts * 1000 : ts;
   const d = new Date(ms);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 function Avatar({ src, name, size = 40, style = {} }) {
   const [err, setErr] = useState(false);
-  const bg = ["#1a73e8", "#e91e63", "#4caf50", "#ff9800", "#9c27b0", "#00bcd4"];
-  const color = bg[(name?.charCodeAt(0) || 0) % bg.length];
+  const colors = ["#2563eb", "#db2777", "#16a34a", "#ea580c", "#7c3aed", "#0891b2"];
+  const color = colors[(name?.charCodeAt(0) || 0) % colors.length];
 
   if (src && !err) {
     return (
@@ -58,12 +56,117 @@ function Avatar({ src, name, size = 40, style = {} }) {
         justifyContent: "center",
         color: "#fff",
         fontSize: size * 0.4,
-        fontWeight: 700,
+        fontWeight: 800,
         flexShrink: 0,
         ...style,
       }}
     >
       {name?.[0]?.toUpperCase() || "?"}
+    </div>
+  );
+}
+
+function AccountSelect({ accounts, selectedAccIds, onChange, disabled }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const onDown = (e) => {
+      if (!ref.current?.contains(e.target)) setOpen(false);
+    };
+
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+
+  const selectedAccounts = accounts.filter((a) => selectedAccIds.includes(a.accountId));
+  const allSelected = accounts.length > 0 && selectedAccIds.length === accounts.length;
+
+  const toggleAccount = (accountId) => {
+    const next = selectedAccIds.includes(accountId)
+      ? selectedAccIds.filter((id) => id !== accountId)
+      : [...selectedAccIds, accountId];
+
+    onChange(next);
+  };
+
+  const toggleAll = () => {
+    onChange(allSelected ? [] : accounts.map((a) => a.accountId).filter(Boolean));
+  };
+
+  return (
+    <div style={S.accountSelect} ref={ref}>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          ...S.accountSelectTrigger,
+          ...(open ? S.accountSelectTriggerOpen : {}),
+          opacity: disabled ? 0.6 : 1,
+        }}
+      >
+        <span style={S.accountSelectTitle}>
+          {selectedAccounts.length
+            ? `${selectedAccounts.length}/${accounts.length} tài khoản`
+            : "Chọn tài khoản"}
+        </span>
+
+        <span style={S.accountSelectPreview}>
+          {selectedAccounts.slice(0, 2).map((a) => a.name || a.phone).join(", ") ||
+            "Chọn nick để tải hội thoại"}
+          {selectedAccounts.length > 2 ? ` +${selectedAccounts.length - 2}` : ""}
+        </span>
+
+        <span style={S.accountSelectChevron}>{open ? "⌃" : "⌄"}</span>
+      </button>
+
+      {open && (
+        <div style={S.accountSelectMenu}>
+          <div style={S.accountSelectMenuHead}>
+            <button type="button" onClick={toggleAll} style={S.accountSelectMiniBtn}>
+              {allSelected ? "Bỏ chọn tất cả" : "Chọn tất cả"}
+            </button>
+          </div>
+
+          <div style={S.accountSelectList}>
+            {accounts.length === 0 ? (
+              <div style={S.accountSelectEmpty}>Chưa có tài khoản</div>
+            ) : (
+              accounts.map((acc) => {
+                const selected = selectedAccIds.includes(acc.accountId);
+
+                return (
+                  <button
+                    key={acc.accountId}
+                    type="button"
+                    onClick={() => toggleAccount(acc.accountId)}
+                    style={{
+                      ...S.accountSelectItem,
+                      ...(selected ? S.accountSelectItemActive : {}),
+                    }}
+                  >
+                    <Avatar src={acc.avatar} name={acc.name} size={28} />
+
+                    <span style={S.accountSelectName}>
+                      {acc.name || acc.phone || acc.accountId}
+                    </span>
+
+                    <span
+                      style={{
+                        ...S.accountSelectCheck,
+                        ...(selected ? S.accountSelectCheckActive : {}),
+                      }}
+                    >
+                      {selected ? "✓" : ""}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -78,6 +181,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
 
   const fetchMessages = useCallback(async () => {
     if (!conv || !accountId) return;
+
     setLoading(true);
     setError(null);
 
@@ -116,16 +220,14 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
     if (!socket || !conv || !accountId) return;
 
     const handler = ({ accountId: msgAccountId, threadId, message }) => {
-      if (
-        String(msgAccountId) === String(accountId) &&
-        String(threadId) === String(conv.threadId)
-      ) {
-        setMessages(prev => {
-          const exists = prev.some(m => m.msgId && message?.msgId && m.msgId === message.msgId);
-          if (exists) return prev;
-          return [...prev, message];
-        });
-      }
+      if (String(msgAccountId) !== String(accountId)) return;
+      if (String(threadId) !== String(conv.threadId)) return;
+
+      setMessages((prev) => {
+        const exists = prev.some((m) => m.msgId && message?.msgId && m.msgId === message.msgId);
+        if (exists) return prev;
+        return [...prev, message];
+      });
     };
 
     socket.on("chat:message", handler);
@@ -147,7 +249,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
       senderName: accountName,
     };
 
-    setMessages(prev => [...prev, tempMsg]);
+    setMessages((prev) => [...prev, tempMsg]);
     setInput("");
 
     try {
@@ -159,33 +261,24 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
       });
 
       if (res.data?.message) {
-        setMessages(prev => prev.map(m => (m.msgId === tempMsg.msgId ? res.data.message : m)));
+        setMessages((prev) =>
+          prev.map((m) => (m.msgId === tempMsg.msgId ? res.data.message : m))
+        );
       }
     } catch (err) {
-      setMessages(prev => prev.filter(m => m.msgId !== tempMsg.msgId));
-      setError("Gửi thất bại: " + (err?.response?.data?.error || err.message));
+      setMessages((prev) => prev.filter((m) => m.msgId !== tempMsg.msgId));
+      setError(`Gửi thất bại: ${err?.response?.data?.error || err.message}`);
     } finally {
       setSending(false);
-    }
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
     }
   };
 
   if (!conv) {
     return (
       <div style={S.emptyPanel}>
-        <div style={{ fontSize: 56, marginBottom: 16 }}>💬</div>
-        <p style={{ fontSize: 15, color: "#aaa", fontWeight: 500 }}>
-          Chọn một hội thoại bên trái để chat
-        </p>
-        <p style={{ fontSize: 13, color: "#ccc", marginTop: 6 }}>
-          Click vào nick hoặc nhóm để bắt đầu
-        </p>
+        <div style={{ fontSize: 54, marginBottom: 14 }}>💬</div>
+        <p style={S.emptyTitle}>Chọn một hội thoại để bắt đầu</p>
+        <p style={S.emptySub}>Chọn tài khoản, sau đó chọn bạn bè hoặc nhóm bên trái.</p>
       </div>
     );
   }
@@ -194,64 +287,60 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
     <div style={S.chatPanel}>
       <div style={S.chatHeader}>
         <Avatar src={conv.avatar} name={conv.name} size={38} />
+
         <div style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
-          <div style={{ fontWeight: 600, fontSize: 14, color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-            {conv.name}
-          </div>
-          <div style={{ fontSize: 11, color: "#888" }}>
+          <div style={S.chatName}>{conv.name}</div>
+          <div style={S.chatMeta}>
             {conv.type === "group" ? "Nhóm" : "Cá nhân"} · via {conv.ownerName}
           </div>
         </div>
-        <button onClick={fetchMessages} style={S.iconBtn} title="Tải lại">🔄</button>
+
+        <button onClick={fetchMessages} style={S.iconBtn} title="Tải lại">
+          🔄
+        </button>
       </div>
 
       <div style={S.msgList}>
-        {loading && (
-          <div style={{ textAlign: "center", padding: 40, color: "#aaa", fontSize: 13 }}>
-            ⏳ Đang tải tin nhắn...
-          </div>
-        )}
+        {loading && <div style={S.centerHint}>Đang tải tin nhắn...</div>}
 
         {!loading && messages.length === 0 && (
-          <div style={{ textAlign: "center", padding: 40, color: "#ccc", fontSize: 13 }}>
-            Chưa có tin nhắn nào
-          </div>
+          <div style={S.centerHint}>Chưa có tin nhắn nào</div>
         )}
 
         {messages.map((msg, idx) => (
           <div
             key={msg.msgId || idx}
             style={{
-              display: "flex",
-              flexDirection: msg.isMe ? "row-reverse" : "row",
-              alignItems: "flex-end",
-              marginBottom: 8,
-              gap: 6,
+              ...S.msgRow,
+              ...(msg.isMe ? S.msgRowMe : {}),
             }}
           >
             {!msg.isMe && <Avatar src={conv.avatar} name={msg.senderName || conv.name} size={28} />}
-            <div style={{ maxWidth: "65%" }}>
+
+            <div style={S.msgBubbleWrap}>
               {!msg.isMe && conv.type === "group" && (
-                <div style={{ fontSize: 11, color: "#888", marginBottom: 2, paddingLeft: 4 }}>
-                  {msg.senderName}
-                </div>
+                <div style={S.msgSender}>{msg.senderName}</div>
               )}
+
               <div
                 style={{
-                  background: msg.isMe ? "#0068ff" : "#f0f0f0",
-                  color: msg.isMe ? "#fff" : "#111",
-                  borderRadius: msg.isMe ? "18px 18px 4px 18px" : "18px 18px 18px 4px",
-                  padding: "8px 12px",
-                  fontSize: 14,
-                  lineHeight: 1.5,
-                  wordBreak: "break-word",
+                  ...S.msgBubble,
+                  ...(msg.isMe ? S.msgBubbleMe : {}),
                 }}
               >
-                {msg.isRecalled
-                  ? <em style={{ color: msg.isMe ? "rgba(255,255,255,0.7)" : "#aaa" }}>Tin nhắn đã thu hồi</em>
-                  : msg.content || <em style={{ opacity: 0.6 }}>[Ảnh / Tệp]</em>}
+                {msg.isRecalled ? (
+                  <em style={{ opacity: 0.65 }}>Tin nhắn đã thu hồi</em>
+                ) : (
+                  msg.content || <em style={{ opacity: 0.65 }}>[Ảnh / Tệp]</em>
+                )}
               </div>
-              <div style={{ fontSize: 10, color: "#bbb", textAlign: msg.isMe ? "right" : "left", marginTop: 3 }}>
+
+              <div
+                style={{
+                  ...S.msgTime,
+                  ...(msg.isMe ? S.msgTimeMe : {}),
+                }}
+              >
                 {msg.formattedTime || formatTime(msg.timestamp)}
               </div>
             </div>
@@ -261,30 +350,32 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
         <div ref={bottomRef} />
       </div>
 
-      {error && (
-        <div style={{ padding: "6px 12px", background: "#fff3f3", color: "#e53935", fontSize: 12, borderTop: "1px solid #ffd0d0" }}>
-          ⚠️ {error}
-        </div>
-      )}
+      {error && <div style={S.inlineError}>⚠️ {error}</div>}
 
       <div style={S.inputBar}>
         <textarea
           value={input}
-          onChange={e => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Nhập tin nhắn... (Enter để gửi)"
+          onChange={(e) => setInput(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              handleSend();
+            }
+          }}
+          placeholder="Nhập tin nhắn... Enter để gửi"
           rows={1}
           style={S.textarea}
         />
+
         <button
           onClick={handleSend}
           disabled={!input.trim() || sending}
           style={{
             ...S.sendBtn,
-            opacity: (!input.trim() || sending) ? 0.4 : 1,
+            opacity: !input.trim() || sending ? 0.45 : 1,
           }}
         >
-          {sending ? "⏳" : "➤"}
+          {sending ? "…" : "➤"}
         </button>
       </div>
     </div>
@@ -296,158 +387,183 @@ function ConversationList({ socket, accounts, activeConv, onSelect }) {
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-const [search, setSearch] = useState("");
+  const [search, setSearch] = useState("");
 
-const accountIds = useMemo(
-  () => accounts.map(a => a.accountId).filter(Boolean),
-  [accounts]
-);
-  const fetchConversations = useCallback(async () => {
-    if (!accountIds.length) return;
-    setLoading(true);
-    setError(null);
+  const fetchingRef = useRef(false);
+  const cooldownUntilRef = useRef(0);
+  const socketRefreshTimerRef = useRef(null);
 
-    try {
-      const res = await axios.get(`${API}/chat/conversations`, {
-        params: {
-          accountIds: accountIds.join(","),
-          type: tab,
-          limit: 50,
-        },
-        timeout: 15000,
-      });
+  const accountIds = useMemo(
+    () => accounts.map((a) => a.accountId).filter(Boolean),
+    [accounts]
+  );
 
-      if (res.data?.success) {
-        setConversations(res.data.conversations || []);
-      } else {
-        setError("Không tải được danh sách hội thoại.");
+  const accountKey = accountIds.join(",");
+
+  const fetchConversations = useCallback(
+    async ({ silent = false, force = false } = {}) => {
+      const now = Date.now();
+
+      if (!accountIds.length) {
+        setConversations([]);
+        setError(null);
+        return;
       }
-    } catch (err) {
-      setError(err?.response?.data?.error || "Lỗi kết nối server.");
-    } finally {
-      setLoading(false);
-    }
-  }, [accountIds.join(","), tab]); // eslint-disable-line
 
+      if (fetchingRef.current) return;
 
+      if (!force && now < cooldownUntilRef.current) {
+        if (!silent) {
+          const wait = Math.ceil((cooldownUntilRef.current - now) / 1000);
+          setError(`Server đang giới hạn tần suất. Chờ ${wait}s rồi thử lại.`);
+        }
+        return;
+      }
 
-useEffect(() => {
-  setConversations([]);
-  setError(null);
+      fetchingRef.current = true;
+      if (!silent) setLoading(true);
+      setError(null);
 
-  if (!accountIds.length) return;
-
-  fetchConversations();
-}, [tab, accountIds.join(",")]); // eslint-disable-line
-useEffect(() => {
-  if (!socket) return;
-
-  const handler = ({ accountId, threadId, message }) => {
-    const owner = accounts.find(a => String(a.accountId) === String(accountId));
-    if (!owner) return;
-
-    setConversations(prev => {
-      const idx = prev.findIndex(c =>
-        String(c.ownerAccountId) === String(accountId) &&
-        String(c.threadId) === String(threadId)
-      );
-
-      const lastMessage = {
-        content: message?.content || "",
-        timestamp: message?.timestamp || Date.now(),
-      };
-
-      if (idx >= 0) {
-        const current = prev[idx];
-        return [
-          {
-            ...current,
-            lastMessage,
+      try {
+        const res = await axios.get(`${API}/chat/conversations`, {
+          params: {
+            accountIds: accountKey,
+            type: tab,
+            limit: 50,
+            _t: Date.now(),
           },
-          ...prev.filter((_, i) => i !== idx),
-        ];
+          timeout: 15000,
+        });
+
+        if (res.data?.success) {
+          const list = [...(res.data.conversations || [])].sort(
+            (a, b) => (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0)
+          );
+
+          setConversations(list);
+        } else {
+          setError("Không tải được danh sách hội thoại.");
+        }
+      } catch (err) {
+        if (err?.response?.status === 429) {
+          cooldownUntilRef.current = Date.now() + 60000;
+          setError("Server đang giới hạn tần suất tải hội thoại. Chờ khoảng 60 giây rồi thử lại.");
+        } else {
+          setError(err?.response?.data?.error || "Lỗi kết nối server.");
+        }
+      } finally {
+        fetchingRef.current = false;
+        if (!silent) setLoading(false);
       }
+    },
+    [accountKey, accountIds.length, tab]
+  );
 
-      return [
-        {
-          threadId,
-          type: message?.type || "user",
-          name:
-            message?.receiverName ||
-            message?.memberName ||
-            message?.senderName ||
-            String(threadId),
-          avatar: "",
-          ownerAccountId: accountId,
-          ownerName: owner.name || owner.phone || accountId,
-          unreadCount: 0,
-          lastMessage,
-        },
-        ...prev,
-      ];
-    });
-  };
+  useEffect(() => {
+    setConversations([]);
+    setError(null);
+    fetchConversations();
+  }, [fetchConversations]);
 
-  socket.on("chat:message", handler);
-  return () => socket.off("chat:message", handler);
-}, [socket, accounts]);
-  const filtered = conversations.filter(c =>
+  useEffect(() => {
+    const timer = setInterval(() => {
+      fetchConversations({ silent: true });
+    }, 80000);
+
+    return () => clearInterval(timer);
+  }, [fetchConversations]);
+
+  useEffect(() => {
+    if (!socket) return;
+
+    const handler = () => {
+      if (socketRefreshTimerRef.current) clearTimeout(socketRefreshTimerRef.current);
+
+      socketRefreshTimerRef.current = setTimeout(() => {
+        fetchConversations({ silent: true });
+      }, 3000);
+    };
+
+    socket.on("chat:message", handler);
+    socket.on("conversation:update", handler);
+
+    return () => {
+      if (socketRefreshTimerRef.current) clearTimeout(socketRefreshTimerRef.current);
+      socket.off("chat:message", handler);
+      socket.off("conversation:update", handler);
+    };
+  }, [socket, fetchConversations]);
+
+  const filtered = conversations.filter((c) =>
     !search || c.name?.toLowerCase().includes(search.toLowerCase())
   );
 
   return (
     <div style={S.convPanel}>
-      <div style={S.pillRow}>
-        {accounts.map(a => (
-          <span key={a.accountId} style={S.pill}>
-            {a.name || a.phone || a.accountId}
-          </span>
-        ))}
-      <button onClick={fetchConversations} style={S.refreshBtn} disabled={loading} title="Tải lại">
-  {loading ? "⏳" : "🔄"}
-</button>
+      <div style={S.convToolbar}>
+        <span style={S.convToolbarTitle}>
+          {accounts.length ? `${accounts.length} tài khoản đang lọc` : "Chưa chọn tài khoản"}
+        </span>
+
+        <button
+          onClick={() => fetchConversations({ force: true })}
+          style={S.refreshBtn}
+          disabled={loading || !accounts.length}
+          title="Tải lại"
+        >
+          {loading ? "…" : "🔄"}
+        </button>
       </div>
 
       <div style={S.tabRow}>
-        <button style={{ ...S.tab, ...(tab === "user" ? S.tabActive : {}) }} onClick={() => setTab("user")}>Cá nhân</button>
-        <button style={{ ...S.tab, ...(tab === "group" ? S.tabActive : {}) }} onClick={() => setTab("group")}>Nhóm</button>
+        <button
+          style={{ ...S.tab, ...(tab === "user" ? S.tabActive : {}) }}
+          onClick={() => setTab("user")}
+        >
+          Cá nhân
+        </button>
+
+        <button
+          style={{ ...S.tab, ...(tab === "group" ? S.tabActive : {}) }}
+          onClick={() => setTab("group")}
+        >
+          Nhóm
+        </button>
       </div>
 
       <div style={S.searchWrap}>
-        <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", fontSize: 14, color: "#bbb" }}>🔍</span>
+        <span style={S.searchIcon}>🔍</span>
         <input
           value={search}
-          onChange={e => setSearch(e.target.value)}
-          placeholder={tab === "group" ? "Tìm nhóm theo tên..." : "Tìm bạn bè theo tên, SĐT..."}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={tab === "group" ? "Tìm nhóm..." : "Tìm bạn bè..."}
           style={S.searchInput}
         />
       </div>
 
       <div style={S.convList}>
-        {loading && (
-          <div style={{ textAlign: "center", padding: 32, color: "#aaa", fontSize: 13 }}>
-            ⏳ Đang tải...
-          </div>
-        )}
-
-        {!loading && !filtered.length && !error && (
-          <div style={{ textAlign: "center", padding: 32, color: "#ccc", fontSize: 13 }}>
-            {search ? "Không tìm thấy" : "Chưa có hội thoại nào"}
-          </div>
-        )}
+        {loading && <div style={S.centerHint}>Đang tải...</div>}
 
         {!loading && error && (
-          <div style={{ padding: 16, color: "#e53935", fontSize: 12, textAlign: "center" }}>
+          <div style={S.errorBox}>
             ⚠️ {error}
             <br />
-            <button onClick={fetchConversations} style={{ marginTop: 8, fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid #ccc", cursor: "pointer", background: "none" }}>
-              🔄 Thử lại
+            <button onClick={() => fetchConversations({ force: true })} style={S.retryBtn}>
+              Thử lại
             </button>
           </div>
         )}
 
-        {filtered.map(conv => {
-          const isActive = activeConv?.threadId === conv.threadId && activeConv?.ownerAccountId === conv.ownerAccountId;
+        {!loading && !error && !filtered.length && (
+          <div style={S.centerHint}>
+            {accounts.length ? (search ? "Không tìm thấy" : "Chưa có hội thoại nào") : "Hãy chọn tài khoản"}
+          </div>
+        )}
+
+        {filtered.map((conv) => {
+          const isActive =
+            activeConv?.threadId === conv.threadId &&
+            activeConv?.ownerAccountId === conv.ownerAccountId;
 
           return (
             <div
@@ -459,26 +575,21 @@ useEffect(() => {
               }}
             >
               <div style={{ position: "relative", flexShrink: 0 }}>
-                <Avatar src={conv.avatar} name={conv.name} size={44} />
+                <Avatar src={conv.avatar} name={conv.name} size={42} />
+
                 {conv.unreadCount > 0 && (
                   <span style={S.badge}>{conv.unreadCount > 99 ? "99+" : conv.unreadCount}</span>
                 )}
               </div>
-              <div style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <span style={{ fontWeight: conv.unreadCount > 0 ? 700 : 500, fontSize: 14, color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 130 }}>
-                    {conv.name}
-                  </span>
-                  <span style={{ fontSize: 11, color: "#bbb", flexShrink: 0, marginLeft: 4 }}>
-                    {timeAgo(conv.lastMessage?.timestamp)}
-                  </span>
+
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={S.convLine}>
+                  <span style={S.convName}>{conv.name}</span>
+                  <span style={S.convTime}>{timeAgo(conv.lastMessage?.timestamp)}</span>
                 </div>
-                <div style={{ fontSize: 12, color: "#999", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                  {conv.lastMessage?.content || "—"}
-                </div>
-                <div style={{ fontSize: 10, color: "#ccc", marginTop: 1 }}>
-                  via {conv.ownerName}
-                </div>
+
+                <div style={S.convLast}>{conv.lastMessage?.content || "—"}</div>
+                <div style={S.convOwner}>via {conv.ownerName}</div>
               </div>
             </div>
           );
@@ -493,19 +604,7 @@ export function ZaloBrowser({ socket }) {
 
   const [backendAccounts, setBackendAccounts] = useState([]);
   const [fetching, setFetching] = useState(false);
-  const [, setFetchError] = useState(null);
-  const [retryCount, setRetryCount] = useState(0);
-
-  const [mode, setMode] = useState("browser");
-
-  const [activeId, setActiveId] = useState(null);
-  const [iframeUrl, setIframeUrl] = useState(null);
-  const [loadingId, setLoadingId] = useState(null);
-  const [iframeLoading, setIframeLoading] = useState(false);
-  const [iframeError, setIframeError] = useState(false);
-  const [browserError, setBrowserError] = useState(null);
-  const iframeRef = useRef(null);
-
+  const [fetchError, setFetchError] = useState(null);
   const [activeConv, setActiveConv] = useState(null);
   const [selectedAccIds, setSelectedAccIds] = useState([]);
 
@@ -518,413 +617,95 @@ export function ZaloBrowser({ socket }) {
 
       if (res.data?.success && res.data.accounts?.length > 0) {
         setBackendAccounts(res.data.accounts);
-        setSelectedAccIds(res.data.accounts.map(a => a.accountId));
+        setSelectedAccIds([]);
       } else {
         setBackendAccounts([]);
-        setFetchError("Server đang khởi động, vui lòng nhấn 🔄 thử lại sau vài giây.");
+        setFetchError("Server chưa có tài khoản khả dụng.");
       }
     } catch {
-      setFetchError("Không kết nối được server. Nhấn 🔄 để thử lại.");
+      setFetchError("Không kết nối được server.");
     } finally {
       setFetching(false);
     }
   }, []);
 
   useEffect(() => {
-    if (backendAccounts.length > 0) return;
-    if (retryCount >= 5) return;
+    fetchBackendAccounts();
+  }, [fetchBackendAccounts]);
 
-    const timer = setTimeout(() => {
-      setRetryCount(c => c + 1);
-      fetchBackendAccounts();
-    }, retryCount === 0 ? 0 : 3000);
+  const accounts = useMemo(() => {
+    if (backendAccounts.length > 0) {
+      return backendAccounts
+        .map((backendAcc) => {
+          const storeAcc = storeAccounts.find(
+            (s) => s.phone === backendAcc.phone || s.name === backendAcc.name
+          );
 
-    return () => clearTimeout(timer);
-  }, [retryCount, backendAccounts.length]); // eslint-disable-line
-
-const accounts = useMemo(() => {
-  if (backendAccounts.length > 0) {
-    return backendAccounts.map(backendAcc => {
-      const storeAcc = storeAccounts.find(
-        s => s.phone === backendAcc.phone || s.name === backendAcc.name
-      );
-
-      return {
-        ...backendAcc,
-        accountId: backendAcc.accountId || storeAcc?.accountId,
-        avatar: backendAcc.avatar || storeAcc?.avatar || "",
-      };
-    });
-  }
-
-  return storeAccounts.map(acc => ({
-    accountId: acc.accountId,
-    name: acc.name,
-    phone: acc.phone,
-    avatar: acc.avatar || "",
-    status: acc.status || "Live",
-  }));
-}, [backendAccounts, storeAccounts]);
-
-useEffect(() => {
-  if (!selectedAccIds.length && accounts.length > 0) {
-    setSelectedAccIds(accounts.map(a => a.accountId).filter(Boolean));
-  }
-}, [accounts, selectedAccIds.length]);
-  const handleRetry = () => {
-    setRetryCount(0);
-    setBackendAccounts([]);
-  };
-
-  const handleOpenZalo = useCallback(async (acc) => {
-    if (loadingId) return;
-
-    setLoadingId(acc.accountId);
-    setBrowserError(null);
-    setIframeError(false);
-
-    try {
-      const res = await axios.post(`${API}/accounts/${acc.accountId}/open-zalo`);
-
-      if (res.data?.success) {
-        setActiveId(acc.accountId);
-        setIframeLoading(true);
-        setIframeError(false);
-
-        const url = res.data.url;
-        const sep = url.includes("?") ? "&" : "?";
-        setIframeUrl(`${url}${sep}_t=${Date.now()}`);
-      } else {
-        setBrowserError(res.data?.error || "Không thể mở Zalo cho tài khoản này.");
-      }
-    } catch (err) {
-      setBrowserError(err?.response?.data?.error || "Lỗi kết nối server.");
-    } finally {
-      setLoadingId(null);
-    }
-  }, [loadingId]);
-
-  const handleOpenNewTab = useCallback(async (acc, e) => {
-    e.stopPropagation();
-
-    try {
-      const res = await axios.post(`${API}/accounts/${acc.accountId}/open-zalo`);
-      if (res.data?.success) window.open(res.data.url, "_blank");
-    } catch (err) {
-      console.error("open new tab error:", err.message);
-    }
-  }, []);
-
-  const handleIframeLoad = () => {
-    try {
-      const iframe = iframeRef.current;
-      if (iframe) {
-        const doc = iframe.contentDocument || iframe.contentWindow?.document;
-        if (!doc || doc.body === null) setIframeError(true);
-      }
-    } catch {
-      // cross-origin normal
+          return {
+            ...backendAcc,
+            accountId: backendAcc.accountId || storeAcc?.accountId,
+            avatar: backendAcc.avatar || storeAcc?.avatar || "",
+            status: backendAcc.status || storeAcc?.status || "Live",
+          };
+        })
+        .filter((a) => a.accountId);
     }
 
-    setIframeLoading(false);
-  };
+    return storeAccounts
+      .map((acc) => ({
+        accountId: acc.accountId,
+        name: acc.name,
+        phone: acc.phone,
+        avatar: acc.avatar || "",
+        status: acc.status || "Live",
+      }))
+      .filter((a) => a.accountId);
+  }, [backendAccounts, storeAccounts]);
 
-  const handleIframeError = () => {
-    setIframeLoading(false);
-    setIframeError(true);
-  };
-
-  const handleClose = () => {
-    setIframeUrl(null);
-    setActiveId(null);
-    setIframeError(false);
-    setIframeLoading(false);
-  };
-
-  const activeAcc = accounts.find(a => a.accountId === activeId);
-  const chatAccounts = accounts.filter(a => selectedAccIds.includes(a.accountId));
+  const chatAccounts = accounts.filter((a) => selectedAccIds.includes(a.accountId));
 
   return (
     <div style={S.root}>
       <aside style={S.sidebar}>
-        <div style={S.modeBar}>
-          <button
-            style={{ ...S.modeBtn, ...(mode === "browser" ? S.modeBtnActive : {}) }}
-            onClick={() => setMode("browser")}
-          >
-            🌐 Browser
-          </button>
-          <button
-            style={{ ...S.modeBtn, ...(mode === "chat" ? S.modeBtnActive : {}) }}
-            onClick={() => setMode("chat")}
-          >
-            💬 Chat
-          </button>
-        </div>
-
         <div style={S.sidebarHeader}>
-          <span style={S.sidebarTitle}>
-            {mode === "browser" ? "🌐 Trình duyệt Zalo" : "💬 Chat Zalo"}
-          </span>
+          <span style={S.sidebarTitle}>💬 Chat Zalo</span>
+
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span style={S.countBadge}>{accounts.length} nick</span>
-            <button
-              onClick={handleRetry}
-              disabled={fetching}
-              title="Tải lại danh sách"
-              style={{
-                background: "none",
-                border: "none",
-                cursor: fetching ? "default" : "pointer",
-                fontSize: 14,
-                opacity: fetching ? 0.4 : 1,
-                padding: "0 2px",
-              }}
-            >
-              {fetching ? "⏳" : "🔄"}
+
+            <button onClick={fetchBackendAccounts} disabled={fetching} style={S.refreshBtn}>
+              {fetching ? "…" : "🔄"}
             </button>
           </div>
         </div>
 
-        {mode === "browser" && (
-          <>
-            {fetching ? (
-              <div style={S.empty}>
-                <span style={{ fontSize: 24 }}>⏳</span>
-                <p style={{ fontSize: 12, color: "#888" }}>
-                  Đang tải... {retryCount > 0 ? `(lần ${retryCount}/5)` : ""}
-                </p>
-              </div>
-            ) : accounts.length === 0 ? (
-              <div style={S.empty}>
-                <span>👤</span>
-                <p>Chưa có tài khoản nào</p>
-                {retryCount >= 5 && (
-                  <button onClick={handleRetry} style={{ marginTop: 8, fontSize: 12, padding: "4px 10px", borderRadius: 6, border: "1px solid #ccc", cursor: "pointer", background: "none" }}>
-                    🔄 Thử lại
-                  </button>
-                )}
-              </div>
-            ) : (
-              <ul style={{ listStyle: "none", margin: 0, padding: "4px 0", overflowY: "auto", flex: 1 }}>
-                {accounts.map((acc) => {
-                  const isActive = acc.accountId === activeId;
-                  const isLoading = acc.accountId === loadingId;
+        {fetchError && <div style={S.errorToast}>⚠️ {fetchError}</div>}
 
-                  return (
-                    <li
-                      key={acc.accountId}
-                      onClick={() => handleOpenZalo(acc)}
-                      title={`Mở Zalo: ${acc.name}`}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        padding: "10px 12px",
-                        cursor: "pointer",
-                        gap: 10,
-                        borderBottom: "1px solid #f0f0f0",
-                        background: isActive ? "#e8f0fe" : "transparent",
-                        transition: "background 0.15s",
-                      }}
-                    >
-                      <div style={{ position: "relative" }}>
-                        <Avatar src={acc.avatar} name={acc.name} size={38} />
-                        <span
-                          style={{
-                            position: "absolute",
-                            bottom: 0,
-                            right: 0,
-                            width: 10,
-                            height: 10,
-                            borderRadius: "50%",
-                            border: "2px solid #fff",
-                            background: acc.status === "Live" ? "#4caf50" : "#bbb",
-                          }}
-                        />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontWeight: 600, fontSize: 13, color: "#111", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                          {acc.name || "Unknown"}
-                        </div>
-                        <div style={{ fontSize: 11, color: "#999" }}>{acc.phone || "—"}</div>
-                      </div>
-                      <div style={{ display: "flex", gap: 4 }}>
-                        {isLoading ? (
-                          <span style={{ fontSize: 16 }}>⏳</span>
-                        ) : (
-                          <>
-                            <button
-                              style={{
-                                ...S.iconBtn,
-                                background: isActive ? "#1a6ed8" : "#f5f5f5",
-                                color: isActive ? "#fff" : "#555",
-                              }}
-                              onClick={e => {
-                                e.stopPropagation();
-                                handleOpenZalo(acc);
-                              }}
-                              title="Mở trong khung"
-                            >
-                              ⬜
-                            </button>
-                            <button
-                              style={S.iconBtn}
-                              onClick={e => handleOpenNewTab(acc, e)}
-                              title="Mở tab mới"
-                            >
-                              ↗
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {browserError && <div style={S.errorToast}>⚠️ {browserError}</div>}
-          </>
-        )}
+        <AccountSelect
+          accounts={accounts}
+          selectedAccIds={selectedAccIds}
+          disabled={fetching}
+          onChange={(next) => {
+            setSelectedAccIds(next);
+            setActiveConv(null);
+          }}
+        />
 
-        {mode === "chat" && (
-          <>
-            {accounts.length === 0 ? (
-              <div style={S.empty}>
-                <span>👤</span>
-                <p>{fetching ? "Đang tải..." : "Chưa có tài khoản nào"}</p>
-              </div>
-            ) : (
-              <>
-                <div style={{ padding: "8px 10px", borderBottom: "1px solid #f0f0f0", display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {accounts.map(acc => {
-                    const selected = selectedAccIds.includes(acc.accountId);
-
-                    return (
-                      <button
-                        key={acc.accountId}
-                        onClick={() => {
-                          setSelectedAccIds(prev =>
-                            selected
-                              ? prev.filter(id => id !== acc.accountId)
-                              : [...prev, acc.accountId]
-                          );
-                          setActiveConv(null);
-                        }}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 5,
-                          padding: "3px 8px 3px 4px",
-                          borderRadius: 20,
-                          border: "1.5px solid",
-                          borderColor: selected ? "#1a6ed8" : "#ddd",
-                          background: selected ? "#e8f0fe" : "#fff",
-                          color: selected ? "#1a6ed8" : "#888",
-                          cursor: "pointer",
-                          fontSize: 12,
-                          fontWeight: selected ? 600 : 400,
-                          transition: "all 0.15s",
-                        }}
-                      >
-                        <Avatar src={acc.avatar} name={acc.name} size={20} />
-                        {acc.name || acc.phone}
-                        {selected && <span style={{ fontSize: 10 }}>✓</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <ConversationList
-                 socket={socket}
-                  accounts={chatAccounts}
-                  activeConv={activeConv}
-                  onSelect={setActiveConv}
-                />
-              </>
-            )}
-          </>
-        )}
+        <ConversationList
+          socket={socket}
+          accounts={chatAccounts}
+          activeConv={activeConv}
+          onSelect={setActiveConv}
+        />
       </aside>
 
       <main style={S.main}>
-        {mode === "browser" && (
-          !iframeUrl ? (
-            <div style={S.placeholder}>
-              <div style={{ fontSize: 56, marginBottom: 12 }}>🌐</div>
-              <p style={{ fontSize: 15, color: "#888", fontWeight: 500 }}>
-                Chọn một tài khoản để mở Zalo Web
-              </p>
-              <p style={{ fontSize: 13, color: "#bbb", marginTop: 6 }}>
-                Click vào nick bên trái hoặc nhấn ↗ để mở tab mới
-              </p>
-            </div>
-          ) : (
-            <>
-              <div style={S.topBar}>
-                <Avatar src={activeAcc?.avatar} name={activeAcc?.name} size={32} />
-                <span style={{ fontWeight: 600, fontSize: 14, marginLeft: 8, color: "#111" }}>{activeAcc?.name}</span>
-                <span style={{ fontSize: 12, color: "#999", marginLeft: 6 }}>{activeAcc?.phone}</span>
-                <div style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
-                  <button style={S.topBtn} onClick={() => { setIframeLoading(true); setIframeError(false); setIframeUrl(u => u + ""); }} title="Tải lại">🔄</button>
-                  <button style={S.topBtn} onClick={() => window.open(iframeUrl, "_blank")} title="Mở tab mới">↗ Tab mới</button>
-                  <button style={S.topBtn} onClick={handleClose} title="Đóng">✕</button>
-                </div>
-              </div>
-
-              <div style={{ flex: 1, position: "relative", overflow: "hidden" }}>
-                {iframeLoading && !iframeError && (
-                  <div style={S.overlay}>
-                    <div style={S.spinner} />
-                    <p style={{ fontSize: 13, color: "#888", marginTop: 12 }}>Đang tải Zalo...</p>
-                    <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-                  </div>
-                )}
-
-                {iframeError && (
-                  <div style={S.overlay}>
-                    <span style={{ fontSize: 40 }}>🚫</span>
-                    <p style={{ fontSize: 15, fontWeight: 600, color: "#333", marginTop: 12 }}>
-                      Không thể hiển thị trong khung
-                    </p>
-                    <p style={{ fontSize: 13, color: "#888", maxWidth: 320, textAlign: "center", lineHeight: 1.6 }}>
-                      Trang bị chặn nhúng (X-Frame-Options). Hãy mở tab mới để dùng bình thường.
-                    </p>
-                    <button onClick={() => window.open(iframeUrl, "_blank")} style={S.openTabBtn}>
-                      ↗ Mở tab mới
-                    </button>
-                  </div>
-                )}
-
-                <iframe
-                  ref={iframeRef}
-                  key={iframeUrl}
-                  src={iframeUrl}
-                  title={`Zalo - ${activeAcc?.name}`}
-                  style={{
-                    width: "100%",
-                    height: "100%",
-                    border: "none",
-                    opacity: iframeLoading || iframeError ? 0 : 1,
-                    transition: "opacity 0.2s",
-                  }}
-                  allow="clipboard-read; clipboard-write; microphone; camera"
-                  sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
-                  onLoad={handleIframeLoad}
-                  onError={handleIframeError}
-                />
-              </div>
-            </>
-          )
-        )}
-
-        {mode === "chat" && (
-          <ChatPanel
-            socket={socket}
-            conv={activeConv}
-            accountId={activeConv?.ownerAccountId}
-            accountName={activeConv?.ownerName}
-          />
-        )}
+        <ChatPanel
+          socket={socket}
+          conv={activeConv}
+          accountId={activeConv?.ownerAccountId}
+          accountName={activeConv?.ownerName}
+        />
       </main>
     </div>
   );
@@ -936,251 +717,347 @@ const S = {
     height: "100%",
     overflow: "hidden",
     fontFamily: "'Segoe UI', sans-serif",
-    background: "#fff",
+    background: "#f3f6fa",
   },
   sidebar: {
-    width: 280,
-    minWidth: 240,
+    width: 330,
+    minWidth: 310,
     display: "flex",
     flexDirection: "column",
-    borderRight: "1px solid #e8e8e8",
-    background: "#fafafa",
-    overflow: "hidden",
-  },
-  modeBar: {
-    display: "flex",
-    borderBottom: "1px solid #e8e8e8",
+    borderRight: "1px solid #dfe6f0",
     background: "#fff",
-  },
-  modeBtn: {
-    flex: 1,
-    padding: "10px 0",
-    borderWidth: 0,
-    borderStyle: "solid",
-    borderColor: "transparent",
-    borderBottomWidth: 2,
-    borderBottomColor: "transparent",
-    background: "none",
-    cursor: "pointer",
-    fontSize: 13,
-    fontWeight: 500,
-    color: "#888",
-    transition: "all 0.15s",
-  },
-  modeBtnActive: {
-    color: "#0068ff",
-    borderBottomColor: "#0068ff",
-    fontWeight: 700,
+    overflow: "visible",
   },
   sidebarHeader: {
+    minHeight: 52,
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
-    padding: "8px 12px",
-    borderBottom: "1px solid #f0f0f0",
+    padding: "0 14px",
+    borderBottom: "1px solid #e5eaf2",
+    background: "#fff",
   },
   sidebarTitle: {
-    fontWeight: 700,
-    fontSize: 13,
-    color: "#333",
+    fontWeight: 850,
+    fontSize: 14,
+    color: "#0f172a",
   },
   countBadge: {
-    fontSize: 11,
-    color: "#888",
-    background: "#f0f0f0",
-    borderRadius: 10,
-    padding: "1px 7px",
+    fontSize: 11.5,
+    color: "#2563eb",
+    background: "#eef4ff",
+    borderRadius: 999,
+    padding: "2px 8px",
+    fontWeight: 800,
   },
-  empty: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    color: "#bbb",
-    fontSize: 13,
-    padding: 24,
+  refreshBtn: {
+    height: 30,
+    minWidth: 30,
+    border: "1px solid #d8e1ee",
+    borderRadius: 8,
+    background: "#fff",
+    color: "#475569",
+    cursor: "pointer",
+    fontSize: 12,
+    fontWeight: 800,
   },
   errorToast: {
     margin: 8,
-    padding: "8px 12px",
-    background: "#fff3f3",
-    color: "#e53935",
+    padding: "8px 10px",
+    background: "#fef2f2",
+    color: "#b91c1c",
     fontSize: 12,
     borderRadius: 8,
-    border: "1px solid #ffd0d0",
+    border: "1px solid #fecaca",
   },
-  main: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
+
+  accountSelect: {
+    position: "relative",
+    zIndex: 30,
+    padding: 10,
+    borderBottom: "1px solid #edf2f7",
+    background: "#f8fafc",
+  },
+  accountSelectTrigger: {
+    width: "100%",
+    minHeight: 42,
+    display: "grid",
+    gridTemplateColumns: "minmax(0,1fr) auto",
+    gridTemplateRows: "auto auto",
+    columnGap: 8,
+    alignItems: "center",
+    boxSizing: "border-box",
+    padding: "7px 10px",
+    border: "1px solid #d8e1ee",
+    borderRadius: 10,
+    background: "#fff",
+    color: "#111827",
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  accountSelectTriggerOpen: {
+    borderColor: "#2563eb",
+    boxShadow: "0 0 0 3px rgba(37,99,235,0.1)",
+  },
+  accountSelectTitle: {
+    minWidth: 0,
     overflow: "hidden",
-    background: "#fff",
-  },
-  placeholder: {
-    flex: 1,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-  },
-  topBar: {
-    display: "flex",
-    alignItems: "center",
-    padding: "8px 14px",
-    borderBottom: "1px solid #f0f0f0",
-    background: "#fff",
-    gap: 4,
-  },
-  topBtn: {
-    padding: "5px 10px",
-    border: "1px solid #e0e0e0",
-    borderRadius: 6,
-    background: "#fff",
-    cursor: "pointer",
-    fontSize: 12,
-    color: "#555",
-  },
-  overlay: {
-    position: "absolute",
-    inset: 0,
-    display: "flex",
-    flexDirection: "column",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "#f5f7fa",
-    zIndex: 10,
-    gap: 8,
-  },
-  spinner: {
-    width: 36,
-    height: 36,
-    borderRadius: "50%",
-    border: "3px solid #e0e0e0",
-    borderTopColor: "#1a6ed8",
-    animation: "spin 0.8s linear infinite",
-  },
-  openTabBtn: {
-    marginTop: 8,
-    padding: "8px 20px",
-    background: "#1a6ed8",
-    color: "#fff",
-    border: "none",
-    borderRadius: 8,
+    color: "#0f172a",
     fontSize: 13,
-    cursor: "pointer",
-    fontWeight: 500,
+    fontWeight: 850,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
   },
-  iconBtn: {
-    width: 28,
+  accountSelectPreview: {
+    minWidth: 0,
+    gridColumn: "1 / 2",
+    overflow: "hidden",
+    color: "#64748b",
+    fontSize: 11.5,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  accountSelectChevron: {
+    gridColumn: "2 / 3",
+    gridRow: "1 / 3",
+    color: "#64748b",
+    fontSize: 16,
+    fontWeight: 850,
+  },
+  accountSelectMenu: {
+    position: "absolute",
+    left: 10,
+    right: 10,
+    top: "calc(100% - 6px)",
+    zIndex: 100,
+    overflow: "hidden",
+    border: "1px solid #d8e1ee",
+    borderRadius: 10,
+    background: "#fff",
+    boxShadow: "0 16px 34px rgba(15,23,42,0.16)",
+  },
+  accountSelectMenuHead: {
+    display: "flex",
+    justifyContent: "flex-end",
+    padding: 8,
+    borderBottom: "1px solid #edf2f7",
+    background: "#f8fafc",
+  },
+  accountSelectMiniBtn: {
     height: 28,
-    border: "1px solid #e8e8e8",
-    borderRadius: 6,
-    background: "#f5f5f5",
+    padding: "0 10px",
+    border: "1px solid #d8e1ee",
+    borderRadius: 8,
+    background: "#fff",
+    color: "#2563eb",
     cursor: "pointer",
     fontSize: 12,
-    color: "#555",
+    fontWeight: 800,
+  },
+  accountSelectList: {
+    maxHeight: 230,
+    overflowY: "auto",
+    padding: 6,
+  },
+  accountSelectEmpty: {
+    padding: 18,
+    textAlign: "center",
+    color: "#94a3b8",
+    fontSize: 12,
+  },
+  accountSelectItem: {
+    width: "100%",
+    minWidth: 0,
+    height: 40,
+    display: "flex",
+    alignItems: "center",
+    gap: 9,
+    boxSizing: "border-box",
+    padding: "5px 8px",
+    border: "1px solid transparent",
+    borderRadius: 8,
+    background: "#fff",
+    color: "#334155",
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  accountSelectItemActive: {
+    borderColor: "#bfdbfe",
+    background: "#eff6ff",
+    color: "#1d4ed8",
+  },
+  accountSelectName: {
+    flex: 1,
+    minWidth: 0,
+    overflow: "hidden",
+    color: "inherit",
+    fontSize: 13,
+    fontWeight: 750,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  accountSelectCheck: {
+    width: 18,
+    height: 18,
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
+    border: "1px solid #cbd5e1",
+    borderRadius: 6,
+    background: "#fff",
+    color: "#fff",
+    fontSize: 11,
+    fontWeight: 900,
   },
+  accountSelectCheckActive: {
+    borderColor: "#2563eb",
+    background: "#2563eb",
+  },
+
   convPanel: {
     display: "flex",
     flexDirection: "column",
     flex: 1,
+    minHeight: 0,
     overflow: "hidden",
   },
-  pillRow: {
+  convToolbar: {
+    height: 38,
     display: "flex",
-    flexWrap: "wrap",
-    gap: 4,
-    padding: "8px 10px",
-    borderBottom: "1px solid #f0f0f0",
     alignItems: "center",
+    gap: 8,
+    padding: "0 10px",
+    borderBottom: "1px solid #edf2f7",
+    background: "#fff",
   },
-  pill: {
-    fontSize: 11,
-    padding: "2px 8px",
-    borderRadius: 10,
-    background: "#e8f0fe",
-    color: "#1a6ed8",
-    fontWeight: 600,
-  },
-  refreshBtn: {
-    marginLeft: "auto",
-    background: "none",
-    border: "none",
-    cursor: "pointer",
-    fontSize: 14,
+  convToolbarTitle: {
+    flex: 1,
+    minWidth: 0,
+    color: "#64748b",
+    fontSize: 12,
+    fontWeight: 700,
   },
   tabRow: {
     display: "flex",
-    borderBottom: "1px solid #f0f0f0",
+    borderBottom: "1px solid #edf2f7",
+    background: "#fff",
   },
   tab: {
     flex: 1,
-    padding: "9px 0",
-    borderWidth: 0,
-    borderStyle: "solid",
-    borderColor: "transparent",
-    borderBottomWidth: 2,
-    borderBottomColor: "transparent",
-    background: "none",
+    height: 42,
+    border: "none",
+    borderBottom: "2px solid transparent",
+    background: "transparent",
     cursor: "pointer",
     fontSize: 13,
-    fontWeight: 500,
-    color: "#888",
+    fontWeight: 800,
+    color: "#64748b",
   },
   tabActive: {
-    color: "#0068ff",
-    borderBottomColor: "#0068ff",
-    fontWeight: 700,
+    color: "#2563eb",
+    borderBottomColor: "#2563eb",
   },
   searchWrap: {
     position: "relative",
-    padding: "8px 10px",
-    borderBottom: "1px solid #f0f0f0",
+    padding: 10,
+    borderBottom: "1px solid #edf2f7",
+    background: "#fff",
+  },
+  searchIcon: {
+    position: "absolute",
+    left: 20,
+    top: "50%",
+    transform: "translateY(-50%)",
+    fontSize: 13,
+    color: "#94a3b8",
   },
   searchInput: {
     width: "100%",
-    padding: "7px 10px 7px 30px",
-    border: "1px solid #e8e8e8",
-    borderRadius: 20,
+    height: 34,
+    boxSizing: "border-box",
+    padding: "0 10px 0 32px",
+    border: "1px solid #d8e1ee",
+    borderRadius: 9,
     fontSize: 13,
     outline: "none",
-    background: "#f5f5f5",
-    boxSizing: "border-box",
+    background: "#fff",
+    color: "#111827",
   },
   convList: {
     flex: 1,
+    minHeight: 0,
     overflowY: "auto",
+    background: "#fff",
   },
   convItem: {
     display: "flex",
     alignItems: "center",
+    gap: 10,
     padding: "10px 12px",
     cursor: "pointer",
-    borderBottom: "1px solid #f5f5f5",
-    transition: "background 0.12s",
+    borderBottom: "1px solid #f1f5f9",
+    background: "#fff",
   },
   convItemActive: {
-    background: "#e8f0fe",
+    background: "#eff6ff",
+  },
+  convLine: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: 8,
+  },
+  convName: {
+    flex: 1,
+    minWidth: 0,
+    overflow: "hidden",
+    color: "#0f172a",
+    fontSize: 13.5,
+    fontWeight: 800,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  convTime: {
+    flexShrink: 0,
+    color: "#94a3b8",
+    fontSize: 11,
+  },
+  convLast: {
+    marginTop: 2,
+    overflow: "hidden",
+    color: "#64748b",
+    fontSize: 12,
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  convOwner: {
+    marginTop: 2,
+    color: "#a0aec0",
+    fontSize: 10.5,
   },
   badge: {
     position: "absolute",
     top: -3,
     right: -3,
-    background: "#e53935",
+    background: "#ef4444",
     color: "#fff",
     fontSize: 9,
-    fontWeight: 700,
-    borderRadius: 10,
+    fontWeight: 850,
+    borderRadius: 999,
     padding: "1px 4px",
     minWidth: 16,
     textAlign: "center",
     border: "1.5px solid #fff",
+  },
+
+  main: {
+    flex: 1,
+    minWidth: 0,
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+    background: "#f3f6fa",
   },
   chatPanel: {
     display: "flex",
@@ -1189,17 +1066,121 @@ const S = {
     overflow: "hidden",
   },
   chatHeader: {
+    minHeight: 56,
     display: "flex",
     alignItems: "center",
-    padding: "10px 14px",
-    borderBottom: "1px solid #f0f0f0",
+    padding: "0 16px",
+    borderBottom: "1px solid #dfe6f0",
     background: "#fff",
+  },
+  chatName: {
+    fontWeight: 850,
+    fontSize: 14,
+    color: "#0f172a",
+    whiteSpace: "nowrap",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+  },
+  chatMeta: {
+    fontSize: 11.5,
+    color: "#64748b",
+    marginTop: 2,
+  },
+  iconBtn: {
+    width: 30,
+    height: 30,
+    border: "1px solid #d8e1ee",
+    borderRadius: 8,
+    background: "#fff",
+    cursor: "pointer",
+    fontSize: 12,
+    color: "#475569",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
   },
   msgList: {
     flex: 1,
+    minHeight: 0,
     overflowY: "auto",
-    padding: "16px 16px 8px",
-    background: "#f8f9fa",
+    padding: 16,
+    background: "#f3f6fa",
+  },
+  msgRow: {
+    display: "flex",
+    alignItems: "flex-end",
+    gap: 7,
+    marginBottom: 9,
+  },
+  msgRowMe: {
+    flexDirection: "row-reverse",
+  },
+  msgBubbleWrap: {
+    maxWidth: "66%",
+  },
+  msgSender: {
+    margin: "0 0 3px 4px",
+    color: "#64748b",
+    fontSize: 11,
+  },
+  msgBubble: {
+    padding: "8px 12px",
+    borderRadius: 16,
+    background: "#fff",
+    color: "#111827",
+    border: "1px solid #e5eaf2",
+    fontSize: 14,
+    lineHeight: 1.5,
+    wordBreak: "break-word",
+    boxShadow: "0 2px 8px rgba(15,23,42,0.04)",
+  },
+  msgBubbleMe: {
+    borderColor: "#2563eb",
+    background: "#2563eb",
+    color: "#fff",
+  },
+  msgTime: {
+    marginTop: 3,
+    color: "#94a3b8",
+    fontSize: 10.5,
+  },
+  msgTimeMe: {
+    textAlign: "right",
+  },
+  inputBar: {
+    display: "flex",
+    alignItems: "flex-end",
+    gap: 8,
+    padding: "10px 14px",
+    borderTop: "1px solid #dfe6f0",
+    background: "#fff",
+  },
+  textarea: {
+    flex: 1,
+    maxHeight: 110,
+    minHeight: 38,
+    boxSizing: "border-box",
+    resize: "none",
+    padding: "9px 13px",
+    border: "1px solid #d8e1ee",
+    borderRadius: 10,
+    color: "#111827",
+    fontSize: 14,
+    fontFamily: "inherit",
+    lineHeight: 1.45,
+    outline: "none",
+  },
+  sendBtn: {
+    width: 38,
+    height: 38,
+    flexShrink: 0,
+    border: "none",
+    borderRadius: 10,
+    background: "#2563eb",
+    color: "#fff",
+    cursor: "pointer",
+    fontSize: 15,
+    fontWeight: 850,
   },
   emptyPanel: {
     flex: 1,
@@ -1207,41 +1188,48 @@ const S = {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
+    color: "#94a3b8",
+    textAlign: "center",
   },
-  inputBar: {
-    display: "flex",
-    alignItems: "flex-end",
-    gap: 8,
-    padding: "10px 14px",
-    borderTop: "1px solid #f0f0f0",
+  emptyTitle: {
+    margin: 0,
+    color: "#475569",
+    fontSize: 15,
+    fontWeight: 800,
+  },
+  emptySub: {
+    margin: "6px 0 0",
+    color: "#94a3b8",
+    fontSize: 12.5,
+  },
+  centerHint: {
+    textAlign: "center",
+    padding: 32,
+    color: "#94a3b8",
+    fontSize: 13,
+  },
+  errorBox: {
+    padding: 16,
+    color: "#b91c1c",
+    fontSize: 12,
+    textAlign: "center",
+  },
+  retryBtn: {
+    marginTop: 8,
+    padding: "5px 10px",
+    border: "1px solid #d8e1ee",
+    borderRadius: 8,
     background: "#fff",
-  },
-  textarea: {
-    flex: 1,
-    border: "1px solid #e0e0e0",
-    borderRadius: 20,
-    padding: "9px 14px",
-    fontSize: 14,
-    resize: "none",
-    outline: "none",
-    fontFamily: "inherit",
-    lineHeight: 1.5,
-    maxHeight: 100,
-    overflowY: "auto",
-  },
-  sendBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: "50%",
-    background: "#0068ff",
-    color: "#fff",
-    border: "none",
+    color: "#475569",
     cursor: "pointer",
-    fontSize: 16,
-    flexShrink: 0,
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    transition: "opacity 0.15s",
+    fontSize: 12,
+    fontWeight: 750,
+  },
+  inlineError: {
+    padding: "6px 12px",
+    background: "#fef2f2",
+    color: "#b91c1c",
+    fontSize: 12,
+    borderTop: "1px solid #fecaca",
   },
 };

@@ -1062,3 +1062,322 @@
 .accTriggerChevron {
   color: rgba(255, 255, 255, 0.65) !important;
 }
+/* Professional commercial tool theme */
+:root {
+  --sidebar-width: 246px;
+
+  --bg1: #ffffff;
+  --bg2: #f5f7fb;
+  --bg3: #eef2f7;
+
+  --border: #e1e7ef;
+  --border2: #cbd5e1;
+
+  --text1: #111827;
+  --text2: #4b5563;
+  --text3: #8a94a6;
+
+  --primary: #2563eb;
+  --primary2: #1d4ed8;
+  --success: #16a34a;
+  --danger: #dc2626;
+
+  --shadow: 0 20px 50px rgba(15, 23, 42, 0.12);
+  --soft-shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
+
+  --sidebar-bg: #0f172a;
+  --sidebar-bg2: #111c33;
+  --sidebar-hover: rgba(255, 255, 255, 0.075);
+  --sidebar-active: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.1);
+  --sidebar-text: rgba(255, 255, 255, 0.82);
+  --sidebar-text2: rgba(255, 255, 255, 0.5);
+  --sidebar-accent: #60a5fa;
+}
+
+.app {
+  background:
+    radial-gradient(circle at top left, rgba(37, 99, 235, 0.08), transparent 30%),
+    linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
+  color: var(--text1);
+}
+
+/* Sidebar */
+.sidebar {
+  background: linear-gradient(180deg, var(--sidebar-bg) 0%, var(--sidebar-bg2) 100%) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: 10px 0 32px rgba(15, 23, 42, 0.2) !important;
+}
+
+.sidebarLogo {
+  background: transparent !important;
+  border-bottom: 1px solid var(--sidebar-border) !important;
+  padding: 18px 14px;
+}
+
+.sidebarLogo img {
+  box-shadow: 0 10px 22px rgba(37, 99, 235, 0.28);
+}
+
+.sidebarBrand {
+  color: #ffffff !important;
+  font-weight: 850;
+  letter-spacing: 0;
+}
+
+.sidebarVersion {
+  color: var(--sidebar-text2) !important;
+}
+
+.sidebarToggleBtn {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.13) !important;
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+.sidebarToggleBtn:hover {
+  background: #ffffff !important;
+  color: #0f172a !important;
+}
+
+.sidebarNav {
+  padding: 12px 10px;
+}
+
+.sidebarItem {
+  color: var(--sidebar-text) !important;
+  border: 1px solid transparent !important;
+  border-radius: 10px;
+  min-height: 42px;
+}
+
+.sidebarItem:hover {
+  background: var(--sidebar-hover) !important;
+  color: #ffffff !important;
+}
+
+.sidebarItemActive {
+  background: var(--sidebar-active) !important;
+  color: #0f172a !important;
+  border-color: rgba(255, 255, 255, 0.88) !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18) !important;
+}
+
+.sidebarItemIcon {
+  background: rgba(255, 255, 255, 0.09) !important;
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+.sidebarItemActive .sidebarItemIcon {
+  background: #eff6ff !important;
+  color: var(--primary) !important;
+}
+
+.sidebarItemLabel {
+  color: inherit !important;
+  font-weight: 750;
+}
+
+.sidebarChevron {
+  color: rgba(255, 255, 255, 0.45) !important;
+}
+
+.sidebarItemActive .sidebarChevron {
+  color: #64748b !important;
+}
+
+.sidebarSubGroup {
+  border-left-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.sidebarSub {
+  color: rgba(255, 255, 255, 0.58) !important;
+  border-radius: 8px;
+}
+
+.sidebarSub:hover {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: #ffffff !important;
+}
+
+.sidebarSubActive {
+  background: rgba(96, 165, 250, 0.16) !important;
+  color: #bfdbfe !important;
+  font-weight: 750;
+}
+
+.sidebarSubDot {
+  background: rgba(255, 255, 255, 0.32) !important;
+}
+
+.sidebarSubActive .sidebarSubDot {
+  background: #60a5fa !important;
+  box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.16) !important;
+}
+
+.sidebarFooter {
+  background: transparent !important;
+  border-top: 1px solid var(--sidebar-border) !important;
+}
+
+/* Top bar */
+.topBar {
+  background: rgba(255, 255, 255, 0.88);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.02);
+}
+
+.topBarToggle {
+  border-radius: 9px;
+}
+
+.topBarToggle:hover {
+  background: #eff6ff;
+  color: var(--primary);
+  border-color: rgba(37, 99, 235, 0.32);
+}
+
+.breadcrumbNav {
+  color: #0f172a;
+}
+
+.breadcrumbSub {
+  color: var(--primary);
+}
+
+/* Account dropdown in sidebar */
+.accTrigger,
+.userBadge {
+  background: rgba(255, 255, 255, 0.075) !important;
+  border-color: rgba(255, 255, 255, 0.13) !important;
+  border-radius: 11px;
+}
+
+.accTrigger:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+  box-shadow: none;
+}
+
+.accTriggerName,
+.userBadgeName {
+  color: #ffffff !important;
+}
+
+.accTriggerPhone,
+.userBadgeDays,
+.accTriggerChevron {
+  color: rgba(255, 255, 255, 0.48) !important;
+}
+
+.accTriggerBadge {
+  background: #3b82f6;
+}
+
+/* Dropdown panel */
+.accPanel {
+  border-radius: 12px;
+  border-color: #dbe3ee;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+}
+
+.accPanelHead {
+  background: #f8fafc;
+}
+
+.accRow {
+  border-radius: 8px;
+}
+
+.accRow:hover {
+  background: #f1f5f9;
+}
+
+.accRowSel {
+  background: #eff6ff !important;
+}
+
+/* Main content */
+.accountPage {
+  padding: 22px 24px;
+}
+
+.accountPageTitle {
+  font-size: 18px;
+  font-weight: 850;
+  color: #0f172a;
+}
+
+.accountPageHint {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: var(--border);
+  color: #64748b;
+  border-radius: 9px;
+}
+
+/* Table */
+.accountPageTable {
+  border-radius: 14px;
+  border-color: #dde5ef;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.08);
+}
+
+.accTable th {
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+
+.accTable td {
+  border-bottom-color: #edf1f6;
+}
+
+.accTable tbody tr:hover {
+  background: #f8fbff;
+}
+
+.accTableRowSel {
+  background: #eff6ff !important;
+}
+
+.accTableName {
+  color: #111827;
+}
+
+/* Status */
+.runningBadge {
+  background: #ecfdf5;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+/* Buttons and small actions */
+.logoutBtn:hover {
+  background: #fee2e2;
+  color: var(--danger);
+}
+
+.logoutConfirmYes {
+  background: var(--danger);
+}
+
+.logoutConfirmNo {
+  background: #e5e7eb;
+  color: #374151;
+}
+
+/* Mobile polish */
+@media (max-width: 639px) {
+  .sidebar {
+    width: 278px !important;
+    min-width: 278px !important;
+  }
+
+  .accountPage {
+    padding: 12px;
+  }
+
+  .topBar {
+    background: rgba(255, 255, 255, 0.94);
+  }
+}

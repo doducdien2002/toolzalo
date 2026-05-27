@@ -457,8 +457,17 @@ export const useStore = create((set, get) => {
         const snap = await getDocs(
           collection(db, "users", resolvedUid, "accounts")
         );
-        const accounts = snap.docs.map(d => ({ accountId: d.id, ...d.data() }));
-        set({ accounts });
+      const accounts = snap.docs.map(d => ({ accountId: d.id, ...d.data() }));
+
+const selectedAccountIds = get().selectedAccountIds;
+const validIds = new Set(accounts.map((a) => a.accountId));
+const nextSelected = selectedAccountIds.filter((id) => validIds.has(id));
+
+if (!nextSelected.length && accounts.length === 1) {
+  nextSelected.push(accounts[0].accountId);
+}
+
+set({ accounts, selectedAccountIds: nextSelected });
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Lấy tài khoản thất bại: ${err.message}` });
       }
@@ -563,7 +572,10 @@ export const useStore = create((set, get) => {
     },
 
     setAccounts:           (accounts)           => set({ accounts }),
-    setSelectedAccountIds: (selectedAccountIds) => set({ selectedAccountIds }),
+   setSelectedAccountIds: (selectedAccountIds) => {
+  const ids = [...new Set((selectedAccountIds || []).map(String).filter(Boolean))];
+  set({ selectedAccountIds: ids });
+},
 
     toggleSelectAccount: (accountId) => {
       set((s) => ({
