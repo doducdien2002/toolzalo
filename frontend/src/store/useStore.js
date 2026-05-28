@@ -58,10 +58,27 @@ function isRealInteractionMessage(msg) {
   return !!msg && (!!msg.content || getMsgAttachments(msg).length > 0);
 }
 
+function messageFingerprint(msg = {}) {
+  const attachments = getMsgAttachments(msg)
+    .map((att) => att.url || att.previewUrl || att.hdUrl || att.name || "")
+    .filter(Boolean)
+    .sort()
+    .join("|");
+  const timeBucket = Math.floor(Number(msg.timestamp || 0) / 10000);
+  return [
+    msg.accountId || "",
+    msg.threadId || "",
+    msg.type || "user",
+    String(msg.content || "").trim(),
+    attachments,
+    timeBucket,
+  ].join("::");
+}
+
 function uniqueMessages(messages = []) {
   const map = new Map();
   messages.filter(isRealInteractionMessage).forEach((msg) => {
-    const key = String(msg.msgId || `${msg.threadId || ""}_${msg.timestamp || ""}_${msg.content || ""}`);
+    const key = messageFingerprint(msg) || String(msg.msgId || `${msg.threadId || ""}_${msg.timestamp || ""}_${msg.content || ""}`);
     if (!map.has(key)) map.set(key, msg);
   });
   return [...map.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
@@ -400,12 +417,17 @@ function handleActionResult(result, store) {
   const hasSuccess = actions.some(a => a.success);
   if (hasSuccess) {
     const successBadges = badges.filter(b => b.success);
-    const sentMessages = [
+    const persistedMessages = [
       ...(Array.isArray(result.sentMessages) ? result.sentMessages : []),
       ...actions.flatMap(a => Array.isArray(a.sentMessages) ? a.sentMessages : (a.chatMessage ? [a.chatMessage] : [])),
+    ].filter(Boolean);
+    const hasPersistedText = persistedMessages.some((msg) => String(msg.content || "").trim());
+    const hasPersistedImage = persistedMessages.some((msg) => getMsgAttachments(msg).some((att) => att.type === "image"));
+    const sentMessages = [
+      ...persistedMessages,
       ...actions.flatMap((a) => {
         if (!a.success) return [];
-        if (a.action === "sendMessage" && a.content) {
+        if (a.action === "sendMessage" && a.content && !hasPersistedText) {
           return [{
             msgId: `interaction_text_${result.accountId}_${result.threadId || userId}_${result.timestamp || Date.now()}`,
             accountId: result.accountId || "",
@@ -422,7 +444,7 @@ function handleActionResult(result, store) {
             timestamp: result.timestamp ? new Date(result.timestamp).getTime() : Date.now(),
           }];
         }
-        if (a.action === "sendImage" && Array.isArray(a.images) && a.images.length) {
+        if (a.action === "sendImage" && Array.isArray(a.images) && a.images.length && !hasPersistedImage) {
           return [{
             msgId: `interaction_image_${result.accountId}_${result.threadId || userId}_${result.timestamp || Date.now()}`,
             accountId: result.accountId || "",

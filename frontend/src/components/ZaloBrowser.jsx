@@ -118,7 +118,20 @@ function messageRank(message) {
 function mergeMessages(messages = []) {
   const map = new Map();
   messages.filter(Boolean).forEach((msg) => {
-    const key = String(msg.msgId || `${msg.threadId || ""}_${msg.timestamp || ""}_${msg.content || ""}`);
+    const attachments = getMessageAttachments(msg)
+      .map((att) => att.url || att.previewUrl || att.hdUrl || att.name || "")
+      .filter(Boolean)
+      .sort()
+      .join("|");
+    const timeBucket = Math.floor(Number(msg.timestamp || 0) / 10000);
+    const key = [
+      msg.accountId || "",
+      msg.threadId || "",
+      msg.type || "user",
+      String(msg.content || "").trim(),
+      attachments,
+      timeBucket,
+    ].join("::") || String(msg.msgId || `${msg.threadId || ""}_${msg.timestamp || ""}_${msg.content || ""}`);
     if (!map.has(key)) map.set(key, msg);
   });
   return [...map.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));

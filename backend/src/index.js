@@ -228,6 +228,7 @@ app.get("/api/chat/conversations", async (req, res) => {
 
     const hydratedConversations = mergeConversations(conversations)
       .map(withStoredLastMessage)
+      .filter((conversation) => type !== "user" || !!conversation.lastMessage)
       .sort((a, b) => (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0));
 
     conversationCache.set(cacheKey, {
