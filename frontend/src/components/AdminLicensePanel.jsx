@@ -283,6 +283,23 @@ export function AdminLicensePanel({ currentUser }) {
     await setUserForceLogout(uid, reason);
   };
 
+  const syncActiveKeyToUser = async (item, extra = {}) => {
+    const expiresAt = toDate(item.expiresAt);
+    if (!item.ownerUid || !expiresAt) return false;
+
+    const status = statusOf(item);
+    await syncUserExpiry(item, expiresAt, {
+      status,
+      ...extra,
+    });
+    if (status === "expired") {
+      await setUserForceLogout(item.ownerUid, "TÃ i khoáº£n Ä‘Ã£ háº¿t háº¡n sá»­ dá»¥ng.");
+    } else if (status === "active") {
+      await clearUserForceLogout(item.ownerUid);
+    }
+    return true;
+  };
+
   const activateKey = async (item) => {
     setError("");
     const base = new Date();
@@ -349,11 +366,17 @@ export function AdminLicensePanel({ currentUser }) {
         status,
         updatedAt: serverTimestamp(),
       });
+      const syncedActiveKey = status === "active"
+        ? await syncActiveKeyToUser({ ...item, status: "active" })
+        : false;
+
       if (item.ownerUid) {
-        await setDoc(doc(db, "users", item.ownerUid), {
-          status,
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
+        if (!syncedActiveKey) {
+          await setDoc(doc(db, "users", item.ownerUid), {
+            status,
+            updatedAt: serverTimestamp(),
+          }, { merge: true });
+        }
         if (status === "paused") {
           await setUserForceLogout(item.ownerUid, "Tài khoản đã bị tạm khóa.");
         } else if (status === "expired") {

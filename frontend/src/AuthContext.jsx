@@ -151,6 +151,7 @@ export function AuthProvider({ children }) {
     const userDocRef = doc(db, "users", user.uid);
     const unsubUser = onSnapshot(
       userDocRef,
+      { includeMetadataChanges: true },
       (snap) => {
         const data = snap.exists() ? snap.data() : {};
         const nextUserInfo = {
@@ -160,6 +161,8 @@ export function AuthProvider({ children }) {
           ...data,
         };
         setUserInfo(nextUserInfo);
+
+        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
 
         if (!isLoggingInRef.current) {
           const blockReason = getLicenseBlockReason(nextUserInfo, user);
