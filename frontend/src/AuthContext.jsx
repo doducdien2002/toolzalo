@@ -45,6 +45,14 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (!user) return;
 
+    setDoc(doc(db, "users", user.uid), {
+      email: user.email || "",
+      displayName: user.displayName || user.email?.split("@")[0] || "",
+      lastSeenAt: new Date().toISOString(),
+    }, { merge: true }).catch((err) => {
+      console.error("[AuthProvider] Không thể cập nhật user profile:", err.message);
+    });
+
     // Set uid vào store để fetchMembers biết dùng uid nào khi load Firestore
     useStore.getState().setCurrentUid(user.uid);
     useStore.getState().fetchAccounts(user.uid);

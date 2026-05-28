@@ -99,8 +99,14 @@ function formatTime(ts) {
 
 function resolveMediaUrl(url) {
   if (!url) return "";
-  if (/^https?:\/\//i.test(url) || url.startsWith("data:") || url.startsWith("blob:")) return url;
-  return `${BACKEND_URL}${url.startsWith("/") ? "" : "/"}${url}`;
+  const normalized = String(url).replace(/\\/g, "/");
+  if (/^https?:\/\//i.test(normalized) || normalized.startsWith("data:") || normalized.startsWith("blob:")) {
+    return normalized;
+  }
+
+  const uploadIndex = normalized.lastIndexOf("uploads/");
+  const mediaPath = uploadIndex >= 0 ? normalized.slice(uploadIndex) : normalized;
+  return `${BACKEND_URL}${mediaPath.startsWith("/") ? "" : "/"}${mediaPath}`;
 }
 
 function getMessageAttachments(msg) {
@@ -108,11 +114,13 @@ function getMessageAttachments(msg) {
 }
 
 function getMessageImages(msg) {
-  return getMessageAttachments(msg).filter((att) => att.type === "image" && (att.url || att.previewUrl || att.hdUrl));
+  return getMessageAttachments(msg)
+    .filter((att) => att.type === "image" && (att.url || att.previewUrl || att.hdUrl || att.value));
 }
 
 function getMessageStickers(msg) {
-  return getMessageAttachments(msg).filter((att) => att.type === "sticker" && (att.url || att.previewUrl || att.hdUrl));
+  return getMessageAttachments(msg)
+    .filter((att) => att.type === "sticker" && (att.url || att.previewUrl || att.hdUrl || att.value));
 }
 
 function getMessagePreview(msg) {
@@ -320,7 +328,7 @@ function Avatar({ src, name, size = 40, style = {} }) {
   if (src && !err) {
     return (
       <img
-        src={src}
+        src={resolveMediaUrl(src)}
         alt=""
         onError={() => setErr(true)}
         style={{
@@ -767,7 +775,7 @@ function ChatPanel({
                           {images.map((img, imgIdx) => (
                             <img
                               key={`${img.url || img.previewUrl || img.hdUrl}_${imgIdx}`}
-                              src={resolveMediaUrl(img.hdUrl || img.url || img.previewUrl)}
+                              src={resolveMediaUrl(img.previewUrl || img.url || img.hdUrl || img.value)}
                               alt={img.name || "Ảnh đã gửi"}
                               style={S.msgImage}
                               loading="lazy"
@@ -781,7 +789,7 @@ function ChatPanel({
                           {stickers.map((sticker, stickerIdx) => (
                             <img
                               key={`${sticker.url || sticker.previewUrl || sticker.hdUrl}_${stickerIdx}`}
-                              src={resolveMediaUrl(sticker.url || sticker.previewUrl || sticker.hdUrl)}
+                              src={resolveMediaUrl(sticker.previewUrl || sticker.url || sticker.hdUrl || sticker.value)}
                               alt={sticker.name || "Sticker"}
                               style={S.msgSticker}
                               loading="lazy"

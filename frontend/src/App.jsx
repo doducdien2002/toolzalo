@@ -280,6 +280,25 @@ function AccountDropdown({ socket, onAccountAdded }) {
   );
 }
  
+function toLicenseDate(value) {
+  if (!value) return null;
+  if (typeof value.toDate === "function") return value.toDate();
+  if (typeof value === "object" && typeof value.seconds === "number") {
+    return new Date(value.seconds * 1000);
+  }
+  if (typeof value === "number") {
+    return new Date(value < 1e12 ? value * 1000 : value);
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function getRemainingLicenseDays(expiresAt) {
+  const expires = toLicenseDate(expiresAt);
+  if (!expires) return null;
+  return Math.max(0, Math.ceil((expires.getTime() - Date.now()) / 86400000));
+}
+
 /* ─────────────────────────────────────────────
    USER BADGE
    ───────────────────────────────────────────── */
@@ -290,15 +309,7 @@ function UserBadge() {
  
   const displayName = userInfo?.displayName || user.displayName || user.email?.split("@")[0] || "User";
  
-  let daysLeft = null;
-  if (userInfo?.expiresAt) {
-    const now     = new Date();
-    const expires = typeof userInfo.expiresAt.toDate === "function"
-      ? userInfo.expiresAt.toDate()
-      : new Date(userInfo.expiresAt);
-    const diff    = Math.ceil((expires - now) / (1000 * 60 * 60 * 24));
-    daysLeft = diff > 0 ? diff : 0;
-  }
+  const daysLeft = getRemainingLicenseDays(userInfo?.expiresAt);
  
   return (
     <div className={styles.userBadge}>
@@ -326,14 +337,12 @@ function UserBadge() {
 
 function LicenseStatusBadge() {
   const { userInfo } = useAuth();
-  if (!userInfo?.expiresAt) {
+  const days = getRemainingLicenseDays(userInfo?.expiresAt);
+
+  if (days === null) {
     return <div className={styles.licenseTopBadgeMuted}>Chưa có hạn dùng</div>;
   }
 
-  const expires = typeof userInfo.expiresAt.toDate === "function"
-    ? userInfo.expiresAt.toDate()
-    : new Date(userInfo.expiresAt);
-  const days = Math.max(0, Math.ceil((expires - new Date()) / (1000 * 60 * 60 * 24)));
   const urgent = days <= 3;
 
   return (
