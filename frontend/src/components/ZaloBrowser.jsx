@@ -4,6 +4,81 @@ import { useStore } from "../store/useStore";
 import { API_URL, BACKEND_URL } from "../config/backend";
 
 const API = API_URL;
+const LEGACY_IMPORTANT_LABELS_KEY = "zaloImportantConversations:v1";
+const CONVERSATION_LABELS_KEY = "zaloConversationLabels:v1";
+
+const CHAT_LABEL_OPTIONS = [
+  { id: "customer", name: "Khách hàng", color: "#ef4444" },
+  { id: "family", name: "Gia đình", color: "#ec4899" },
+  { id: "work", name: "Công việc", color: "#f97316" },
+  { id: "friend", name: "Bạn bè", color: "#eab308" },
+  { id: "reply_later", name: "Trả lời sau", color: "#22c55e" },
+  { id: "colleague", name: "Đồng nghiệp", color: "#0ea5e9" },
+  { id: "important", name: "Quan trọng", color: "#8b5cf6" },
+  { id: "potential", name: "Tiềm năng", color: "#14b8a6" },
+  { id: "closed", name: "Đã chốt", color: "#10b981" },
+  { id: "call_back", name: "Cần gọi", color: "#f59e0b" },
+  { id: "vip", name: "VIP", color: "#e11d48" },
+  { id: "follow_up", name: "Theo dõi", color: "#6366f1" },
+];
+
+const CHAT_LABEL_MAP = Object.fromEntries(CHAT_LABEL_OPTIONS.map((label) => [label.id, label]));
+
+function conversationKey(convOrAccountId, threadId) {
+  if (typeof convOrAccountId === "object") {
+    return `${convOrAccountId.ownerAccountId || convOrAccountId.accountId || ""}:${convOrAccountId.threadId || ""}`;
+  }
+  return `${convOrAccountId || ""}:${threadId || ""}`;
+}
+
+function normalizeConversationLabels(labels) {
+  const normalized = {};
+  Object.entries(labels || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      const ids = value.filter((id) => CHAT_LABEL_MAP[id]);
+      if (ids.length) normalized[key] = [...new Set(ids)];
+      return;
+    }
+
+    if (value && typeof value === "object") {
+      normalized[key] = ["important"];
+    }
+  });
+  return normalized;
+}
+
+function loadConversationLabels() {
+  try {
+    const raw = localStorage.getItem(CONVERSATION_LABELS_KEY);
+    if (raw) return normalizeConversationLabels(JSON.parse(raw));
+
+    const legacy = localStorage.getItem(LEGACY_IMPORTANT_LABELS_KEY);
+    return legacy ? normalizeConversationLabels(JSON.parse(legacy)) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveConversationLabels(labels) {
+  try {
+    localStorage.setItem(CONVERSATION_LABELS_KEY, JSON.stringify(labels || {}));
+  } catch {}
+}
+
+function getConversationLabelIds(labelState = {}, conv) {
+  if (!conv) return [];
+  return labelState[conversationKey(conv)] || [];
+}
+
+function getConversationLabels(labelState = {}, conv) {
+  return getConversationLabelIds(labelState, conv)
+    .map((id) => CHAT_LABEL_MAP[id])
+    .filter(Boolean);
+}
+
+function withAlpha(hex, alpha = "18") {
+  return `${hex}${alpha}`;
+}
 
 function timeAgo(ts) {
   if (!ts || ts <= 0) return "";
@@ -36,20 +111,33 @@ function getMessageImages(msg) {
   return getMessageAttachments(msg).filter((att) => att.type === "image" && (att.url || att.previewUrl || att.hdUrl));
 }
 
+function getMessageStickers(msg) {
+  return getMessageAttachments(msg).filter((att) => att.type === "sticker" && (att.url || att.previewUrl || att.hdUrl));
+}
+
 function getMessagePreview(msg) {
   if (!msg) return "—";
   const images = getMessageImages(msg);
+  const stickers = getMessageStickers(msg);
+  const prefix = msg.isMe ? "Bạn: " : `${msg.senderName ? `${msg.senderName}: ` : "Tin đến: "}`;
+  const withDirection = (text) => `${prefix}${text}`;
 
   if (msg.content) {
-    return images.length
+    if (!images.length && stickers.length) {
+      return withDirection(`${msg.content} · ${stickers.length === 1 ? "Nhãn dán" : `${stickers.length} nhãn dán`}`);
+    }
+    const text = images.length
       ? `${msg.content} · ${images.length === 1 ? "Đã gửi 1 ảnh" : `Đã gửi ${images.length} ảnh`}`
       : msg.content;
+    return withDirection(text);
   }
 
-  if (images.length) return images.length === 1 ? "Đã gửi 1 ảnh" : `Đã gửi ${images.length} ảnh`;
+  if (images.length) return withDirection(images.length === 1 ? "Đã gửi 1 ảnh" : `Đã gửi ${images.length} ảnh`);
+
+  if (stickers.length) return withDirection(stickers.length === 1 ? "Nhãn dán" : `${stickers.length} nhãn dán`);
 
   const attachments = getMessageAttachments(msg);
-  if (attachments.length) return "[Ảnh / Tệp]";
+  if (attachments.length) return withDirection("[Ảnh / Tệp]");
 
   return "—";
 }
@@ -115,11 +203,99 @@ function messageRank(message) {
   return message.isPlaceholder ? 1 : isRealMessage(message) ? 3 : 2;
 }
 
+function attachmentKey(att = {}) {
+  return att.url || att.previewUrl || att.hdUrl || att.name || "";
+}
+
+function sameMessageScope(a = {}, b = {}) {
+  return String(a.accountId || "") === String(b.accountId || "") &&
+    String(a.threadId || "") === String(b.threadId || "") &&
+    String(a.type || "user") === String(b.type || "user") &&
+    !!a.isMe === !!b.isMe;
+}
+
+function mergeAttachmentLists(...lists) {
+  const map = new Map();
+  lists.flat().filter(Boolean).forEach((att, idx) => {
+    const key = attachmentKey(att) || `${att.type || "file"}_${idx}`;
+    if (!map.has(key)) map.set(key, att);
+  });
+  return [...map.values()];
+}
+
+function collapseSplitImageMessages(messages = []) {
+  const sorted = [...messages].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  const removed = new Set();
+
+  for (let i = 0; i < sorted.length; i++) {
+    if (removed.has(i)) continue;
+
+    const current = sorted[i];
+    const currentAttachments = getMessageAttachments(current);
+    if (!currentAttachments.length) continue;
+
+    const currentContent = String(current.content || "").trim();
+
+    for (let j = 0; j < sorted.length; j++) {
+      if (i === j || removed.has(j)) continue;
+
+      const other = sorted[j];
+      if (!sameMessageScope(current, other)) continue;
+
+      const otherContent = String(other.content || "").trim();
+      const otherAttachments = getMessageAttachments(other);
+      const closeEnough = Math.abs(Number(current.timestamp || 0) - Number(other.timestamp || 0)) <= 20000;
+      if (!closeEnough) continue;
+
+      if (!currentContent && otherContent && !otherAttachments.length) {
+        sorted[i] = {
+          ...current,
+          content: otherContent,
+          timestamp: Math.max(Number(current.timestamp || 0), Number(other.timestamp || 0)),
+          senderName: current.senderName || other.senderName,
+          receiverName: current.receiverName || other.receiverName,
+          memberName: current.memberName || other.memberName,
+        };
+        removed.add(j);
+        break;
+      }
+
+      if (currentContent && otherContent === currentContent && otherAttachments.length) {
+        sorted[i] = {
+          ...current,
+          attachments: mergeAttachmentLists(currentAttachments, otherAttachments),
+          timestamp: Math.max(Number(current.timestamp || 0), Number(other.timestamp || 0)),
+        };
+        removed.add(j);
+      }
+
+      if (currentContent && currentAttachments.length && !otherContent && otherAttachments.length) {
+        removed.add(j);
+      }
+
+      if (!currentContent && currentAttachments.length && otherContent && otherAttachments.length) {
+        sorted[j] = {
+          ...other,
+          timestamp: Math.max(Number(current.timestamp || 0), Number(other.timestamp || 0)),
+        };
+        removed.add(i);
+        break;
+      }
+
+      if (currentContent && currentContent === otherContent && !otherAttachments.length) {
+        removed.add(j);
+      }
+    }
+  }
+
+  return sorted.filter((_, idx) => !removed.has(idx));
+}
+
 function mergeMessages(messages = []) {
   const map = new Map();
-  messages.filter(Boolean).forEach((msg) => {
+  collapseSplitImageMessages(messages.filter(Boolean)).forEach((msg) => {
     const attachments = getMessageAttachments(msg)
-      .map((att) => att.url || att.previewUrl || att.hdUrl || att.name || "")
+      .map(attachmentKey)
       .filter(Boolean)
       .sort()
       .join("|");
@@ -286,13 +462,31 @@ function AccountSelect({ accounts, selectedAccIds, onChange, disabled }) {
   );
 }
 
-function ChatPanel({ socket, conv, accountId, accountName }) {
+function ChatPanel({
+  socket,
+  conv,
+  accountId,
+  accountName,
+  conversationLabels,
+  onToggleLabel,
+}) {
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [input, setInput] = useState("");
   const [error, setError] = useState(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [labelMenuOpen, setLabelMenuOpen] = useState(false);
+  const fileInputRef = useRef(null);
   const bottomRef = useRef(null);
+  const selectedLabels = useMemo(
+    () => getConversationLabels(conversationLabels, conv),
+    [conversationLabels, conv]
+  );
+  const selectedLabelIds = useMemo(
+    () => new Set(selectedLabels.map((label) => label.id)),
+    [selectedLabels]
+  );
 
   const fetchMessages = useCallback(async () => {
     if (!conv || !accountId) return;
@@ -339,6 +533,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
   useEffect(() => {
     setMessages([]);
     setInput("");
+    setLabelMenuOpen(false);
     fetchMessages();
   }, [fetchMessages]);
 
@@ -356,7 +551,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
       setMessages((prev) => {
         const exists = prev.some((m) => m.msgId && message?.msgId && m.msgId === message.msgId);
         if (exists) return prev;
-        return [...prev, message];
+        return mergeMessages([...prev, message]);
       });
     };
 
@@ -404,6 +599,59 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
     }
   };
 
+  const handleImageSelect = async (event) => {
+    const files = Array.from(event.target.files || []);
+    if (!files.length || sending || uploadingImage) return;
+
+    if (!conv?.threadId || !accountId) {
+      setError("Chưa chọn hội thoại hợp lệ để gửi ảnh. Hãy chọn lại tài khoản và cuộc trò chuyện.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+
+    setUploadingImage(true);
+    setSending(true);
+    setError(null);
+
+    try {
+      const formData = new FormData();
+      files.forEach((file) => formData.append("images", file));
+
+      const uploadRes = await axios.post(`${API}/messages/upload-images`, formData);
+
+      if (!uploadRes.data?.success) {
+        throw new Error(uploadRes.data?.error || "Upload ảnh thất bại.");
+      }
+
+      const text = input.trim();
+      const imageSources = uploadRes.data.files || [];
+      if (!imageSources.length) {
+        throw new Error("Upload ảnh xong nhưng server không trả file để gửi.");
+      }
+
+      const res = await axios.post(`${API}/chat/send`, {
+        accountId,
+        threadId: conv.threadId,
+        type: conv.type,
+        message: text,
+        peerName: conv.name,
+        imageSources,
+      });
+
+      const sentMessages = res.data?.messages || (res.data?.message ? [res.data.message] : []);
+      if (sentMessages.length) {
+        setMessages((prev) => mergeMessages([...prev, ...sentMessages]));
+      }
+      setInput("");
+    } catch (err) {
+      setError(`Gửi ảnh thất bại: ${err?.response?.data?.error || err.message}`);
+    } finally {
+      setUploadingImage(false);
+      setSending(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
   if (!conv) {
     return (
       <div style={S.emptyPanel}>
@@ -420,10 +668,54 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
         <Avatar src={conv.avatar} name={conv.name} size={38} />
 
         <div style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
-          <div style={S.chatName}>{conv.name}</div>
+          <div style={S.chatNameRow}>
+            <div style={S.chatName}>{conv.name}</div>
+            {selectedLabels.slice(0, 3).map((label) => (
+              <span key={label.id} style={S.labelPill(label)}>
+                {label.name}
+              </span>
+            ))}
+          </div>
           <div style={S.chatMeta}>
             {conv.type === "group" ? "Nhóm" : "Cá nhân"} · via {conv.ownerName}
           </div>
+        </div>
+
+        <div style={S.labelMenuWrap}>
+          <button
+            onClick={() => setLabelMenuOpen((open) => !open)}
+            style={{
+              ...S.iconBtn,
+              ...(selectedLabels.length ? S.iconBtnImportant : {}),
+            }}
+            title="Gắn nhãn hội thoại"
+          >
+            🏷
+          </button>
+
+          {labelMenuOpen && (
+            <div style={S.labelMenu}>
+              <div style={S.labelMenuTitle}>Nhãn phân loại</div>
+              {CHAT_LABEL_OPTIONS.map((label) => {
+                const checked = selectedLabelIds.has(label.id);
+                return (
+                  <button
+                    key={label.id}
+                    type="button"
+                    onClick={() => onToggleLabel?.(conv, label.id)}
+                    style={{
+                      ...S.labelMenuItem,
+                      ...(checked ? S.labelMenuItemActive(label) : {}),
+                    }}
+                  >
+                    <span style={S.labelDot(label)} />
+                    <span style={S.labelMenuText}>{label.name}</span>
+                    <span style={S.labelMenuCheck}>{checked ? "✓" : ""}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <button onClick={fetchMessages} style={S.iconBtn} title="Tải lại">
@@ -464,6 +756,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
                 ) : (() => {
                   const images = getMessageImages(msg);
                   const attachments = getMessageAttachments(msg);
+                  const stickers = getMessageStickers(msg);
 
                   return (
                     <>
@@ -483,7 +776,21 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
                         </div>
                       )}
 
-                      {!msg.content && images.length === 0 && (
+                      {stickers.length > 0 && (
+                        <div style={S.msgStickerGrid}>
+                          {stickers.map((sticker, stickerIdx) => (
+                            <img
+                              key={`${sticker.url || sticker.previewUrl || sticker.hdUrl}_${stickerIdx}`}
+                              src={resolveMediaUrl(sticker.url || sticker.previewUrl || sticker.hdUrl)}
+                              alt={sticker.name || "Sticker"}
+                              style={S.msgSticker}
+                              loading="lazy"
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {!msg.content && images.length === 0 && stickers.length === 0 && (
                         <em style={{ opacity: 0.65 }}>
                           {attachments.length ? "[Ảnh / Tệp]" : "—"}
                         </em>
@@ -499,7 +806,7 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
                   ...(msg.isMe ? S.msgTimeMe : {}),
                 }}
               >
-                {msg.formattedTime || formatTime(msg.timestamp)}
+                {msg.isMe ? "Bạn gửi" : "Tin đến"} · {msg.formattedTime || formatTime(msg.timestamp)}
               </div>
             </div>
           </div>
@@ -511,6 +818,27 @@ function ChatPanel({ socket, conv, accountId, accountName }) {
       {error && <div style={S.inlineError}>⚠️ {error}</div>}
 
       <div style={S.inputBar}>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/gif,image/webp"
+          multiple
+          style={{ display: "none" }}
+          onChange={handleImageSelect}
+        />
+
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          disabled={sending || uploadingImage || !conv?.threadId || !accountId}
+          style={{
+            ...S.attachBtn,
+            opacity: sending || uploadingImage || !conv?.threadId || !accountId ? 0.45 : 1,
+          }}
+          title="Gửi ảnh"
+        >
+          {uploadingImage ? "..." : "🖼"}
+        </button>
+
         <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}
@@ -580,12 +908,20 @@ function mergeConversationLists(conversations) {
   return [...map.values()];
 }
 
-function ConversationList({ socket, accounts, activeConv, onSelect, extraConversations = [] }) {
+function ConversationList({
+  socket,
+  accounts,
+  activeConv,
+  onSelect,
+  extraConversations = [],
+  conversationLabels = {},
+}) {
   const [tab, setTab] = useState("user");
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
+  const [labelFilter, setLabelFilter] = useState("");
 
   const fetchingRef = useRef(false);
   const cooldownUntilRef = useRef(0);
@@ -748,9 +1084,20 @@ function ConversationList({ socket, accounts, activeConv, onSelect, extraConvers
       socket.off("action:result", handler);
     };
   }, [socket, fetchConversations, upsertConversation]);
-  const filtered = conversations.filter((c) =>
-    !search || c.name?.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = conversations
+    .filter((c) => {
+      const labels = getConversationLabelIds(conversationLabels, c);
+      const matchesLabel = !labelFilter || labels.includes(labelFilter);
+      const matchesSearch = !search || c.name?.toLowerCase().includes(search.toLowerCase());
+      return matchesLabel && matchesSearch;
+    })
+    .sort((a, b) => {
+      const importantDelta =
+        (getConversationLabelIds(conversationLabels, b).includes("important") ? 1 : 0) -
+        (getConversationLabelIds(conversationLabels, a).includes("important") ? 1 : 0);
+      if (importantDelta) return importantDelta;
+      return (b.lastMessage?.timestamp || 0) - (a.lastMessage?.timestamp || 0);
+    });
 
   return (
     <div style={S.convPanel}>
@@ -795,6 +1142,21 @@ function ConversationList({ socket, accounts, activeConv, onSelect, extraConvers
         />
       </div>
 
+      <div style={S.labelFilterWrap}>
+        <select
+          value={labelFilter}
+          onChange={(e) => setLabelFilter(e.target.value)}
+          style={S.labelFilterSelect}
+        >
+          <option value="">Tất cả nhãn</option>
+          {CHAT_LABEL_OPTIONS.map((label) => (
+            <option key={label.id} value={label.id}>
+              {label.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
       <div style={S.convList}>
         {loading && <div style={S.centerHint}>Đang tải...</div>}
 
@@ -818,6 +1180,7 @@ function ConversationList({ socket, accounts, activeConv, onSelect, extraConvers
           const isActive =
             activeConv?.threadId === conv.threadId &&
             activeConv?.ownerAccountId === conv.ownerAccountId;
+          const labels = getConversationLabels(conversationLabels, conv);
 
           return (
             <div
@@ -841,6 +1204,17 @@ function ConversationList({ socket, accounts, activeConv, onSelect, extraConvers
                   <span style={S.convName}>{conv.name}</span>
                   <span style={S.convTime}>{timeAgo(conv.lastMessage?.timestamp)}</span>
                 </div>
+
+                {labels.length > 0 && (
+                  <div style={S.convLabelRow}>
+                    {labels.slice(0, 3).map((label) => (
+                      <span key={label.id} style={S.labelPill(label)}>
+                        {label.name}
+                      </span>
+                    ))}
+                    {labels.length > 3 && <span style={S.moreLabelPill}>+{labels.length - 3}</span>}
+                  </div>
+                )}
 
                 <div style={S.convLast}>{getMessagePreview(conv.lastMessage)}</div>
                 <div style={S.convOwner}>via {conv.ownerName}</div>
@@ -866,6 +1240,32 @@ export function ZaloBrowser({ socket }) {
   const [fetchError, setFetchError] = useState(null);
   const [activeConv, setActiveConv] = useState(null);
   const [selectedAccIds, setSelectedAccIds] = useState([]);
+  const [conversationLabels, setConversationLabels] = useState(() => loadConversationLabels());
+
+  const toggleConversationLabel = useCallback((conv, labelId) => {
+    if (!conv) return;
+    if (!CHAT_LABEL_MAP[labelId]) return;
+    const key = conversationKey(conv);
+    setConversationLabels((current) => {
+      const next = { ...current };
+      const currentIds = new Set(next[key] || []);
+
+      if (currentIds.has(labelId)) {
+        currentIds.delete(labelId);
+      } else {
+        currentIds.add(labelId);
+      }
+
+      if (currentIds.size) {
+        next[key] = [...currentIds];
+      } else {
+        delete next[key];
+      }
+
+      saveConversationLabels(next);
+      return next;
+    });
+  }, []);
 
   const fetchBackendAccounts = useCallback(async () => {
     setFetching(true);
@@ -1093,6 +1493,7 @@ export function ZaloBrowser({ socket }) {
           activeConv={activeConv}
           onSelect={setActiveConv}
           extraConversations={interactionConversations}
+          conversationLabels={conversationLabels}
         />
       </aside>
 
@@ -1102,6 +1503,8 @@ export function ZaloBrowser({ socket }) {
           conv={activeConv}
           accountId={activeConv?.ownerAccountId}
           accountName={activeConv?.ownerName}
+          conversationLabels={conversationLabels}
+          onToggleLabel={toggleConversationLabel}
         />
       </main>
     </div>
@@ -1381,6 +1784,23 @@ const S = {
     background: "#fff",
     color: "#111827",
   },
+  labelFilterWrap: {
+    padding: "8px 10px",
+    borderBottom: "1px solid #edf2f7",
+    background: "#fff",
+  },
+  labelFilterSelect: {
+    width: "100%",
+    height: 32,
+    boxSizing: "border-box",
+    border: "1px solid #d8e1ee",
+    borderRadius: 8,
+    background: "#fff",
+    color: "#334155",
+    fontSize: 12.5,
+    fontWeight: 700,
+    outline: "none",
+  },
   convList: {
     flex: 1,
     minHeight: 0,
@@ -1414,6 +1834,51 @@ const S = {
     fontWeight: 800,
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
+  },
+  importantListPill: {
+    flexShrink: 0,
+    padding: "2px 6px",
+    borderRadius: 999,
+    background: "#fff7ed",
+    border: "1px solid #fed7aa",
+    color: "#c2410c",
+    fontSize: 10,
+    fontWeight: 800,
+    lineHeight: 1.2,
+  },
+  convLabelRow: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 4,
+    marginTop: 4,
+  },
+  labelPill: (label) => ({
+    display: "inline-flex",
+    alignItems: "center",
+    maxWidth: 104,
+    padding: "2px 6px",
+    borderRadius: 999,
+    background: withAlpha(label.color, "14"),
+    border: `1px solid ${withAlpha(label.color, "45")}`,
+    color: label.color,
+    fontSize: 10.5,
+    fontWeight: 850,
+    lineHeight: 1.2,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  }),
+  moreLabelPill: {
+    display: "inline-flex",
+    alignItems: "center",
+    padding: "2px 6px",
+    borderRadius: 999,
+    background: "#f1f5f9",
+    border: "1px solid #e2e8f0",
+    color: "#64748b",
+    fontSize: 10.5,
+    fontWeight: 850,
+    lineHeight: 1.2,
   },
   convTime: {
     flexShrink: 0,
@@ -1471,12 +1936,30 @@ const S = {
     background: "#fff",
   },
   chatName: {
+    minWidth: 0,
     fontWeight: 850,
     fontSize: 14,
     color: "#0f172a",
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
+  },
+  chatNameRow: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    minWidth: 0,
+  },
+  importantPill: {
+    flexShrink: 0,
+    padding: "2px 7px",
+    borderRadius: 999,
+    background: "#fff7ed",
+    border: "1px solid #fdba74",
+    color: "#c2410c",
+    fontSize: 10.5,
+    fontWeight: 850,
+    lineHeight: 1.2,
   },
   chatMeta: {
     fontSize: 11.5,
@@ -1495,6 +1978,79 @@ const S = {
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
+  },
+  iconBtnImportant: {
+    borderColor: "#fdba74",
+    background: "#fff7ed",
+    color: "#c2410c",
+  },
+  labelMenuWrap: {
+    position: "relative",
+    flexShrink: 0,
+    marginRight: 8,
+  },
+  labelMenu: {
+    position: "absolute",
+    top: 36,
+    right: 0,
+    zIndex: 80,
+    width: 220,
+    padding: 8,
+    border: "1px solid #d8e1ee",
+    borderRadius: 10,
+    background: "#fff",
+    boxShadow: "0 18px 40px rgba(15,23,42,0.18)",
+  },
+  labelMenuTitle: {
+    padding: "4px 6px 8px",
+    color: "#64748b",
+    fontSize: 11,
+    fontWeight: 900,
+    textTransform: "uppercase",
+    letterSpacing: "0.04em",
+  },
+  labelMenuItem: {
+    width: "100%",
+    minHeight: 32,
+    display: "flex",
+    alignItems: "center",
+    gap: 9,
+    padding: "6px 8px",
+    border: "1px solid transparent",
+    borderRadius: 8,
+    background: "#fff",
+    color: "#334155",
+    cursor: "pointer",
+    textAlign: "left",
+  },
+  labelMenuItemActive: (label) => ({
+    borderColor: withAlpha(label.color, "45"),
+    background: withAlpha(label.color, "10"),
+    color: label.color,
+  }),
+  labelDot: (label) => ({
+    width: 12,
+    height: 8,
+    flexShrink: 0,
+    borderRadius: 999,
+    background: label.color,
+  }),
+  labelMenuText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12.5,
+    fontWeight: 800,
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  },
+  labelMenuCheck: {
+    width: 16,
+    flexShrink: 0,
+    color: "inherit",
+    fontSize: 12,
+    fontWeight: 900,
+    textAlign: "center",
   },
   msgList: {
     flex: 1,
@@ -1546,6 +2102,20 @@ const S = {
     display: "block",
     background: "#e5eaf2",
   },
+  msgStickerGrid: {
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 6,
+  },
+  msgSticker: {
+    width: 96,
+    height: 96,
+    objectFit: "contain",
+    display: "block",
+    borderRadius: 8,
+    background: "transparent",
+  },
   msgBubbleMe: {
     borderColor: "#2563eb",
     background: "#2563eb",
@@ -1581,6 +2151,22 @@ const S = {
     fontFamily: "inherit",
     lineHeight: 1.45,
     outline: "none",
+  },
+  attachBtn: {
+    width: 38,
+    height: 38,
+    flexShrink: 0,
+    border: "1px solid #d8e1ee",
+    borderRadius: 10,
+    background: "#fff",
+    color: "#475569",
+    cursor: "pointer",
+    fontSize: 12,
+    fontWeight: 850,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    lineHeight: 1,
   },
   sendBtn: {
     width: 38,

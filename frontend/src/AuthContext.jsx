@@ -92,6 +92,33 @@ export function AuthProvider({ children }) {
     return () => unsubFirestore();
   }, [user]);
 
+  useEffect(() => {
+    if (!user) return;
+
+    const userDocRef = doc(db, "users", user.uid);
+    const unsubUser = onSnapshot(
+      userDocRef,
+      (snap) => {
+        const data = snap.exists() ? snap.data() : {};
+        setUserInfo({
+          uid: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+          ...data,
+        });
+      },
+      () => {
+        setUserInfo({
+          uid: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+        });
+      }
+    );
+
+    return () => unsubUser();
+  }, [user]);
+
   const login = async (email, password) => {
     isLoggingInRef.current = true;
 

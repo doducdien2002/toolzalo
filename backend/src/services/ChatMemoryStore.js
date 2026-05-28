@@ -24,6 +24,34 @@ function normalizeType(type) {
   return type === 1 || type === "group" ? "group" : "user";
 }
 
+function resolveThreadId(accountId, raw = {}) {
+  const type = normalizeType(raw.type);
+
+  if (type === "group") {
+    return String(raw.threadId || raw.grid || raw.idTo || raw.toId || "");
+  }
+
+  const rawUidFrom = String(raw.uidFrom ?? "");
+  const isMe = !!raw.isSelf || !!raw.isMe || rawUidFrom === "0";
+  const fromId = String(raw.uidFrom || raw.senderId || raw.fromUid || "");
+  const toId = String(raw.idTo || raw.toId || raw.uidTo || "");
+  const explicitThreadId = String(raw.threadId || "");
+
+  if (explicitThreadId && explicitThreadId !== "0" && explicitThreadId !== String(accountId)) {
+    return explicitThreadId;
+  }
+
+  if (isMe) {
+    return String(raw.userId || raw.globalId || toId || explicitThreadId || "");
+  }
+
+  if (fromId && fromId !== "0" && fromId !== String(accountId)) {
+    return fromId;
+  }
+
+  return String(raw.userId || raw.globalId || explicitThreadId || toId || fromId || "");
+}
+
 function getPeerName(msg) {
   if (msg.isMe) return msg.receiverName || msg.memberName || msg.toName || msg.threadId;
   return msg.senderName || msg.receiverName || msg.memberName || msg.threadId;
@@ -35,22 +63,127 @@ function getThreadAliases(msg) {
     msg.userId,
     msg.globalId,
     msg.uid,
+    msg.senderId,
   ]
     .map((value) => String(value || "").trim())
     .filter(Boolean);
 }
 
+function parseContent(content) {
+  if (typeof content !== "string") return content || {};
+
+  const trimmed = content.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return content;
+
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return content;
+  }
+}
+
+function firstText(...values) {
+  return values.find((value) => typeof value === "string" && value.trim()) || "";
+}
+
+function normalizeAttachment(item = {}) {
+  if (!item || typeof item !== "object") return null;
+
+  const type = item.type || item.fileType || "file";
+  const url = firstText(item.url, item.normalUrl, item.rawUrl, item.oriUrl, item.href, item.fileUrl);
+  const previewUrl = firstText(item.previewUrl, item.thumbUrl, item.previewThumb, item.thumb, item.thumbnail);
+  const hdUrl = firstText(item.hdUrl, item.hd);
+
+  if (!url && !previewUrl && !hdUrl) return null;
+
+  return cleanObject({
+    ...item,
+    type,
+    url,
+    previewUrl,
+    hdUrl,
+    name: item.name || item.fileName || item.title || "",
+  });
+}
+
+function dedupeAttachments(items) {
+  const map = new Map();
+  items
+    .map(normalizeAttachment)
+    .filter(Boolean)
+    .forEach((item) => {
+      const key = [item.type, item.url, item.previewUrl, item.hdUrl, item.name].join("|");
+      if (!map.has(key)) map.set(key, item);
+    });
+  return [...map.values()];
+}
+
+function readTextContent(raw = {}) {
+  const content = parseContent(raw.data?.content ?? raw.content ?? "");
+  if (typeof content === "string") return content;
+
+  return firstText(
+    content?.msg,
+    content?.title,
+    content?.description,
+    raw.msg,
+    raw.message
+  );
+}
+
 function extractAttachments(raw = {}) {
-  const content = raw.data?.content || raw.content || {};
+  const content = parseContent(raw.data?.content ?? raw.content ?? {});
+  const contentObj = content && typeof content === "object" ? content : {};
+  const msgType = String(raw.msgType || raw.data?.msgType || raw.type || "").toLowerCase();
   const attachments = Array.isArray(raw.attachments) ? raw.attachments : [];
   const extracted = [...attachments];
 
-  if (content?.href) extracted.push({ type: "link", url: content.href });
-  if (content?.thumb) extracted.push({ type: "image", url: content.thumb });
-  if (content?.normalUrl) extracted.push({ type: "image", url: content.normalUrl, hdUrl: content.hdUrl || "" });
-  if (content?.fileUrl) extracted.push({ type: "file", url: content.fileUrl, name: content.fileName || "" });
+  const imageUrl = firstText(
+    contentObj.normalUrl,
+    contentObj.rawUrl,
+    contentObj.oriUrl,
+    contentObj.hdUrl,
+    contentObj.photoUrl
+  );
+  const imagePreview = firstText(
+    contentObj.thumbUrl,
+    contentObj.previewThumb,
+    contentObj.thumb,
+    contentObj.thumbnail
+  );
+  if (imageUrl || imagePreview || msgType.includes("photo") || msgType.includes("image")) {
+    extracted.push({
+      type: "image",
+      url: imageUrl || imagePreview,
+      previewUrl: imagePreview,
+      hdUrl: firstText(contentObj.hdUrl, imageUrl),
+      width: contentObj.width,
+      height: contentObj.height,
+      name: contentObj.fileName || contentObj.title || "",
+    });
+  }
 
-  return extracted.filter((item) => item && (item.url || item.previewUrl || item.hdUrl));
+  const stickerUrl = firstText(contentObj.stickerWebpUrl, contentObj.stickerUrl, contentObj.stickerSpriteUrl);
+  if (stickerUrl || msgType.includes("sticker") || contentObj.stickerId || contentObj.sticker_id) {
+    extracted.push({
+      type: "sticker",
+      url: stickerUrl,
+      previewUrl: firstText(contentObj.stickerUrl, stickerUrl),
+      name: contentObj.text || contentObj.title || "Sticker",
+      width: contentObj.width,
+      height: contentObj.height,
+    });
+  }
+
+  if (contentObj.fileUrl) {
+    extracted.push({ type: "file", url: contentObj.fileUrl, name: contentObj.fileName || "" });
+  }
+
+  if (contentObj.href && !imageUrl && !imagePreview) {
+    extracted.push({ type: "link", url: contentObj.href, name: contentObj.title || "" });
+  }
+
+  return dedupeAttachments(extracted);
 }
 
 async function persistChatMessage(accountId, msg) {
@@ -81,22 +214,17 @@ async function persistChatMessage(accountId, msg) {
 }
 
 export function saveChatMessage(accountId, raw = {}) {
-  const threadId = String(raw.threadId || raw.toId || raw.grid || raw.uidFrom || "");
+  const threadId = resolveThreadId(accountId, raw);
   if (!accountId || !threadId) return null;
 
   const msg = {
     msgId: String(raw.msgId || raw.cliMsgId || raw.clientId || `${Date.now()}_${Math.random()}`),
     accountId,
     threadId,
-    userId: String(raw.userId || raw.threadId || threadId),
-    globalId: String(raw.globalId || raw.threadId || threadId),
+    userId: String(raw.userId || raw.uidFrom || raw.threadId || threadId),
+    globalId: String(raw.globalId || raw.uid || raw.threadId || threadId),
     type: normalizeType(raw.type),
-    content:
-      typeof raw.data?.content === "string"
-        ? raw.data.content
-        : typeof raw.content === "string"
-          ? raw.content
-          : raw.data?.content?.title || raw.data?.content?.msg || raw.msg || raw.message || "",
+    content: readTextContent(raw),
     senderId: String(raw.uidFrom || raw.senderId || ""),
     senderName: raw.dName || raw.senderName || raw.displayName || "",
     receiverName: raw.receiverName || raw.memberName || raw.toName || "",
@@ -123,8 +251,26 @@ export function saveChatMessage(accountId, raw = {}) {
 }
 
 export function getChatMessages(accountId, threadId, limit = 100) {
-  const list = chatStore.get(chatKey(accountId, threadId)) || [];
-  return list.slice(-Number(limit));
+  const requestedThreadId = String(threadId || "");
+  const exact = chatStore.get(chatKey(accountId, requestedThreadId)) || [];
+  const merged = [...exact];
+  const seen = new Set(exact.map((msg) => msg.msgId));
+  const prefix = `${accountId}:`;
+
+  for (const [key, messages] of chatStore.entries()) {
+    if (!key.startsWith(prefix) || key === chatKey(accountId, requestedThreadId)) continue;
+
+    messages.forEach((msg) => {
+      if (seen.has(msg.msgId)) return;
+      if (!getThreadAliases(msg).includes(requestedThreadId)) return;
+      seen.add(msg.msgId);
+      merged.push(msg);
+    });
+  }
+
+  return merged
+    .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
+    .slice(-Number(limit));
 }
 
 export async function getChatMessagesFromFirestore(accountId, threadId, limit = 100) {
@@ -163,7 +309,7 @@ export async function getChatMessagesFromFirestore(accountId, threadId, limit = 
 }
 
 export function getLastChatMessage(accountId, threadId) {
-  const list = chatStore.get(chatKey(accountId, threadId)) || [];
+  const list = getChatMessages(accountId, threadId, 500);
   return list.at(-1) || null;
 }
 

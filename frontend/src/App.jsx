@@ -1,5 +1,5 @@
 // App.jsx
-import React, { useEffect, useState, useCallback, useRef } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { GroupInteraction } from "./components/GroupInteraction";
 import { useSocket } from "./hooks/useSocket";
 import { useStore } from "./store/useStore";
@@ -14,6 +14,7 @@ import { MessageByGroup }   from "./components/MessageByGroup";
 import { ToastContainer }   from "./components/GroupInteraction";
 import GroupSearch from "./components/GroupSearch";
 import { ZaloBrowser } from "./components/ZaloBrowser";
+import { AdminLicensePanel } from "./components/AdminLicensePanel";
 import { JoinGroup } from "./components/JoinGroup";
 import  GroupFilter  from "./components/GroupFilter";
 import  InviteToGroup  from "./components/InviteToGroup";   
@@ -65,6 +66,30 @@ const NAV = [
     ],
   },
 ];
+
+function isAdminUser(userInfo, user) {
+  return !!(
+    userInfo?.isAdmin ||
+    userInfo?.admin ||
+    userInfo?.role === "admin" ||
+    userInfo?.roles?.includes?.("admin") ||
+    user?.email === "admin@maofast.vn"
+  );
+}
+
+function buildNav(userInfo, user) {
+  if (!isAdminUser(userInfo, user)) return NAV;
+  return [
+    ...NAV,
+    {
+      id: "admin",
+      icon: "🛡️",
+      label: "Quản Trị",
+      iconClass: "iconUtil",
+      subs: [{ id: "admin-licenses", label: "Quản Lý Key" }],
+    },
+  ];
+}
  
 /* ─────────────────────────────────────────────
    CONNECTION BANNER
@@ -268,7 +293,9 @@ function UserBadge() {
   let daysLeft = null;
   if (userInfo?.expiresAt) {
     const now     = new Date();
-    const expires = userInfo.expiresAt.toDate();
+    const expires = typeof userInfo.expiresAt.toDate === "function"
+      ? userInfo.expiresAt.toDate()
+      : new Date(userInfo.expiresAt);
     const diff    = Math.ceil((expires - now) / (1000 * 60 * 60 * 24));
     daysLeft = diff > 0 ? diff : 0;
   }
@@ -296,6 +323,26 @@ function UserBadge() {
     </div>
   );
 }
+
+function LicenseStatusBadge() {
+  const { userInfo } = useAuth();
+  if (!userInfo?.expiresAt) {
+    return <div className={styles.licenseTopBadgeMuted}>Chưa có hạn dùng</div>;
+  }
+
+  const expires = typeof userInfo.expiresAt.toDate === "function"
+    ? userInfo.expiresAt.toDate()
+    : new Date(userInfo.expiresAt);
+  const days = Math.max(0, Math.ceil((expires - new Date()) / (1000 * 60 * 60 * 24)));
+  const urgent = days <= 3;
+
+  return (
+    <div className={`${styles.licenseTopBadge} ${urgent ? styles.licenseTopBadgeUrgent : ""}`}>
+      <span className={styles.licenseTopLabel}>Hạn dùng</span>
+      <span className={styles.licenseTopDays}>{days} ngày</span>
+    </div>
+  );
+}
  
 /* ─────────────────────────────────────────────
    PLACEHOLDER
@@ -313,10 +360,10 @@ function ComingSoon({ icon, label }) {
 /* ─────────────────────────────────────────────
    SIDEBAR
    ───────────────────────────────────────────── */
-function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running, collapsed, onToggle, mobileOpen, onMobileClose, onAccountAdded }) {
+function Sidebar({ socket, navItems, activeNav, activeSub, onNavClick, onSubClick, running, collapsed, onToggle, mobileOpen, onMobileClose, onAccountAdded }) {
   const [expanded, setExpanded] = useState(() => {
     const init = {};
-    NAV.forEach(n => { init[n.id] = false; });
+    (navItems || NAV).forEach(n => { init[n.id] = false; });
     init["group"] = true;
     return init;
   });
@@ -358,7 +405,7 @@ function Sidebar({ socket, activeNav, activeSub, onNavClick, onSubClick, running
         </div>
  
         <div className={styles.sidebarNav}>
-          {NAV.map(nav => {
+          {(navItems || NAV).map(nav => {
             const isOpen   = expanded[nav.id] && !collapsed;
             const isActive = activeNav === nav.id;
             return (
@@ -428,7 +475,8 @@ function MainApp() {
   const { socket, status } = useSocket();
  
   const running  = useStore((s) => s.running);
-  const { user } = useAuth();
+  const { user, userInfo } = useAuth();
+  const navItems = useMemo(() => buildNav(userInfo, user), [userInfo, user]);
  
   const [activeNav,  setActiveNav]  = useState("group");
   const [activeSub,  setActiveSub]  = useState("group-interact");
@@ -452,7 +500,7 @@ function MainApp() {
   };
  
   const handleNavClick = (navId) => {
-    const nav = NAV.find(n => n.id === navId);
+    const nav = navItems.find(n => n.id === navId);
     setActiveNav(navId);
     if (nav?.subs?.length) setActiveSub(nav.subs[0].id);
   };
@@ -467,7 +515,7 @@ function MainApp() {
     setActiveSub("account-list");
   };
  
-  const currentNavObj = NAV.find(n => n.id === activeNav);
+  const currentNavObj = navItems.find(n => n.id === activeNav);
   const currentSubObj = currentNavObj?.subs?.find(s => s.id === activeSub);
  
   const renderContent = () => {
@@ -486,6 +534,9 @@ function MainApp() {
       case "friend-manage":     return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
       case "util-search-group": return <GroupSearch />;
       case "chat": return <ZaloBrowser socket={socket} />;
+      case "admin-licenses":    return isAdminUser(userInfo, user)
+        ? <AdminLicensePanel currentUser={user} />
+        : <ComingSoon icon="🔒" label="Không có quyền truy cập" />;
       default:                  return null;
     }
   };
@@ -494,6 +545,7 @@ function MainApp() {
     <div className={styles.app}>
       <Sidebar
         socket={socket}
+        navItems={navItems}
         activeNav={activeNav}
         activeSub={activeSub}
         onNavClick={handleNavClick}
@@ -518,6 +570,8 @@ function MainApp() {
               </>
             )}
           </div>
+          <div className={styles.topBarSpacer} />
+          <LicenseStatusBadge />
         </div>
         <div className={styles.content}>
           {renderContent()}

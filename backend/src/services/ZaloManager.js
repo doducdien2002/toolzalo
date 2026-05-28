@@ -29,6 +29,61 @@ function imageSourceToAttachment(src, meta = {}, size = 0, index = 0) {
   };
 }
 
+function parseMessageContent(content) {
+  if (typeof content !== "string") return content || {};
+  const trimmed = content.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return {};
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return {};
+  }
+}
+
+function getPeerThreadId(event = {}, raw = {}) {
+  if (event.threadId) return String(event.threadId);
+  const type = event.type === ThreadType.Group || event.type === "group" ? "group" : "user";
+
+  if (type === "group") {
+    return String(raw.grid || raw.idTo || raw.toId || "");
+  }
+
+  const isSelf = !!event.isSelf || raw.uidFrom === "0";
+  if (isSelf) return String(raw.idTo || raw.toId || raw.userId || raw.globalId || "");
+  return String(raw.uidFrom || raw.senderId || raw.userId || raw.globalId || "");
+}
+
+async function enrichStickerAttachment(api, raw = {}) {
+  const content = parseMessageContent(raw.content || raw.data?.content);
+  const stickerId = content.id || content.stickerId || content.sticker_id;
+  const hasStickerUrl = content.stickerUrl || content.stickerWebpUrl || content.stickerSpriteUrl;
+
+  if (!stickerId || hasStickerUrl || typeof api?.getStickersDetail !== "function") return raw;
+
+  try {
+    const details = await api.getStickersDetail(Number(stickerId));
+    const sticker = Array.isArray(details) ? details[0] : details;
+    if (!sticker) return raw;
+
+    return {
+      ...raw,
+      attachments: [
+        ...(Array.isArray(raw.attachments) ? raw.attachments : []),
+        {
+          type: "sticker",
+          url: sticker.stickerWebpUrl || sticker.stickerUrl || sticker.stickerSpriteUrl || "",
+          previewUrl: sticker.stickerUrl || sticker.stickerWebpUrl || "",
+          name: sticker.text || "Sticker",
+          stickerId: sticker.id || stickerId,
+        },
+      ],
+    };
+  } catch (err) {
+    console.warn("[sticker-detail] Cannot load sticker detail:", err.message);
+    return raw;
+  }
+}
+
 function loadSavedAccounts() {
   try {
     if (fs.existsSync(ACCOUNTS_FILE)) {
@@ -219,10 +274,10 @@ stopBatch(batchId) {
 _attachChatListener(accountId, api) {
   if (!api?.listener || this._chatListeners.has(accountId)) return;
 
-  const onMessage = (event) => {
+  const onMessage = async (event) => {
     try {
-      const raw = event?.data || event;
-      const threadId = String(event?.threadId || raw?.toId || raw?.grid || raw?.uidFrom || "");
+      const raw = await enrichStickerAttachment(api, event?.data || event);
+      const threadId = getPeerThreadId(event, raw);
 
       const saved = saveChatMessage(accountId, {
         ...raw,
@@ -301,6 +356,10 @@ removeAccount(accountId) {
 
   getZaloApi(accountId) {
     return this.getApi(accountId);
+  }
+
+  async normalizeChatPayload(api, raw = {}) {
+    return enrichStickerAttachment(api, raw);
   }
 
   async getGroupMembers(accountId, groupLink) {
@@ -449,6 +508,117 @@ removeAccount(accountId) {
     const filePath = path.resolve(rootDir, imageSource.value);
     return { filePath, isTemp: false };
   }
+
+async sendChatImages({
+  accountId,
+  threadId,
+  type = "user",
+  peerName = "",
+  messageText = "",
+  imageSources = [],
+}) {
+  const api = this.getApi(accountId);
+  if (!api) {
+    return { success: false, action: "sendImage", error: "Account not found" };
+  }
+
+  if (!threadId || !imageSources.length) {
+    return { success: false, action: "sendImage", error: "Thiếu hội thoại hoặc ảnh." };
+  }
+
+  const acc = this.accounts.get(accountId);
+  const accName = acc?.info?.name || accountId;
+  const threadType = type === "group" ? ThreadType.Group : ThreadType.User;
+  const attachments = [];
+  const localAttachments = [];
+
+  for (let i = 0; i < imageSources.length; i++) {
+    const src = imageSources[i];
+    let buffer;
+
+    if (src.type === "url") {
+      const res = await fetch(src.value);
+      buffer = Buffer.from(await res.arrayBuffer());
+    } else {
+      const filePath = path.resolve(rootDir, src.value);
+      if (!fs.existsSync(filePath)) {
+        return { success: false, action: "sendImage", error: `File không tồn tại: ${filePath}` };
+      }
+      buffer = await fs.promises.readFile(filePath);
+    }
+
+    const sharpImg = sharp(buffer);
+    const meta = await sharpImg.metadata();
+    const finalBuffer = meta.format === "jpeg" || meta.format === "jpg"
+      ? buffer
+      : await sharpImg.jpeg({ quality: 90 }).toBuffer();
+
+    attachments.push({
+      data: finalBuffer,
+      filename: `chat_${Date.now()}_${i + 1}.jpg`,
+      metadata: {
+        totalSize: finalBuffer.length,
+        width: meta.width || 800,
+        height: meta.height || 800,
+      },
+    });
+
+    localAttachments.push(imageSourceToAttachment(src, meta, finalBuffer.length, i));
+  }
+
+  const result = await api.sendMessage(
+    { msg: messageText || "", attachments },
+    threadId,
+    threadType
+  );
+
+  const attachmentMsgIds = Array.isArray(result?.attachment)
+    ? result.attachment.map((item) => item?.msgId).filter(Boolean)
+    : [];
+
+  const sentMessages = [];
+  const textMsgId = result?.message?.msgId || result?.msgId || null;
+
+  if (messageText || !localAttachments.length) {
+    const saved = saveChatMessage(accountId, {
+      msgId: textMsgId,
+      threadId,
+      type,
+      content: messageText || "",
+      senderId: accountId,
+      senderName: accName,
+      receiverName: peerName,
+      memberName: peerName,
+      isMe: true,
+      timestamp: Date.now(),
+    });
+    if (saved) sentMessages.push(saved);
+  }
+
+  localAttachments.forEach((attachment, index) => {
+    const saved = saveChatMessage(accountId, {
+      msgId: attachmentMsgIds[index] || `${Date.now()}_${index}`,
+      threadId,
+      type,
+      content: "",
+      senderId: accountId,
+      senderName: accName,
+      receiverName: peerName,
+      memberName: peerName,
+      isMe: true,
+      timestamp: Date.now() + index,
+      attachments: [attachment],
+    });
+    if (saved) sentMessages.push(saved);
+  });
+
+  sentMessages.forEach((message) => {
+    this.emit("chat:message", { accountId, threadId, type, message });
+    this.emit("conversation:update", { accountId, threadId, type, message });
+  });
+
+  return { success: true, action: "sendImage", result, sentMessages };
+}
 
 async sendImages(accountId, userId, memberName, imageSources = [], member = {}) {
   console.log(`[sendImages] 🚀 START accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);

@@ -1,0 +1,383 @@
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  addDoc,
+  collection,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+} from "firebase/firestore";
+import { db } from "../firebase";
+
+const STATUS = {
+  unused: { label: "Chưa kích hoạt", color: "#64748b", bg: "#f8fafc", border: "#e2e8f0" },
+  active: { label: "Đang dùng", color: "#047857", bg: "#ecfdf5", border: "#a7f3d0" },
+  paused: { label: "Tạm khóa", color: "#b45309", bg: "#fffbeb", border: "#fde68a" },
+  expired: { label: "Hết hạn", color: "#b91c1c", bg: "#fef2f2", border: "#fecaca" },
+};
+
+function toDate(value) {
+  if (!value) return null;
+  if (typeof value.toDate === "function") return value.toDate();
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function toInputDate(value) {
+  const date = toDate(value);
+  if (!date) return "";
+  return date.toISOString().slice(0, 10);
+}
+
+function daysLeft(expiresAt) {
+  const date = toDate(expiresAt);
+  if (!date) return null;
+  return Math.max(0, Math.ceil((date.getTime() - Date.now()) / 86400000));
+}
+
+function addDaysFrom(baseDate, days) {
+  const next = new Date(baseDate);
+  next.setDate(next.getDate() + Number(days || 0));
+  next.setHours(23, 59, 59, 999);
+  return next;
+}
+
+function makeKey() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const part = () => Array.from({ length: 4 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+  return `MZF-${part()}-${part()}-${part()}`;
+}
+
+function fmtDate(value) {
+  const date = toDate(value);
+  return date ? date.toLocaleDateString("vi-VN") : "Chưa có";
+}
+
+function statusOf(item) {
+  if (item.status !== "active") return item.status || "unused";
+  const left = daysLeft(item.expiresAt);
+  return left === 0 ? "expired" : "active";
+}
+
+export function AdminLicensePanel({ currentUser }) {
+  const [keys, setKeys] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [form, setForm] = useState({
+    code: makeKey(),
+    ownerEmail: "",
+    ownerUid: "",
+    planName: "Gói 30 ngày",
+    days: 30,
+    note: "",
+  });
+
+  useEffect(() => {
+    const q = query(collection(db, "licenseKeys"), orderBy("createdAt", "desc"));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setKeys(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || "Không tải được danh sách key.");
+        setLoading(false);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  const stats = useMemo(() => {
+    return keys.reduce((acc, item) => {
+      const st = statusOf(item);
+      acc.total += 1;
+      acc[st] = (acc[st] || 0) + 1;
+      return acc;
+    }, { total: 0, active: 0, unused: 0, expired: 0, paused: 0 });
+  }, [keys]);
+
+  const filtered = keys.filter((item) => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return true;
+    return [item.code, item.ownerEmail, item.ownerUid, item.planName, item.note]
+      .some((value) => String(value || "").toLowerCase().includes(needle));
+  });
+
+  const createKey = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await addDoc(collection(db, "licenseKeys"), {
+        code: form.code.trim() || makeKey(),
+        ownerEmail: form.ownerEmail.trim(),
+        ownerUid: form.ownerUid.trim(),
+        planName: form.planName.trim() || "Gói sử dụng",
+        days: Number(form.days || 0),
+        note: form.note.trim(),
+        status: "unused",
+        createdBy: currentUser?.email || currentUser?.uid || "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setForm((cur) => ({ ...cur, code: makeKey(), ownerEmail: "", ownerUid: "", note: "" }));
+    } catch (err) {
+      setError(err.message || "Tạo key thất bại.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const syncUserExpiry = async (item, expiresAt, extra = {}) => {
+    if (!item.ownerUid) return;
+    await setDoc(doc(db, "users", item.ownerUid), {
+      email: item.ownerEmail || "",
+      licenseKey: item.code,
+      planName: item.planName || "",
+      expiresAt: Timestamp.fromDate(expiresAt),
+      status: "active",
+      ...extra,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+  };
+
+  const activateKey = async (item) => {
+    setError("");
+    const base = new Date();
+    const expiresAt = addDaysFrom(base, item.days || 30);
+    try {
+      await updateDoc(doc(db, "licenseKeys", item.id), {
+        status: "active",
+        activatedAt: serverTimestamp(),
+        expiresAt: Timestamp.fromDate(expiresAt),
+        updatedAt: serverTimestamp(),
+      });
+      await syncUserExpiry(item, expiresAt, { activatedAt: serverTimestamp() });
+    } catch (err) {
+      setError(err.message || "Kích hoạt key thất bại.");
+    }
+  };
+
+  const extendKey = async (item, days) => {
+    const amount = Number(days || 0);
+    if (!amount) return;
+    setError("");
+    const currentExpiry = toDate(item.expiresAt);
+    const base = currentExpiry && currentExpiry > new Date() ? currentExpiry : new Date();
+    const expiresAt = addDaysFrom(base, amount);
+    try {
+      await updateDoc(doc(db, "licenseKeys", item.id), {
+        status: "active",
+        expiresAt: Timestamp.fromDate(expiresAt),
+        updatedAt: serverTimestamp(),
+      });
+      await syncUserExpiry(item, expiresAt);
+    } catch (err) {
+      setError(err.message || "Gia hạn key thất bại.");
+    }
+  };
+
+  const setExpiryDate = async (item, value) => {
+    if (!value) return;
+    setError("");
+    const expiresAt = new Date(`${value}T23:59:59.999`);
+    try {
+      await updateDoc(doc(db, "licenseKeys", item.id), {
+        status: expiresAt > new Date() ? "active" : "expired",
+        expiresAt: Timestamp.fromDate(expiresAt),
+        updatedAt: serverTimestamp(),
+      });
+      await syncUserExpiry(item, expiresAt);
+    } catch (err) {
+      setError(err.message || "Cập nhật hạn dùng thất bại.");
+    }
+  };
+
+  const setStatus = async (item, status) => {
+    setError("");
+    try {
+      await updateDoc(doc(db, "licenseKeys", item.id), {
+        status,
+        updatedAt: serverTimestamp(),
+      });
+      if (item.ownerUid) {
+        await setDoc(doc(db, "users", item.ownerUid), {
+          status,
+          updatedAt: serverTimestamp(),
+        }, { merge: true });
+      }
+    } catch (err) {
+      setError(err.message || "Cập nhật trạng thái thất bại.");
+    }
+  };
+
+  return (
+    <div style={S.root}>
+      <div style={S.header}>
+        <div>
+          <div style={S.title}>Quản lý key phần mềm</div>
+          <div style={S.sub}>Tạo key, kích hoạt và gia hạn thời gian sử dụng lưu trên Firestore.</div>
+        </div>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Tìm key, email, UID..."
+          style={S.search}
+        />
+      </div>
+
+      <div style={S.stats}>
+        <Stat label="Tổng key" value={stats.total} />
+        <Stat label="Đang dùng" value={stats.active} color="#047857" />
+        <Stat label="Chưa kích hoạt" value={stats.unused} color="#475569" />
+        <Stat label="Hết hạn" value={stats.expired} color="#b91c1c" />
+      </div>
+
+      <div style={S.form}>
+        <Field label="Key">
+          <div style={S.row}>
+            <input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} style={S.input} />
+            <button style={S.ghostBtn} onClick={() => setForm({ ...form, code: makeKey() })}>Tạo mã</button>
+          </div>
+        </Field>
+        <Field label="Email khách">
+          <input value={form.ownerEmail} onChange={(e) => setForm({ ...form, ownerEmail: e.target.value })} style={S.input} />
+        </Field>
+        <Field label="UID Firebase">
+          <input value={form.ownerUid} onChange={(e) => setForm({ ...form, ownerUid: e.target.value })} style={S.input} />
+        </Field>
+        <Field label="Gói">
+          <input value={form.planName} onChange={(e) => setForm({ ...form, planName: e.target.value })} style={S.input} />
+        </Field>
+        <Field label="Số ngày">
+          <input type="number" min="1" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} style={S.input} />
+        </Field>
+        <Field label="Ghi chú">
+          <input value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} style={S.input} />
+        </Field>
+        <button disabled={saving} onClick={createKey} style={{ ...S.primaryBtn, opacity: saving ? 0.55 : 1 }}>
+          {saving ? "Đang lưu..." : "Thêm key"}
+        </button>
+      </div>
+
+      {error && <div style={S.error}>⚠ {error}</div>}
+
+      <div style={S.tableWrap}>
+        <table style={S.table}>
+          <thead>
+            <tr>
+              <th style={S.th}>Key</th>
+              <th style={S.th}>Khách hàng</th>
+              <th style={S.th}>Gói</th>
+              <th style={S.th}>Trạng thái</th>
+              <th style={S.th}>Hạn dùng</th>
+              <th style={S.th}>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading && <tr><td colSpan="6" style={S.empty}>Đang tải key...</td></tr>}
+            {!loading && filtered.length === 0 && <tr><td colSpan="6" style={S.empty}>Chưa có key nào</td></tr>}
+            {filtered.map((item) => {
+              const st = STATUS[statusOf(item)] || STATUS.unused;
+              const left = daysLeft(item.expiresAt);
+              return (
+                <tr key={item.id}>
+                  <td style={S.td}>
+                    <div style={S.code}>{item.code}</div>
+                    {item.note && <div style={S.note}>{item.note}</div>}
+                  </td>
+                  <td style={S.td}>
+                    <div style={S.strong}>{item.ownerEmail || "Chưa gán email"}</div>
+                    <div style={S.mono}>{item.ownerUid || "Chưa gán UID"}</div>
+                  </td>
+                  <td style={S.td}>
+                    <div>{item.planName || "Gói sử dụng"}</div>
+                    <div style={S.note}>{item.days || 0} ngày mặc định</div>
+                  </td>
+                  <td style={S.td}>
+                    <span style={S.badge(st)}>{st.label}</span>
+                  </td>
+                  <td style={S.td}>
+                    <div style={left !== null && left <= 3 ? S.dangerText : S.strong}>{fmtDate(item.expiresAt)}</div>
+                    <div style={S.note}>{left === null ? "Chưa kích hoạt" : `Còn ${left} ngày`}</div>
+                    <input type="date" defaultValue={toInputDate(item.expiresAt)} onChange={(e) => setExpiryDate(item, e.target.value)} style={S.dateInput} />
+                  </td>
+                  <td style={S.td}>
+                    <div style={S.actions}>
+                      <button style={S.smallPrimary} onClick={() => activateKey(item)}>Kích hoạt</button>
+                      <button style={S.smallBtn} onClick={() => extendKey(item, 7)}>+7 ngày</button>
+                      <button style={S.smallBtn} onClick={() => extendKey(item, 30)}>+30 ngày</button>
+                      <button style={S.smallBtn} onClick={() => extendKey(item, 365)}>+365 ngày</button>
+                      <button style={S.warnBtn} onClick={() => setStatus(item, "paused")}>Tạm khóa</button>
+                      <button style={S.smallBtn} onClick={() => setStatus(item, "active")}>Mở lại</button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }) {
+  return (
+    <label style={S.field}>
+      <span style={S.label}>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function Stat({ label, value, color = "#0f172a" }) {
+  return (
+    <div style={S.stat}>
+      <span style={S.statLabel}>{label}</span>
+      <span style={{ ...S.statValue, color }}>{value}</span>
+    </div>
+  );
+}
+
+const S = {
+  root: { display: "flex", flexDirection: "column", gap: 12, height: "100%", overflow: "hidden" },
+  header: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, padding: "14px 16px", border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff" },
+  title: { fontSize: 17, fontWeight: 900, color: "#0f172a" },
+  sub: { marginTop: 3, fontSize: 12.5, color: "#64748b" },
+  search: { width: 280, height: 36, border: "1px solid #dbe3ef", borderRadius: 8, padding: "0 11px", outline: "none" },
+  stats: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 10 },
+  stat: { border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff", padding: "11px 12px" },
+  statLabel: { display: "block", color: "#64748b", fontSize: 11, fontWeight: 800 },
+  statValue: { display: "block", marginTop: 4, fontSize: 22, fontWeight: 950, lineHeight: 1 },
+  form: { display: "grid", gridTemplateColumns: "1.4fr 1fr 1.2fr 1fr 90px 1fr auto", gap: 8, alignItems: "end", border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff", padding: 12 },
+  field: { display: "flex", flexDirection: "column", gap: 5, minWidth: 0 },
+  label: { color: "#64748b", fontSize: 11, fontWeight: 850 },
+  row: { display: "flex", gap: 6 },
+  input: { width: "100%", height: 34, border: "1px solid #dbe3ef", borderRadius: 8, padding: "0 10px", outline: "none", minWidth: 0 },
+  primaryBtn: { height: 34, border: "none", borderRadius: 8, background: "#2563eb", color: "#fff", padding: "0 14px", fontWeight: 900, cursor: "pointer" },
+  ghostBtn: { height: 34, border: "1px solid #dbe3ef", borderRadius: 8, background: "#fff", color: "#2563eb", padding: "0 10px", fontWeight: 850, cursor: "pointer", whiteSpace: "nowrap" },
+  error: { padding: "9px 11px", border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: 8, fontSize: 12.5 },
+  tableWrap: { flex: 1, minHeight: 0, overflow: "auto", border: "1px solid #e5e7eb", borderRadius: 8, background: "#fff" },
+  table: { width: "100%", borderCollapse: "collapse", fontSize: 12.5 },
+  th: { position: "sticky", top: 0, zIndex: 1, textAlign: "left", background: "#f8fafc", color: "#64748b", borderBottom: "1px solid #e5e7eb", padding: "10px 12px", fontSize: 11, textTransform: "uppercase" },
+  td: { borderBottom: "1px solid #f1f5f9", padding: "10px 12px", verticalAlign: "top", color: "#334155" },
+  empty: { padding: 30, textAlign: "center", color: "#94a3b8" },
+  code: { fontFamily: "Consolas, monospace", fontSize: 13, fontWeight: 900, color: "#0f172a" },
+  note: { marginTop: 3, color: "#94a3b8", fontSize: 11 },
+  strong: { fontWeight: 850, color: "#0f172a" },
+  mono: { marginTop: 3, color: "#64748b", fontSize: 11, fontFamily: "Consolas, monospace" },
+  dangerText: { fontWeight: 900, color: "#b91c1c" },
+  badge: (st) => ({ display: "inline-flex", padding: "3px 8px", borderRadius: 999, background: st.bg, border: `1px solid ${st.border}`, color: st.color, fontSize: 11, fontWeight: 900 }),
+  dateInput: { marginTop: 6, height: 30, border: "1px solid #dbe3ef", borderRadius: 7, padding: "0 8px", fontSize: 12 },
+  actions: { display: "flex", flexWrap: "wrap", gap: 6, maxWidth: 360 },
+  smallPrimary: { height: 28, border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", padding: "0 9px", fontSize: 11.5, fontWeight: 850, cursor: "pointer" },
+  smallBtn: { height: 28, border: "1px solid #dbe3ef", borderRadius: 7, background: "#fff", color: "#334155", padding: "0 9px", fontSize: 11.5, fontWeight: 800, cursor: "pointer" },
+  warnBtn: { height: 28, border: "1px solid #fde68a", borderRadius: 7, background: "#fffbeb", color: "#b45309", padding: "0 9px", fontSize: 11.5, fontWeight: 850, cursor: "pointer" },
+};

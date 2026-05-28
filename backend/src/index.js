@@ -287,13 +287,14 @@ app.get("/api/chat/messages", async (req, res) => {
       msgData?.messages ||
       (Array.isArray(msgData) ? msgData : []);
 
-    const messages = raw
-      .map((m) => saveChatMessage(accountId, {
-        ...m,
+    const messages = (await Promise.all(raw.map(async (m) => {
+      const normalized = await zaloManager.normalizeChatPayload(api, m);
+      return saveChatMessage(accountId, {
+        ...normalized,
         threadId,
         type,
-      }))
-      .filter(Boolean);
+      });
+    }))).filter(Boolean);
 
     const mergedMessages = mergeChatMessages([...cachedMessages, ...messages]);
 
@@ -312,12 +313,27 @@ app.get("/api/chat/messages", async (req, res) => {
 
 app.post("/api/chat/send", async (req, res) => {
   try {
-    const { accountId, threadId, type = "user", message, peerName } = req.body;
+    const { accountId, threadId, type = "user", message, peerName, imageSources = [] } = req.body;
+    const hasImages = Array.isArray(imageSources) && imageSources.length > 0;
 
-    if (!accountId || !threadId || !message) {
+    if (!accountId) {
       return res.status(400).json({
         success: false,
-        error: "Thiếu accountId, threadId hoặc message.",
+        error: "Thiếu tài khoản gửi. Hãy chọn lại tài khoản Zalo.",
+      });
+    }
+
+    if (!threadId) {
+      return res.status(400).json({
+        success: false,
+        error: "Thiếu hội thoại nhận. Hãy chọn lại cuộc trò chuyện.",
+      });
+    }
+
+    if (!message && !hasImages) {
+      return res.status(400).json({
+        success: false,
+        error: "Bạn chưa nhập tin nhắn hoặc chọn ảnh để gửi.",
       });
     }
 
@@ -329,6 +345,33 @@ app.post("/api/chat/send", async (req, res) => {
       return res.status(401).json({
         success: false,
         error: `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+      });
+    }
+
+    if (hasImages) {
+      const result = await zaloManager.sendChatImages({
+        accountId,
+        threadId,
+        type,
+        peerName,
+        messageText: message || "",
+        imageSources,
+      });
+
+      if (!result.success) {
+        return res.status(500).json({
+          success: false,
+          error: result.error || result.message || "Gửi ảnh thất bại.",
+        });
+      }
+
+      conversationCache.clear();
+
+      return res.json({
+        success: true,
+        result: result.result,
+        message: result.sentMessages?.at(-1) || null,
+        messages: result.sentMessages || [],
       });
     }
 
