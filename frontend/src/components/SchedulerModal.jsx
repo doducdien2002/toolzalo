@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import { useAuth } from "../AuthContext";
 import { useStore } from "../store/useStore";
@@ -12,6 +12,16 @@ const STATUS = {
   done:    { label: "Hoàn tất",  color: "#047857", bg: "#ecfdf5", border: "#a7f3d0" },
 };
 
+function dedupeMembers(members = []) {
+  const seen = new Set();
+  return members.filter((member) => {
+    const key = String(member.globalId || member.userId || "").trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function SchedulerModal({ onClose }) {
   const { user } = useAuth();
   const { batchConfig, members, selectedMembers, selectedAccountIds, accounts } = useStore();
@@ -19,6 +29,7 @@ export function SchedulerModal({ onClose }) {
   const [jobs, setJobs] = useState([]);
   const [tab, setTab] = useState("list");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [confirmId, setConfirmId] = useState(null);
   const [expandedJob, setExpandedJob] = useState(null);
 
@@ -104,6 +115,7 @@ export function SchedulerModal({ onClose }) {
   };
 
   const handleCreate = async () => {
+    if (savingRef.current) return;
     if (!user?.uid) return alert("Bạn chưa đăng nhập");
     if (!accountSlots.length) return alert("Chưa có tài khoản nào.");
 
@@ -122,6 +134,7 @@ export function SchedulerModal({ onClose }) {
       return alert(`Tài khoản "${acc?.name || empty.accountId}" chưa được gán thành viên!`);
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       let runAt = form.runAt;
@@ -129,7 +142,7 @@ export function SchedulerModal({ onClose }) {
 
       const accountsPayload = accountSlots.map((s) => ({
         accountId: s.accountId,
-        members: members.filter((m) => s.memberIds.has(m.userId)),
+        members: dedupeMembers(members.filter((m) => s.memberIds.has(m.userId))),
       }));
 
       const { data } = await axios.post(API, {
@@ -147,6 +160,7 @@ export function SchedulerModal({ onClose }) {
     } catch (err) {
       alert("Tạo lịch thất bại: " + (err.response?.data?.error || err.message));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };

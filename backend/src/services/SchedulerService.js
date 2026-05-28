@@ -64,10 +64,41 @@ function getEffectiveId(member) {
   return member.globalId || member.userId;
 }
 
+function getRecipientKeys(member) {
+  return [
+    member.globalId,
+    member.userId,
+    member.phone,
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+}
+
+function hasSeenRecipient(seen, member) {
+  const keys = getRecipientKeys(member);
+  return keys.length > 0 && keys.some((key) => seen.has(key));
+}
+
+function markSeenRecipient(seen, member) {
+  for (const key of getRecipientKeys(member)) seen.add(key);
+}
+
+function dedupeTargets(members = []) {
+  const seen = new Set();
+  return members.filter((member) => {
+    const keys = getRecipientKeys(member);
+    if (!keys.length || keys.some((key) => seen.has(key))) return false;
+    keys.forEach((key) => seen.add(key));
+    return true;
+  });
+}
+
 function getFilteredTargets(members = [], skipLeaders = true) {
-  return skipLeaders
+  const filtered = skipLeaders
     ? members.filter((m) => m.role !== "Trưởng nhóm" && m.role !== "Phó nhóm")
     : members;
+
+  return dedupeTargets(filtered);
 }
 
 function getJobTotalMembers(job, skipLeaders = true) {
@@ -227,6 +258,12 @@ export class SchedulerService {
   }
 
   async _runJob(job) {
+    const existingRun = this._runningJobs.get(job.id);
+    if (existingRun && !existingRun.cancelled) {
+      console.log(`[Scheduler] Job "${job.name}" (${job.id}) is already running, skip duplicate trigger.`);
+      return;
+    }
+
     const stillExists = this.jobs.find((j) => j.id === job.id);
     if (!stillExists) {
       console.log(`[Scheduler] ⚠️ Job "${job.name}" (${job.id}) đã bị xóa trước khi chạy — bỏ qua.`);
@@ -319,6 +356,7 @@ export class SchedulerService {
     let totalFail = 0;
     const allErrors = [];
     const sentUserIds = [];
+    const processedRecipients = new Set();
 
     for (const accEntry of job.accounts) {
       if (token.cancelled) {
@@ -381,6 +419,14 @@ export class SchedulerService {
         }
 
         const effectiveId = getEffectiveId(member);
+
+        if (hasSeenRecipient(processedRecipients, member)) {
+          processedCount++;
+          console.log(`[Scheduler] Skip duplicate recipient ${member.name || effectiveId} (id=${effectiveId})`);
+          continue;
+        }
+
+        markSeenRecipient(processedRecipients, member);
 
         try {
           if (doAddFriend) {
