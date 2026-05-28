@@ -618,6 +618,10 @@
 }
 
 /* User badge */
+.userBadgeWrap {
+  position: relative;
+}
+
 .userBadge {
   min-height: 40px;
   display: flex;
@@ -634,6 +638,42 @@
   height: 27px;
   border-radius: 50%;
   font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary);
+  color: #fff;
+  font-weight: 900;
+}
+
+.userBadgeProfileBtn,
+.userBadgeNameBtn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.userBadgeProfileBtn {
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.userBadgeAvatarImg {
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+.userBadgeNameBtn {
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
 }
 
 .userBadgeInfo {
@@ -655,6 +695,110 @@
 .userBadgeDays {
   font-size: 10.5px;
   color: var(--text3);
+}
+
+.profileEditor {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  width: 238px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.profileEditorTitle {
+  font-size: 12px;
+  font-weight: 900;
+  color: var(--text1);
+}
+
+.profileEditorField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--text3);
+}
+
+.profileEditorField input {
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 9px;
+  outline: none;
+  color: var(--text1);
+  font-size: 12px;
+}
+
+.profileEditorField input:focus {
+  border-color: rgba(22, 119, 255, 0.55);
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.12);
+}
+
+.profileFileBtn {
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: var(--text2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.profileFileBtn input {
+  display: none;
+}
+
+.profilePreview {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+}
+
+.profileEditorError {
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.profileEditorActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+.profileEditorActions button {
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.profileEditorActions button:first-child {
+  background: #eef2f7;
+  color: var(--text2);
+}
+
+.profileEditorActions button:last-child {
+  background: var(--primary);
+  color: #fff;
 }
 
 .logoutBtn {

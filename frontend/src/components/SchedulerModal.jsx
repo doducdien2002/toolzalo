@@ -12,6 +12,35 @@ const STATUS = {
   done:    { label: "Hoàn tất",  color: "#047857", bg: "#ecfdf5", border: "#a7f3d0" },
 };
 
+const HOURS_24 = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
+const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
+
+function todayInputDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function splitDateTimeLocal(value) {
+  const [date = "", time = ""] = String(value || "").split("T");
+  const [hour = "00", minute = "00"] = time.split(":");
+  return {
+    date,
+    hour: String(hour || "00").padStart(2, "0").slice(0, 2),
+    minute: String(minute || "00").padStart(2, "0").slice(0, 2),
+  };
+}
+
+function splitTime(value) {
+  const [hour = "00", minute = "00"] = String(value || "00:00").split(":");
+  return {
+    hour: String(hour || "00").padStart(2, "0").slice(0, 2),
+    minute: String(minute || "00").padStart(2, "0").slice(0, 2),
+  };
+}
+
 function dedupeMembers(members = []) {
   const seen = new Set();
   return members.filter((member) => {
@@ -182,6 +211,26 @@ export function SchedulerModal({ onClose }) {
   };
 
   const setF = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const runAtParts = splitDateTimeLocal(form.runAt);
+  const dailyTimeParts = splitTime(form.dailyTime);
+
+  const setRunAtPart = (part, value) => {
+    const cur = splitDateTimeLocal(form.runAt);
+    const next = {
+      date: cur.date || todayInputDate(),
+      hour: cur.hour,
+      minute: cur.minute,
+      [part]: value,
+    };
+    setF("runAt", `${next.date}T${next.hour}:${next.minute}`);
+  };
+
+  const setDailyTimePart = (part, value) => {
+    const cur = splitTime(form.dailyTime);
+    const next = { ...cur, [part]: value };
+    setF("dailyTime", `${next.hour}:${next.minute}`);
+  };
 
   const getAccLabel = (acc) => acc?.name || acc?.phone || acc?.accountId || "Tài khoản";
 
@@ -517,12 +566,21 @@ export function SchedulerModal({ onClose }) {
               </div>
 
               {form.scheduleType === "once" && (
-                <input
-                  style={{ ...s.input, marginTop: 8 }}
-                  type="datetime-local"
-                  value={form.runAt}
-                  onChange={(e) => setF("runAt", e.target.value)}
-                />
+                <div style={s.dateTime24Row}>
+                  <input
+                    style={{ ...s.input, flex: 1 }}
+                    type="date"
+                    value={runAtParts.date}
+                    onChange={(e) => setRunAtPart("date", e.target.value)}
+                  />
+                  <select style={s.time24Select} value={runAtParts.hour} onChange={(e) => setRunAtPart("hour", e.target.value)}>
+                    {HOURS_24.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
+                  </select>
+                  <span style={s.time24Sep}>:</span>
+                  <select style={s.time24Select} value={runAtParts.minute} onChange={(e) => setRunAtPart("minute", e.target.value)}>
+                    {MINUTES.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
+                  </select>
+                </div>
               )}
 
               {form.scheduleType === "interval" && (
@@ -543,12 +601,16 @@ export function SchedulerModal({ onClose }) {
               )}
 
               {form.scheduleType === "daily" && (
-                <input
-                  style={{ ...s.input, width: 150, marginTop: 8 }}
-                  type="time"
-                  value={form.dailyTime}
-                  onChange={(e) => setF("dailyTime", e.target.value)}
-                />
+                <div style={s.dateTime24Row}>
+                  <select style={s.time24Select} value={dailyTimeParts.hour} onChange={(e) => setDailyTimePart("hour", e.target.value)}>
+                    {HOURS_24.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
+                  </select>
+                  <span style={s.time24Sep}>:</span>
+                  <select style={s.time24Select} value={dailyTimeParts.minute} onChange={(e) => setDailyTimePart("minute", e.target.value)}>
+                    {MINUTES.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
+                  </select>
+                  <span style={s.time24Hint}>24h</span>
+                </div>
               )}
             </div>
 
@@ -1144,6 +1206,33 @@ const s = {
     fontSize: 12,
     fontWeight: 900,
   }),
+  dateTime24Row: {
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 8,
+  },
+  time24Select: {
+    height: 38,
+    minWidth: 66,
+    border: "1px solid #dbe3ef",
+    borderRadius: 10,
+    padding: "0 10px",
+    background: "#fff",
+    color: "#0f172a",
+    fontSize: 13,
+    fontWeight: 850,
+    outline: "none",
+  },
+  time24Sep: {
+    color: "#64748b",
+    fontWeight: 900,
+  },
+  time24Hint: {
+    color: "#64748b",
+    fontSize: 12,
+    fontWeight: 850,
+  },
   assignHead: {
     display: "flex",
     justifyContent: "space-between",

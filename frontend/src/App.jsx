@@ -1,5 +1,7 @@
 // App.jsx
 import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { updateProfile } from "firebase/auth";
+import { doc, setDoc } from "firebase/firestore";
 import { GroupInteraction } from "./components/GroupInteraction";
 import { useSocket } from "./hooks/useSocket";
 import { useStore } from "./store/useStore";
@@ -20,6 +22,8 @@ import  GroupFilter  from "./components/GroupFilter";
 import  InviteToGroup  from "./components/InviteToGroup";   
 import  InviteToGroupNguoiLa  from "./components/InviteToGroupNguoiLa";
 import  Banggia  from "./components/Banggia";
+import { UsageGuide } from "./components/UsageGuide";
+import { db } from "./firebase";
 import maofast from "./components/maofast.jpg";
 const LOGO_SRC = maofast;
 const NAV = [
@@ -276,7 +280,7 @@ function AccountDropdown({ socket, onAccountAdded }) {
           onLoginQr={(acc) => { setQrRelogin(acc); setCtxMenu(null); }}
         />
       )}
-    </div>
+      </div>
   );
 }
  
@@ -299,23 +303,119 @@ function getRemainingLicenseDays(expiresAt) {
   return Math.max(0, Math.ceil((expires.getTime() - Date.now()) / 86400000));
 }
 
+function resizeAvatarFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Không đọc được file ảnh."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("File ảnh không hợp lệ."));
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        canvas.width = size;
+        canvas.height = size;
+
+        const scale = Math.max(size / img.width, size / img.height);
+        const width = img.width * scale;
+        const height = img.height * scale;
+        const x = (size - width) / 2;
+        const y = (size - height) / 2;
+
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(0, 0, size, size);
+        ctx.drawImage(img, x, y, width, height);
+        resolve(canvas.toDataURL("image/jpeg", 0.82));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 /* ─────────────────────────────────────────────
    USER BADGE
    ───────────────────────────────────────────── */
 function UserBadge() {
   const { user, userInfo, logout } = useAuth();
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [avatarDraft, setAvatarDraft] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileError, setProfileError] = useState("");
   if (!user) return null;
  
   const displayName = userInfo?.displayName || user.displayName || user.email?.split("@")[0] || "User";
+  const avatarUrl = userInfo?.avatarUrl || userInfo?.photoURL || user.photoURL || "";
  
   const daysLeft = getRemainingLicenseDays(userInfo?.expiresAt);
+
+  const openEditor = () => {
+    setConfirm(false);
+    setNameDraft(displayName);
+    setAvatarDraft(avatarUrl);
+    setProfileError("");
+    setEditing(true);
+  };
+
+  const handleAvatarFile = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setProfileError("");
+    try {
+      const dataUrl = await resizeAvatarFile(file);
+      setAvatarDraft(dataUrl);
+    } catch (err) {
+      setProfileError(err.message || "Không xử lý được ảnh.");
+    } finally {
+      event.target.value = "";
+    }
+  };
+
+  const saveProfile = async () => {
+    const nextName = nameDraft.trim() || displayName;
+    const nextAvatar = avatarDraft.trim();
+    const authPhotoURL = /^https?:\/\//i.test(nextAvatar) && nextAvatar.length <= 1000
+      ? nextAvatar
+      : null;
+
+    setSavingProfile(true);
+    setProfileError("");
+    try {
+      await updateProfile(user, {
+        displayName: nextName,
+        photoURL: authPhotoURL,
+      });
+      await setDoc(doc(db, "users", user.uid), {
+        displayName: nextName,
+        photoURL: nextAvatar,
+        avatarUrl: nextAvatar,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+      setEditing(false);
+    } catch (err) {
+      setProfileError(err.message || "Không lưu được hồ sơ.");
+    } finally {
+      setSavingProfile(false);
+    }
+  };
  
   return (
-    <div className={styles.userBadge}>
-      <div className={styles.userBadgeAvatar}>{displayName[0]?.toUpperCase()}</div>
+    <div className={styles.userBadgeWrap}>
+      <div className={styles.userBadge}>
+      <button className={styles.userBadgeProfileBtn} onClick={openEditor} title="Đổi tên và avatar">
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" className={styles.userBadgeAvatarImg} />
+        ) : (
+          <div className={styles.userBadgeAvatar}>{displayName[0]?.toUpperCase()}</div>
+        )}
+      </button>
       <div className={styles.userBadgeInfo}>
-        <span className={styles.userBadgeName}>{displayName}</span>
+        <button className={styles.userBadgeNameBtn} onClick={openEditor} title="Đổi tên và avatar">
+          <span className={styles.userBadgeName}>{displayName}</span>
+        </button>
         {daysLeft !== null && (
           <span className={styles.userBadgeDays} style={{ color: daysLeft <= 3 ? "#ef4444" : undefined }}>
             Còn {daysLeft} ngày
@@ -329,6 +429,30 @@ function UserBadge() {
           <span>Đăng xuất?</span>
           <button className={styles.logoutConfirmYes} onClick={logout}>Có</button>
           <button className={styles.logoutConfirmNo} onClick={() => setConfirm(false)}>Không</button>
+        </div>
+      )}
+      </div>
+      {editing && (
+        <div className={styles.profileEditor}>
+          <div className={styles.profileEditorTitle}>Hồ sơ tài khoản</div>
+          <label className={styles.profileEditorField}>
+            <span>Tên hiển thị</span>
+            <input value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} />
+          </label>
+          <label className={styles.profileEditorField}>
+            <span>Link avatar</span>
+            <input value={avatarDraft} onChange={(e) => setAvatarDraft(e.target.value)} placeholder="https://..." />
+          </label>
+          <label className={styles.profileFileBtn}>
+            Chọn ảnh
+            <input type="file" accept="image/*" onChange={handleAvatarFile} />
+          </label>
+          {avatarDraft && <img src={avatarDraft} alt="" className={styles.profilePreview} />}
+          {profileError && <div className={styles.profileEditorError}>{profileError}</div>}
+          <div className={styles.profileEditorActions}>
+            <button onClick={() => setEditing(false)} disabled={savingProfile}>Hủy</button>
+            <button onClick={saveProfile} disabled={savingProfile}>{savingProfile ? "Đang lưu..." : "Lưu"}</button>
+          </div>
         </div>
       )}
     </div>
@@ -539,7 +663,7 @@ function MainApp() {
       case "msg-phone":         return <MessageByPhone   socket={socket} />;
       case "msg-friends":       return <MessageByFriends socket={socket} />;
       case "msg-group":         return <MessageByGroup   socket={socket} />;
-      case "friend-add":        return <ComingSoon icon="➕" label="Kết bạn" />;
+      case "friend-add":        return <UsageGuide />;
       case "friend-manage":     return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
       case "util-search-group": return <GroupSearch />;
       case "chat": return <ZaloBrowser socket={socket} />;
