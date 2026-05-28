@@ -7,6 +7,40 @@ import { useStore } from "./store/useStore";
 
 const AuthContext = createContext(null);
 
+function toDate(value) {
+  if (!value) return null;
+  if (typeof value.toDate === "function") return value.toDate();
+  if (typeof value === "object" && typeof value.seconds === "number") {
+    return new Date(value.seconds * 1000);
+  }
+  if (typeof value === "number") {
+    return new Date(value < 1e12 ? value * 1000 : value);
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function isAdminUser(info, user) {
+  return !!(
+    info?.isAdmin ||
+    info?.admin ||
+    info?.role === "admin" ||
+    info?.roles?.includes?.("admin") ||
+    user?.email === "admin@maofast.vn"
+  );
+}
+
+function getLicenseBlockReason(info, user) {
+  if (!info || isAdminUser(info, user)) return "";
+  if (info.status === "paused") return "Tài khoản đã bị tạm khóa.";
+  if (info.status === "expired") return "Tài khoản đã hết hạn sử dụng.";
+
+  const expiresAt = toDate(info.expiresAt);
+  if (!expiresAt) return "Tài khoản chưa có hạn sử dụng.";
+  if (expiresAt.getTime() < Date.now()) return "Tài khoản đã hết hạn sử dụng.";
+  return "";
+}
+
 function getOrCreateSessionId() {
   let sid = sessionStorage.getItem("sessionId");
   if (!sid) {
@@ -21,10 +55,19 @@ export function AuthProvider({ children }) {
   const [loading,   setLoading]   = useState(true);
   const [userInfo,  setUserInfo]  = useState(null);
   const [kickedOut, setKickedOut] = useState(false);
+  const [kickReason, setKickReason] = useState("");
 
   const sessionIdRef    = useRef(getOrCreateSessionId());
   const unsubSessionRef = useRef(null);
   const isLoggingInRef  = useRef(false);
+
+  const forceSignOut = (reason) => {
+    setKickReason(reason);
+    setKickedOut(true);
+    signOut(auth);
+    useStore.getState().setAccounts([]);
+    useStore.getState().setSelectedAccountIds([]);
+  };
 
   // Lắng nghe auth state
   useEffect(() => {
@@ -85,13 +128,15 @@ export function AuthProvider({ children }) {
         // Đang trong quá trình login → bỏ qua
         if (isLoggingInRef.current) return;
 
-        const { sessionId } = snap.data();
+        const { sessionId, forceLogoutAt, forceLogoutReason } = snap.data();
+
+        if (forceLogoutAt) {
+          forceSignOut(forceLogoutReason || "Tài khoản đã bị thu hồi quyền sử dụng.");
+          return;
+        }
 
         if (sessionId && sessionId !== sessionIdRef.current) {
-          setKickedOut(true);
-          signOut(auth);
-          useStore.getState().setAccounts([]);
-          useStore.getState().setSelectedAccountIds([]);
+          forceSignOut("Tài khoản đã đăng nhập ở thiết bị khác.");
         }
       }
     );
@@ -108,12 +153,18 @@ export function AuthProvider({ children }) {
       userDocRef,
       (snap) => {
         const data = snap.exists() ? snap.data() : {};
-        setUserInfo({
+        const nextUserInfo = {
           uid: user.uid,
           email: user.email,
           displayName: user.displayName,
           ...data,
-        });
+        };
+        setUserInfo(nextUserInfo);
+
+        if (!isLoggingInRef.current) {
+          const blockReason = getLicenseBlockReason(nextUserInfo, user);
+          if (blockReason) forceSignOut(blockReason);
+        }
       },
       () => {
         setUserInfo({
@@ -136,10 +187,13 @@ export function AuthProvider({ children }) {
       const sessionDocRef = doc(db, "sessions", cred.user.uid);
       await setDoc(sessionDocRef, {
         sessionId: sessionIdRef.current,
+        forceLogoutAt: null,
+        forceLogoutReason: null,
         loginAt:   new Date().toISOString(),
       });
 
       setKickedOut(false);
+      setKickReason("");
       return cred;
     } finally {
       // Tăng lên 3s để tránh race condition khi Firestore snapshot về chậm
@@ -158,7 +212,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, userInfo, login, logout, kickedOut }}>
+    <AuthContext.Provider value={{ user, loading, userInfo, login, logout, kickedOut, kickReason }}>
       {children}
     </AuthContext.Provider>
   );

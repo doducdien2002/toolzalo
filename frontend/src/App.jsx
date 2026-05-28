@@ -597,7 +597,7 @@ function MainApp() {
    AUTH GATE
    ───────────────────────────────────────────── */
 function AppContent() {
-  const { user, loading, kickedOut } = useAuth();
+  const { user, loading, kickedOut, kickReason } = useAuth();
  
   if (loading) {
     return (
@@ -628,7 +628,7 @@ function AppContent() {
       }}>
         <span style={{ fontSize: 40 }}>🔒</span>
         <span style={{ color: "#ef4444", fontSize: 15, fontWeight: 600 }}>
-          Tài khoản đã đăng nhập ở thiết bị khác
+          {kickReason || "Tài khoản đã bị đăng xuất"}
         </span>
         <span style={{ color: "rgba(255,255,255,0.4)", fontSize: 13 }}>
           Vui lòng đăng nhập lại

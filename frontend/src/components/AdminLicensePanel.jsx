@@ -3,6 +3,7 @@ import axios from "axios";
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
@@ -253,6 +254,35 @@ export function AdminLicensePanel({ currentUser }) {
     }, { merge: true });
   };
 
+  const setUserForceLogout = async (uid, reason) => {
+    if (!uid) return;
+    await setDoc(doc(db, "sessions", uid), {
+      sessionId: `revoked_${Date.now()}`,
+      forceLogoutAt: serverTimestamp(),
+      forceLogoutReason: reason,
+    }, { merge: true });
+  };
+
+  const clearUserForceLogout = async (uid) => {
+    if (!uid) return;
+    await setDoc(doc(db, "sessions", uid), {
+      forceLogoutAt: null,
+      forceLogoutReason: null,
+    }, { merge: true });
+  };
+
+  const revokeUserAccess = async (uid, reason = "Tài khoản đã bị thu hồi quyền sử dụng.") => {
+    if (!uid) return;
+    await setDoc(doc(db, "users", uid), {
+      status: "expired",
+      licenseKey: "",
+      planName: "",
+      expiresAt: null,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+    await setUserForceLogout(uid, reason);
+  };
+
   const activateKey = async (item) => {
     setError("");
     const base = new Date();
@@ -265,6 +295,7 @@ export function AdminLicensePanel({ currentUser }) {
         updatedAt: serverTimestamp(),
       });
       await syncUserExpiry(item, expiresAt, { activatedAt: serverTimestamp() });
+      await clearUserForceLogout(item.ownerUid);
     } catch (err) {
       setError(err.message || "Kích hoạt key thất bại.");
     }
@@ -284,6 +315,7 @@ export function AdminLicensePanel({ currentUser }) {
         updatedAt: serverTimestamp(),
       });
       await syncUserExpiry(item, expiresAt);
+      await clearUserForceLogout(item.ownerUid);
     } catch (err) {
       setError(err.message || "Gia hạn key thất bại.");
     }
@@ -300,6 +332,11 @@ export function AdminLicensePanel({ currentUser }) {
         updatedAt: serverTimestamp(),
       });
       await syncUserExpiry(item, expiresAt);
+      if (expiresAt <= new Date()) {
+        await setUserForceLogout(item.ownerUid, "Tài khoản đã hết hạn sử dụng.");
+      } else {
+        await clearUserForceLogout(item.ownerUid);
+      }
     } catch (err) {
       setError(err.message || "Cập nhật hạn dùng thất bại.");
     }
@@ -317,6 +354,13 @@ export function AdminLicensePanel({ currentUser }) {
           status,
           updatedAt: serverTimestamp(),
         }, { merge: true });
+        if (status === "paused") {
+          await setUserForceLogout(item.ownerUid, "Tài khoản đã bị tạm khóa.");
+        } else if (status === "expired") {
+          await setUserForceLogout(item.ownerUid, "Tài khoản đã hết hạn sử dụng.");
+        } else if (status === "active") {
+          await clearUserForceLogout(item.ownerUid);
+        }
       }
     } catch (err) {
       setError(err.message || "Cập nhật trạng thái thất bại.");
@@ -337,6 +381,9 @@ export function AdminLicensePanel({ currentUser }) {
         await syncUserExpiry(next, expiresAt, {
           status: statusOf(next),
         });
+        if (statusOf(next) === "expired") {
+          await setUserForceLogout(next.ownerUid, "Tài khoản đã hết hạn sử dụng.");
+        }
       }
     } catch (err) {
       setError(err.message || "Cập nhật key thất bại.");
@@ -347,6 +394,26 @@ export function AdminLicensePanel({ currentUser }) {
     const nextValue = value.trim();
     if (String(item[field] || "") === nextValue) return;
     updateKeyFields(item, { [field]: nextValue });
+  };
+
+  const updateKeyNumberField = (item, field, value) => {
+    const nextValue = Math.max(1, Number(value || 1));
+    if (Number(item[field] || 0) === nextValue) return;
+    updateKeyFields(item, { [field]: nextValue });
+  };
+
+  const deleteKey = async (item) => {
+    const ok = window.confirm(`Xóa key ${item.code}? Tài khoản khách đang gán key này sẽ bị thu hồi hạn dùng.`);
+    if (!ok) return;
+
+    setError("");
+    try {
+      await deleteDoc(doc(db, "licenseKeys", item.id));
+
+      await revokeUserAccess(item.ownerUid, "Key đã bị xóa, tài khoản đã bị thu hồi quyền sử dụng.");
+    } catch (err) {
+      setError(err.message || "Xóa key thất bại.");
+    }
   };
 
   return (
@@ -440,8 +507,18 @@ export function AdminLicensePanel({ currentUser }) {
               return (
                 <tr key={item.id}>
                   <td style={S.td}>
-                    <div style={S.code}>{item.code}</div>
-                    {item.note && <div style={S.note}>{item.note}</div>}
+                    <input
+                      defaultValue={item.code || ""}
+                      placeholder="Mã key"
+                      onBlur={(e) => updateKeyTextField(item, "code", e.target.value)}
+                      style={{ ...S.inlineInput, ...S.codeInput }}
+                    />
+                    <input
+                      defaultValue={item.note || ""}
+                      placeholder="Ghi chú"
+                      onBlur={(e) => updateKeyTextField(item, "note", e.target.value)}
+                      style={S.inlineInput}
+                    />
                   </td>
                   <td style={S.td}>
                     <input
@@ -463,7 +540,13 @@ export function AdminLicensePanel({ currentUser }) {
                       onBlur={(e) => updateKeyTextField(item, "planName", e.target.value || "Gói sử dụng")}
                       style={S.inlineInput}
                     />
-                    <div style={S.note}>{item.days || 0} ngày mặc định</div>
+                    <input
+                      type="number"
+                      min="1"
+                      defaultValue={item.days || 30}
+                      onBlur={(e) => updateKeyNumberField(item, "days", e.target.value)}
+                      style={S.inlineInput}
+                    />
                   </td>
                   <td style={S.td}>
                     <span style={S.badge(st)}>{st.label}</span>
@@ -491,6 +574,7 @@ export function AdminLicensePanel({ currentUser }) {
                       <button style={S.smallBtn} onClick={() => updateKeyFields(item, {})}>Đồng bộ user</button>
                       <button style={S.warnBtn} onClick={() => setStatus(item, "paused")}>Tạm khóa</button>
                       <button style={S.smallBtn} onClick={() => setStatus(item, "active")}>Mở lại</button>
+                      <button style={S.dangerBtn} onClick={() => deleteKey(item)}>Xóa</button>
                     </div>
                   </td>
                 </tr>
@@ -538,6 +622,7 @@ const S = {
   input: { width: "100%", height: 34, border: "1px solid #dbe3ef", borderRadius: 8, padding: "0 10px", outline: "none", minWidth: 0 },
   inlineInput: { width: "100%", height: 30, border: "1px solid #e2e8f0", borderRadius: 7, padding: "0 8px", outline: "none", minWidth: 0, color: "#0f172a", fontWeight: 750, marginBottom: 5 },
   inlineMonoInput: { color: "#64748b", fontSize: 11, fontFamily: "Consolas, monospace", fontWeight: 650 },
+  codeInput: { fontFamily: "Consolas, monospace", fontSize: 13, fontWeight: 900 },
   primaryBtn: { height: 34, border: "none", borderRadius: 8, background: "#2563eb", color: "#fff", padding: "0 14px", fontWeight: 900, cursor: "pointer" },
   ghostBtn: { height: 34, border: "1px solid #dbe3ef", borderRadius: 8, background: "#fff", color: "#2563eb", padding: "0 10px", fontWeight: 850, cursor: "pointer", whiteSpace: "nowrap" },
   error: { padding: "9px 11px", border: "1px solid #fecaca", background: "#fef2f2", color: "#b91c1c", borderRadius: 8, fontSize: 12.5 },
@@ -560,4 +645,5 @@ const S = {
   smallPrimary: { height: 28, border: "none", borderRadius: 7, background: "#2563eb", color: "#fff", padding: "0 9px", fontSize: 11.5, fontWeight: 850, cursor: "pointer" },
   smallBtn: { height: 28, border: "1px solid #dbe3ef", borderRadius: 7, background: "#fff", color: "#334155", padding: "0 9px", fontSize: 11.5, fontWeight: 800, cursor: "pointer" },
   warnBtn: { height: 28, border: "1px solid #fde68a", borderRadius: 7, background: "#fffbeb", color: "#b45309", padding: "0 9px", fontSize: 11.5, fontWeight: 850, cursor: "pointer" },
+  dangerBtn: { height: 28, border: "1px solid #fecaca", borderRadius: 7, background: "#fef2f2", color: "#b91c1c", padding: "0 9px", fontSize: 11.5, fontWeight: 850, cursor: "pointer" },
 };
