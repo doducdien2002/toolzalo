@@ -12,6 +12,7 @@ import { API_URL, BACKEND_URL } from "../config/backend";
 
 const API         = API_URL;
 const socket      = io(BACKEND_URL);
+const INTERACTION_CACHE_KEY = "interactionConversations:v1";
 axios.defaults.withCredentials = true;
 
 setInterval(() => {
@@ -40,6 +41,150 @@ function toUserKey(userId) {
 }
 function fromUserKey(key) {
   return key.startsWith("u_") ? key.slice(2) : String(key);
+}
+
+function safeFirestoreId(...parts) {
+  return parts
+    .map((part) => String(part || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_"))
+    .filter(Boolean)
+    .join("__");
+}
+
+function getMsgAttachments(msg = {}) {
+  return Array.isArray(msg.attachments) ? msg.attachments.filter(Boolean) : [];
+}
+
+function isRealInteractionMessage(msg) {
+  return !!msg && (!!msg.content || getMsgAttachments(msg).length > 0);
+}
+
+function uniqueMessages(messages = []) {
+  const map = new Map();
+  messages.filter(isRealInteractionMessage).forEach((msg) => {
+    const key = String(msg.msgId || `${msg.threadId || ""}_${msg.timestamp || ""}_${msg.content || ""}`);
+    if (!map.has(key)) map.set(key, msg);
+  });
+  return [...map.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+}
+
+function buildInteractionLastMessage(messages = [], fallback = null) {
+  const sentMessages = uniqueMessages(messages);
+  if (!sentMessages.length) return isRealInteractionMessage(fallback) ? fallback : null;
+
+  const latest = sentMessages.at(-1);
+  const textMessage = [...sentMessages].reverse().find((msg) => msg.content);
+  const attachmentMap = new Map();
+
+  sentMessages.forEach((msg) => {
+    getMsgAttachments(msg).forEach((att, idx) => {
+      const key = att.url || att.previewUrl || att.hdUrl || `${msg.msgId || "att"}_${idx}`;
+      if (!attachmentMap.has(key)) attachmentMap.set(key, att);
+    });
+  });
+
+  return {
+    ...latest,
+    content: textMessage?.content || latest.content || "",
+    attachments: [...attachmentMap.values()],
+    timestamp: Math.max(...sentMessages.map((msg) => Number(msg.timestamp || 0)).filter(Boolean)),
+    isMe: latest.isMe ?? true,
+  };
+}
+
+function normalizeInteractionDetail(detail = {}) {
+  const sentMessages = uniqueMessages([
+    ...(Array.isArray(detail.sentMessages) ? detail.sentMessages : []),
+    ...(detail.lastSentMessage ? [detail.lastSentMessage] : []),
+  ]);
+  const lastMessage = buildInteractionLastMessage(sentMessages, detail.lastSentMessage);
+  if (!lastMessage) return null;
+
+  const threadId = String(lastMessage.threadId || detail.threadId || detail.userId || detail.globalId || "");
+  const accountId = String(detail.accountId || lastMessage.accountId || "");
+  if (!accountId || !threadId) return null;
+
+  return {
+    id: safeFirestoreId(accountId, threadId),
+    accountId,
+    accountName: detail.accountName || "",
+    threadId,
+    type: "user",
+    name: detail.memberName || lastMessage.receiverName || lastMessage.memberName || detail.name || threadId,
+    memberName: detail.memberName || lastMessage.receiverName || lastMessage.memberName || "",
+    phone: detail.phone || "",
+    userId: String(detail.userId || lastMessage.userId || threadId),
+    globalId: String(detail.globalId || lastMessage.globalId || detail.userId || threadId),
+    avatar: detail.avatar || "",
+    lastMessage,
+    sentMessages,
+    source: "group-interaction",
+    updatedAt: lastMessage.timestamp || detail.timestamp || Date.now(),
+  };
+}
+
+function mergeInteractionChats(chats = []) {
+  const map = new Map();
+  chats.filter((chat) => chat?.accountId && chat?.threadId && chat?.lastMessage).forEach((chat) => {
+    const key = `${chat.accountId}_${chat.threadId}`;
+    const old = map.get(key);
+    const oldMessages = Array.isArray(old?.sentMessages) ? old.sentMessages : [];
+    const nextMessages = uniqueMessages([
+      ...oldMessages,
+      ...(Array.isArray(chat.sentMessages) ? chat.sentMessages : []),
+      chat.lastMessage,
+    ]).slice(-200);
+    const lastMessage = buildInteractionLastMessage(nextMessages, chat.lastMessage);
+
+    map.set(key, {
+      ...old,
+      ...chat,
+      sentMessages: nextMessages,
+      lastMessage,
+      updatedAt: lastMessage?.timestamp || chat.updatedAt || Date.now(),
+    });
+  });
+
+  return [...map.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+
+function loadInteractionCache() {
+  try {
+    const raw = localStorage.getItem(INTERACTION_CACHE_KEY);
+    return raw ? mergeInteractionChats(JSON.parse(raw)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveInteractionCache(chats) {
+  try {
+    localStorage.setItem(INTERACTION_CACHE_KEY, JSON.stringify(mergeInteractionChats(chats).slice(0, 500)));
+  } catch {}
+}
+
+async function saveInteractionConversation(uid, detail) {
+  const chat = normalizeInteractionDetail(detail);
+  if (!uid || !chat) return null;
+
+  const ref = doc(db, "users", uid, "interactionConversations", chat.id);
+  const snap = await getDoc(ref);
+  const old = snap.exists() ? snap.data() : {};
+  const mergedMessages = uniqueMessages([
+    ...(Array.isArray(old.sentMessages) ? old.sentMessages : []),
+    ...chat.sentMessages,
+  ]).slice(-200);
+  const lastMessage = buildInteractionLastMessage(mergedMessages, chat.lastMessage);
+
+  const saved = {
+    ...old,
+    ...chat,
+    sentMessages: mergedMessages,
+    lastMessage,
+    updatedAt: lastMessage?.timestamp || chat.updatedAt || Date.now(),
+  };
+
+  await setDoc(ref, saved, { merge: true });
+  return saved;
 }
 
 // ── Load sentLog từ groupSentLog (CHUNG) ────────────────────────────────────
@@ -93,6 +238,7 @@ async function loadSentForLinks(links) {
 
 // ── Realtime onSnapshot ──────────────────────────────────────────────────────
 let _sentUnsubscribers = [];
+let _interactionUnsubscriber = null;
 
 function subscribeGroupSentLog(links, onUpdate) {
   _sentUnsubscribers.forEach(unsub => unsub());
@@ -132,6 +278,28 @@ function subscribeGroupSentLog(links, onUpdate) {
   });
 }
 
+function subscribeInteractionChats(uid, onUpdate) {
+  if (_interactionUnsubscriber) {
+    _interactionUnsubscriber();
+    _interactionUnsubscriber = null;
+  }
+
+  if (!uid) return;
+
+  _interactionUnsubscriber = onSnapshot(
+    collection(db, "users", uid, "interactionConversations"),
+    (snap) => {
+      const chats = snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((chat) => chat.accountId && chat.threadId && chat.lastMessage);
+      onUpdate(mergeInteractionChats(chats));
+    },
+    (err) => {
+      console.error("[interactionConversations:onSnapshot] lá»—i:", err.message);
+    }
+  );
+}
+
 // ── Ghi sentLog lên groupSentLog (CHUNG) ────────────────────────────────────
 async function saveSentToFirestore(groupLink, globalId, userId, phone, detail, sentByUid) {
   if (!groupLink || !globalId) {
@@ -167,7 +335,9 @@ async function saveSentToFirestore(groupLink, globalId, userId, phone, detail, s
 
     const userDetail = {
       ...detail,
-      userId:    globalStr,
+      userId:    userStr,
+      globalId:  globalStr,
+      threadId:  detail.threadId || userStr,
       phone:     phone || "",
       sentByUid: sentByUid || "unknown",
       sentAt:    new Date().toISOString(),
@@ -230,7 +400,73 @@ function handleActionResult(result, store) {
   const hasSuccess = actions.some(a => a.success);
   if (hasSuccess) {
     const successBadges = badges.filter(b => b.success);
-    const detail        = { badges: successBadges, accountName, phone: memberPhone || "" };
+    const sentMessages = [
+      ...(Array.isArray(result.sentMessages) ? result.sentMessages : []),
+      ...actions.flatMap(a => Array.isArray(a.sentMessages) ? a.sentMessages : (a.chatMessage ? [a.chatMessage] : [])),
+      ...actions.flatMap((a) => {
+        if (!a.success) return [];
+        if (a.action === "sendMessage" && a.content) {
+          return [{
+            msgId: `interaction_text_${result.accountId}_${result.threadId || userId}_${result.timestamp || Date.now()}`,
+            accountId: result.accountId || "",
+            threadId: result.threadId || userId,
+            userId,
+            globalId,
+            type: "user",
+            content: a.content,
+            senderId: result.accountId || "",
+            senderName: accountName,
+            receiverName: result.memberName || "",
+            memberName: result.memberName || "",
+            isMe: true,
+            timestamp: result.timestamp ? new Date(result.timestamp).getTime() : Date.now(),
+          }];
+        }
+        if (a.action === "sendImage" && Array.isArray(a.images) && a.images.length) {
+          return [{
+            msgId: `interaction_image_${result.accountId}_${result.threadId || userId}_${result.timestamp || Date.now()}`,
+            accountId: result.accountId || "",
+            threadId: result.threadId || userId,
+            userId,
+            globalId,
+            type: "user",
+            content: "",
+            senderId: result.accountId || "",
+            senderName: accountName,
+            receiverName: result.memberName || "",
+            memberName: result.memberName || "",
+            isMe: true,
+            timestamp: result.timestamp ? new Date(result.timestamp).getTime() : Date.now(),
+            attachments: a.images,
+          }];
+        }
+        return [];
+      }),
+    ].filter(Boolean);
+    const lastSentMessage = result.lastSentMessage || sentMessages.at(-1) || null;
+    const detail        = {
+      badges: successBadges,
+      accountId: result.accountId || "",
+      accountName,
+      memberName: result.memberName || "",
+      phone: memberPhone || "",
+      userId,
+      globalId,
+      threadId: result.threadId || lastSentMessage?.threadId || userId,
+      sentMessages,
+      lastSentMessage,
+      timestamp: result.timestamp ? new Date(result.timestamp).getTime() : Date.now(),
+    };
+
+    const interactionChat = normalizeInteractionDetail(detail);
+    if (interactionChat) {
+      store.upsertInteractionChat(interactionChat);
+      if (store._currentUid) {
+        saveInteractionConversation(store._currentUid, detail)
+          .then((saved) => { if (saved) store.upsertInteractionChat(saved); })
+          .catch((err) => console.error("[saveInteractionConversation] lá»—i:", err.message));
+      }
+    }
 
     store.addSentUserIds([globalId]);
     if (globalId !== userId) store.addSentUserIds([userId]);
@@ -385,6 +621,7 @@ export const useStore = create((set, get) => {
 
   const _initLinks   = loadGroupLinks();
   const _initMembers = loadMembersCache();
+  const _initInteractionChats = loadInteractionCache();
 
   return {
 
@@ -420,6 +657,8 @@ export const useStore = create((set, get) => {
     sentPhones:  new Set(),
     sentDetails: {},
     sentVersion: 0,
+    interactionChats: _initInteractionChats,
+    interactionVersion: 0,
 
     addSentUserIds: (ids) => {
       set(s => ({
@@ -439,6 +678,40 @@ export const useStore = create((set, get) => {
       set(s => ({
         sentDetails: { ...s.sentDetails, [String(id)]: detail },
       }));
+    },
+
+    upsertInteractionChat: (chat) => {
+      if (!chat?.accountId || !chat?.threadId || !chat?.lastMessage) return;
+      set((s) => {
+        const interactionChats = mergeInteractionChats([...s.interactionChats, chat]);
+        saveInteractionCache(interactionChats);
+
+        return {
+          interactionChats,
+          interactionVersion: s.interactionVersion + 1,
+        };
+      });
+    },
+
+    fetchInteractionChats: async (uid) => {
+      const resolvedUid = uid ?? get()._currentUid;
+      if (!resolvedUid) return;
+      try {
+        const snap = await getDocs(collection(db, "users", resolvedUid, "interactionConversations"));
+        const remoteChats = snap.docs
+          .map((d) => ({ id: d.id, ...d.data() }))
+          .filter((chat) => chat.accountId && chat.threadId && chat.lastMessage);
+        set((s) => ({
+          interactionChats: (() => {
+            const merged = mergeInteractionChats([...s.interactionChats, ...remoteChats]);
+            saveInteractionCache(merged);
+            return merged;
+          })(),
+          interactionVersion: s.interactionVersion + 1,
+        }));
+      } catch (err) {
+        console.error("[fetchInteractionChats] lá»—i:", err.message);
+      }
     },
 
     // ── Accounts ─────────────────────────────────────────────────────────────
@@ -477,10 +750,32 @@ set({ accounts, selectedAccountIds: nextSelected });
       if (!uid) return;
 
       if (get()._currentUid === uid) {
+        get().fetchInteractionChats(uid);
+        subscribeInteractionChats(uid, (remoteChats) => {
+          set((s) => {
+            const merged = mergeInteractionChats([...s.interactionChats, ...remoteChats]);
+            saveInteractionCache(merged);
+            return {
+              interactionChats: merged,
+              interactionVersion: s.interactionVersion + 1,
+            };
+          });
+        });
         return;
       }
 
       set({ _currentUid: uid });
+      get().fetchInteractionChats(uid);
+      subscribeInteractionChats(uid, (remoteChats) => {
+        set((s) => {
+          const merged = mergeInteractionChats([...s.interactionChats, ...remoteChats]);
+          saveInteractionCache(merged);
+          return {
+            interactionChats: merged,
+            interactionVersion: s.interactionVersion + 1,
+          };
+        });
+      });
 
       const savedLinks = loadGroupLinks();
       const linksToUse = savedLinks.length ? savedLinks : get().groupLinks;
@@ -965,6 +1260,12 @@ set({ accounts, selectedAccountIds: nextSelected });
         set({
           running: true, _startingBatch: false,
           _currentBatchId: batchId, _processedCount: 0,
+        });
+
+        get().addToast({
+          type: "info",
+          message: `Đã bắt đầu tương tác nhóm\n${targets.length} thành viên, ${selectedAccountIds.length} tài khoản gửi.`,
+          duration: 6000,
         });
 
         const keepAlive = setInterval(async () => {

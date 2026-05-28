@@ -434,11 +434,11 @@ export class SchedulerService {
           }
 
           if (doSendMessage && messageText) {
-            await this.zaloManager.sendMessage(accountId, effectiveId, member.name, messageText);
+            await this.zaloManager.sendMessage(accountId, effectiveId, member.name, messageText, member);
           }
 
           if (doSendImage && imageSources.length > 0) {
-            await this.zaloManager.sendImages(accountId, effectiveId, member.name, imageSources);
+            await this.zaloManager.sendImages(accountId, effectiveId, member.name, imageSources, member);
           }
 
           accSuccess++;

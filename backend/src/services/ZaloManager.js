@@ -13,6 +13,22 @@ const rootDir   = path.resolve(__dirname, "../../");
 
 const ACCOUNTS_FILE = path.resolve(__dirname, "../../accounts_saved.json");
 
+function imageSourceToAttachment(src, meta = {}, size = 0, index = 0) {
+  const value = String(src?.value || "");
+  const previewUrl = src?.previewUrl || (src?.type === "url" ? value : `/uploads/${path.basename(value)}`);
+
+  return {
+    type: "image",
+    url: previewUrl,
+    previewUrl,
+    name: src?.originalName || path.basename(value) || `image_${index + 1}.jpg`,
+    width: meta.width || 800,
+    height: meta.height || 800,
+    size,
+    index: index + 1,
+  };
+}
+
 function loadSavedAccounts() {
   try {
     if (fs.existsSync(ACCOUNTS_FILE)) {
@@ -312,6 +328,7 @@ removeAccount(accountId) {
         else if (adminIds.has(memberId)) role = "Phó nhóm";
         return {
           stt: idx + 1, userId: memberId,
+          globalId: String(m.globalId || m.uid || m.id || m.userId || memberId),
           name:   m.dName || m.displayName || m.zaloName || "Unknown",
           gender: m.gender === 1 ? "Nam" : m.gender === 2 ? "Nữ" : "",
           dob: m.dob || "", phone: m.phoneNumber || "", role,
@@ -356,7 +373,7 @@ removeAccount(accountId) {
     }
   }
 
- async sendMessage(accountId, userId, memberName, messageText) {
+ async sendMessage(accountId, userId, memberName, messageText, member = {}) {
   const api = this.getApi(accountId);
   if (!api) return { success: false, action: "sendMessage", error: "Account not found" };
 
@@ -373,6 +390,8 @@ removeAccount(accountId) {
     const saved = saveChatMessage(accountId, {
       msgId: result?.message?.msgId || result?.msgId,
       threadId: userId,
+      userId: member.userId || userId,
+      globalId: member.globalId || userId,
       type: ThreadType.User,
       content: finalText,
       senderId: accountId,
@@ -400,7 +419,15 @@ removeAccount(accountId) {
       message: saved,
     });
 
-    return { success: true, action: "sendMessage", message: "Nhắn tin thành công" };
+    return {
+      success: true,
+      action: "sendMessage",
+      message: "Nhắn tin thành công",
+      content: finalText,
+      threadId: userId,
+      chatMessage: saved,
+      sentMessages: saved ? [saved] : [],
+    };
   } catch (err) {
     console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
     return {
@@ -423,7 +450,7 @@ removeAccount(accountId) {
     return { filePath, isTemp: false };
   }
 
-async sendImages(accountId, userId, memberName, imageSources = []) {
+async sendImages(accountId, userId, memberName, imageSources = [], member = {}) {
   console.log(`[sendImages] 🚀 START accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);
   
   const api = this.getApi(accountId);
@@ -439,6 +466,9 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
   const delay = (ms) => new Promise(r => setTimeout(r, ms));
   let successCount = 0;
   const errors = [];
+  const sentMessages = [];
+  const acc = this.accounts.get(accountId);
+  const accName = acc?.info?.name || accountId;
 
   for (let i = 0; i < imageSources.length; i++) {
     const src = imageSources[i];
@@ -494,6 +524,41 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
       console.log(`[sendImages] ✅ Result:`, JSON.stringify(result));
       successCount++;
 
+      const attachment = imageSourceToAttachment(src, meta, finalBuffer.length, i);
+      const saved = saveChatMessage(accountId, {
+        msgId: result?.message?.msgId || result?.msgId || result?.data?.msgId,
+        threadId: userId,
+        userId: member.userId || userId,
+        globalId: member.globalId || userId,
+        type: ThreadType.User,
+        content: "",
+        senderId: accountId,
+        senderName: accName,
+        receiverName: memberName,
+        memberName,
+        isMe: true,
+        timestamp: Date.now(),
+        attachments: [attachment],
+      });
+
+      if (saved) {
+        sentMessages.push(saved);
+
+        this.emit("chat:message", {
+          accountId,
+          threadId: userId,
+          type: "user",
+          message: saved,
+        });
+
+        this.emit("conversation:update", {
+          accountId,
+          threadId: userId,
+          type: "user",
+          message: saved,
+        });
+      }
+
       if (i < imageSources.length - 1) await delay(1500);
 
     } catch (err) {
@@ -507,6 +572,8 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
     success: errors.length === 0,
     action: "sendImage",
     message: `Gửi ${successCount}/${imageSources.length} ảnh thành công`,
+    sentMessages,
+    images: sentMessages.flatMap((msg) => msg.attachments || []),
     ...(errors.length > 0 && { errors }),
   };
   console.log(`[sendImages] 🏁 DONE`, JSON.stringify(finalResult));
@@ -766,11 +833,11 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
         }
 
         if (doSendMessage) {
-          actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText));
+          actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText, member));
         }
 
         if (doSendImage && imageSources.length) {
-          actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources));
+          actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources, member));
         }
 
         const results = await Promise.allSettled(actionPromises);
@@ -799,6 +866,9 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
           return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
         });
 
+        const sentMessages = actionResults.flatMap((r) => r.sentMessages || (r.chatMessage ? [r.chatMessage] : []));
+        const lastSentMessage = sentMessages.at(-1) || null;
+
         this.emit("action:result", {
           batchId,
           accountId,
@@ -807,6 +877,9 @@ async sendImages(accountId, userId, memberName, imageSources = []) {
           globalId: member.globalId || member.userId,
           memberName: member.name,
           memberPhone: member.phone || "",
+          threadId: lastSentMessage?.threadId || member.userId,
+          sentMessages,
+          lastSentMessage,
           status: overallStatus,
           actions: actionResults,
           summary: summaryParts.join(" | "),

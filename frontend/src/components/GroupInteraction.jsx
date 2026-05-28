@@ -338,6 +338,7 @@ export function GroupInteraction() {
     clearMemberRange,
     sentUserIds,
     sentDetails,
+    addToast,
   } = useStore();
 
   const [activeTab, setActiveTab] = useState("members");
@@ -355,7 +356,7 @@ export function GroupInteraction() {
   const imageMissing = batchConfig.doSendImage && !(batchConfig.imageSources?.length);
 
   const notifyRunError = (message) => {
-    alert(message);
+    addToast({ type: "warning", message, duration: 6000 });
   };
 
   const getRunBlockReason = () => {
@@ -436,7 +437,7 @@ export function GroupInteraction() {
       await saveBatchConfig(user?.uid, batchConfig);
       setShowConfig(false);
     } catch {
-      alert("Lưu thất bại, vui lòng thử lại.");
+      addToast({ type: "error", message: "Lưu cấu hình thất bại, vui lòng thử lại.", duration: 6000 });
     } finally {
       setSaving(false);
     }

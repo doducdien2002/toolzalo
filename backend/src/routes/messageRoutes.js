@@ -57,8 +57,8 @@ messageRoutes.post("/add-friend", async (req, res) => {
 // ─── SEND MESSAGE (đơn lẻ) ───────────────────────────────────────────────────
 messageRoutes.post("/send", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
-  const { accountId, userId, memberName, messageText } = req.body;
-  const result = await zaloManager.sendMessage(accountId, userId, memberName, messageText);
+  const { accountId, userId, memberName, messageText, globalId } = req.body;
+  const result = await zaloManager.sendMessage(accountId, userId, memberName, messageText, { userId, globalId });
   res.json(result);
 });
 
