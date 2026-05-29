@@ -506,6 +506,21 @@ function handleActionResult(result, store) {
   }
 }
 
+function isEventForCurrentUser(event, store) {
+  const eventUid = String(event?.uid || event?.ownerUid || event?.sentByUid || "");
+  const currentUid = String(store?._currentUid || "");
+  return !eventUid || !currentUid || eventUid === currentUid;
+}
+
+function withCurrentLogOwner(log, state) {
+  const ownerUid = String(log?.ownerUid || log?.uid || state?._currentUid || "");
+  return {
+    ...log,
+    ownerUid,
+    uid: log?.uid || ownerUid,
+  };
+}
+
 // ── localStorage helpers ─────────────────────────────────────────────────────
 function loadGroupLinks() {
   try {
@@ -562,6 +577,8 @@ export const useStore = create((set, get) => {
 
   socket.off("action:result").on("action:result", (result) => {
     const store = get();
+    if (!isEventForCurrentUser(result, store)) return;
+
     if (result.actions && Array.isArray(result.actions)) {
       handleActionResult(result, store);
     } else if (result.userId) {
@@ -600,7 +617,9 @@ export const useStore = create((set, get) => {
     });
   });
 
-  socket.off("batch:done").on("batch:done", ({ batchId, totalMembers }) => {
+  socket.off("batch:done").on("batch:done", ({ batchId, totalMembers, uid }) => {
+    if (!isEventForCurrentUser({ uid }, get())) return;
+
     const currentBatchId = get()._currentBatchId;
     if (batchId && currentBatchId && batchId !== currentBatchId) return;
 
@@ -631,6 +650,7 @@ export const useStore = create((set, get) => {
       });
 
       get().addLog({
+        uid,
         action:    "system",
         status:    isIncomplete ? "partial" : "success",
         message:   isIncomplete
@@ -786,7 +806,7 @@ set({ accounts, selectedAccountIds: nextSelected });
         return;
       }
 
-      set({ _currentUid: uid });
+      set({ _currentUid: uid, logs: [] });
       get().fetchInteractionChats(uid);
       subscribeInteractionChats(uid, (remoteChats) => {
         set((s) => {
@@ -1404,6 +1424,14 @@ set({ accounts, selectedAccountIds: nextSelected });
     logs: [],
 
     addLog: (log) =>
-      set((s) => ({ logs: [log, ...s.logs].slice(0, 500) })),
+      set((s) => {
+        const ownedLog = withCurrentLogOwner(log, s);
+        return {
+          logs: [ownedLog, ...s.logs.filter((item) => {
+            if (!ownedLog.ownerUid || !item.ownerUid) return true;
+            return item.ownerUid === ownedLog.ownerUid;
+          })].slice(0, 500),
+        };
+      }),
   };
 });

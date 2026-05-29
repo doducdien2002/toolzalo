@@ -10,7 +10,7 @@
   background: #0f172a;
   position: relative;
   overflow: hidden;
-  font-family: Arial;
+  font-family: var(--sans);
 }
 
 .overlay {

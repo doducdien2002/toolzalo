@@ -333,6 +333,7 @@ export function GroupInteraction() {
     runBatch,
     stopBatch,
     logs,
+    accounts,
     selectedAccountIds,
     selectMemberRange,
     clearMemberRange,
@@ -346,11 +347,36 @@ export function GroupInteraction() {
   const [showScheduler, setShowScheduler] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
+  const [logAccountFilter, setLogAccountFilter] = useState("all");
   const [saving, setSaving] = useState(false);
   const [startingBatch, setStartingBatch] = useState(false);
   const startingBatchRef = useRef(false);
 
   const countdown = useCountdown(running, batchConfig.delayMin, batchConfig.delayMax);
+
+  const selectedLogAccountIds = new Set(selectedAccountIds.map(String));
+  const scopedLogs = logs.filter((log) => {
+    const logUid = String(log.ownerUid || log.uid || "");
+    if (logUid && user?.uid && logUid !== String(user.uid)) return false;
+
+    const logAccountId = String(log.accountId || "");
+    return !logAccountId || !selectedLogAccountIds.size || selectedLogAccountIds.has(logAccountId);
+  });
+  const visibleLogs = scopedLogs.filter((log) => {
+    const logAccountId = String(log.accountId || "");
+    if (logAccountFilter === "all") return true;
+    if (logAccountFilter === "system") return !logAccountId;
+    return logAccountId === String(logAccountFilter);
+  });
+  const logAccounts = accounts
+    .filter((account) => scopedLogs.some((log) => String(log.accountId || "") === String(account.accountId)))
+    .filter((account) => !selectedLogAccountIds.size || selectedLogAccountIds.has(String(account.accountId)));
+
+  useEffect(() => {
+    if (logAccountFilter === "all" || logAccountFilter === "system") return;
+    const stillAvailable = logAccounts.some((account) => String(account.accountId) === String(logAccountFilter));
+    if (!stillAvailable) setLogAccountFilter("all");
+  }, [logAccountFilter, logAccounts]);
 
   const noAction = !batchConfig.doAddFriend && !batchConfig.doSendMessage && !batchConfig.doSendImage;
   const imageMissing = batchConfig.doSendImage && !(batchConfig.imageSources?.length);
@@ -538,12 +564,38 @@ export function GroupInteraction() {
         >
           <span className={styles.tabIcon}>📊</span>
           Nhật ký
-          {logs.length > 0 && (
+          {visibleLogs.length > 0 && (
             <span className="badge badge-blue" style={{ marginLeft: 2, padding: "1px 6px", fontSize: 10 }}>
-              {logs.length}
+              {visibleLogs.length}
             </span>
           )}
         </button>
+
+        <div className={styles.tabActions}>
+          <button className={styles.actionBtn} onClick={() => setShowConfig(true)}>
+            ⚙ Cấu hình tương tác
+          </button>
+
+          <button className={styles.actionBtn} onClick={() => setShowScheduler(true)}>
+            ◷ Lên lịch
+          </button>
+
+          {!running ? (
+            <button
+              className={styles.runBtn}
+              onClick={handleRunBatch}
+              disabled={startingBatch}
+              title={runBlockReason || ""}
+              style={startingBatch ? { opacity: 0.75, cursor: "not-allowed" } : undefined}
+            >
+              {startingBatch ? "Đang chạy..." : `▶ Chạy (${selectedMembers.length})`}
+            </button>
+          ) : (
+            <button className={styles.stopBtn} onClick={handleStopBatch}>
+              ⏹ Dừng
+            </button>
+          )}
+        </div>
       </div>
 
       {activeTab === "members" && members.length > 0 && (
@@ -626,7 +678,15 @@ export function GroupInteraction() {
           />
         )}
 
-        {activeTab === "logs" && <LogPanel logs={logs} />}
+        {activeTab === "logs" && (
+          <LogPanel
+            logs={visibleLogs}
+            allLogs={scopedLogs}
+            accounts={logAccounts}
+            accountFilter={logAccountFilter}
+            onAccountFilterChange={setLogAccountFilter}
+          />
+        )}
       </div>
 
       {showConfig && (
@@ -1319,8 +1379,16 @@ function LogRow({ log, i }) {
   );
 }
 
-function LogPanel({ logs }) {
-  if (!logs.length) {
+function LogPanel({ logs, allLogs = logs, accounts = [], accountFilter = "all", onAccountFilterChange }) {
+  const countsByAccount = allLogs.reduce((map, log) => {
+    const accountId = String(log.accountId || "");
+    if (!accountId) return map;
+    map.set(accountId, (map.get(accountId) || 0) + 1);
+    return map;
+  }, new Map());
+  const systemCount = allLogs.filter((log) => !log.accountId).length;
+
+  if (!allLogs.length) {
     return (
       <div className={styles.emptyState}>
         <div className={styles.emptyIcon}>📊</div>
@@ -1331,6 +1399,45 @@ function LogPanel({ logs }) {
 
   return (
     <div className={styles.logWrap}>
+      {(accounts.length > 0 || systemCount > 0) && (
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "8px 12px", borderBottom: "1px solid var(--border)" }}>
+          <button
+            className={`btn btn-sm ${accountFilter === "all" ? "btn-primary" : "btn-ghost"}`}
+            onClick={() => onAccountFilterChange?.("all")}
+          >
+            Tất cả ({allLogs.length})
+          </button>
+
+          {accounts.map((account) => {
+            const count = countsByAccount.get(String(account.accountId)) || 0;
+            return (
+              <button
+                key={account.accountId}
+                className={`btn btn-sm ${String(accountFilter) === String(account.accountId) ? "btn-primary" : "btn-ghost"}`}
+                onClick={() => onAccountFilterChange?.(account.accountId)}
+              >
+                {account.name || account.phone || account.accountId} ({count})
+              </button>
+            );
+          })}
+
+          {systemCount > 0 && (
+            <button
+              className={`btn btn-sm ${accountFilter === "system" ? "btn-primary" : "btn-ghost"}`}
+              onClick={() => onAccountFilterChange?.("system")}
+            >
+              Hệ thống ({systemCount})
+            </button>
+          )}
+        </div>
+      )}
+
+      {!logs.length ? (
+        <div className={styles.emptyState}>
+          <div className={styles.emptyIcon}>📊</div>
+          <div>Chưa có hoạt động nào</div>
+        </div>
+      ) : (
       <table className={styles.table}>
         <thead>
           <tr>
@@ -1345,6 +1452,7 @@ function LogPanel({ logs }) {
 
         <tbody>{logs.map((log, i) => <LogRow key={i} log={log} i={i} />)}</tbody>
       </table>
+      )}
     </div>
   );
 }

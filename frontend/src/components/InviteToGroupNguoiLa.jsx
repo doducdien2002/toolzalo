@@ -75,7 +75,7 @@ function ConfigModal({ open, onClose, delayMin, setDelayMin, delayMax, setDelayM
       <div style={{
         background: "#fff", borderRadius: 16, width: 440, maxWidth: "94vw",
         boxShadow: "0 24px 64px rgba(0,0,0,0.18)", overflow: "hidden",
-        fontFamily: "'Inter', sans-serif",
+        fontFamily: "var(--sans)",
       }} onClick={e => e.stopPropagation()}>
         <div style={{
           padding: "16px 20px", borderBottom: "1px solid #f1f5f9",
@@ -354,12 +354,12 @@ export default function InviteToGroup({ socket }) {
 
   return (
     <div style={{
-      fontFamily: "'Inter', 'Segoe UI', sans-serif",
+      fontFamily: "var(--sans)",
       background: "#f1f5f9", minHeight: "100vh",
       fontSize: 13, color: "#0f172a",
     }}>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700;800&display=swap');
         *{box-sizing:border-box;margin:0;padding:0}
         ::-webkit-scrollbar{width:4px;height:4px}
         ::-webkit-scrollbar-track{background:transparent}

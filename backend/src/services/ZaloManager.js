@@ -29,6 +29,28 @@ function imageSourceToAttachment(src, meta = {}, size = 0, index = 0) {
   };
 }
 
+function getRecipientKeys(member = {}) {
+  return [
+    member.globalId,
+    member.userId,
+    member.uid,
+    member.phone,
+  ]
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+}
+
+function dedupeRecipients(members = []) {
+  const seen = new Set();
+
+  return members.filter((member) => {
+    const keys = getRecipientKeys(member);
+    if (!keys.length || keys.some((key) => seen.has(key))) return false;
+    keys.forEach((key) => seen.add(key));
+    return true;
+  });
+}
+
 function parseMessageContent(content) {
   if (typeof content !== "string") return content || {};
   const trimmed = content.trim();
@@ -516,6 +538,8 @@ async sendChatImages({
   peerName = "",
   messageText = "",
   imageSources = [],
+  userId = "",
+  globalId = "",
 }) {
   const api = this.getApi(accountId);
   if (!api) {
@@ -583,6 +607,8 @@ async sendChatImages({
     const saved = saveChatMessage(accountId, {
       msgId: textMsgId,
       threadId,
+      userId: userId || threadId,
+      globalId: globalId || userId || threadId,
       type,
       content: messageText || "",
       senderId: accountId,
@@ -599,6 +625,8 @@ async sendChatImages({
     const saved = saveChatMessage(accountId, {
       msgId: attachmentMsgIds[index] || `${Date.now()}_${index}`,
       threadId,
+      userId: userId || threadId,
+      globalId: globalId || userId || threadId,
       type,
       content: "",
       senderId: accountId,
@@ -618,6 +646,44 @@ async sendChatImages({
   });
 
   return { success: true, action: "sendImage", result, sentMessages };
+}
+
+async sendMessageWithImages(accountId, userId, memberName, messageText, imageSources = [], member = {}) {
+  const finalText = (messageText || "").replace(/\{name\}/g, memberName);
+
+  if (!imageSources.length) {
+    return this.sendMessage(accountId, userId, memberName, finalText, member);
+  }
+
+  const result = await this.sendChatImages({
+    accountId,
+    threadId: userId,
+    type: "user",
+    peerName: memberName,
+    messageText: finalText,
+    imageSources,
+    userId: member.userId || userId,
+    globalId: member.globalId || userId,
+  });
+
+  if (!result.success) {
+    return {
+      success: false,
+      action: "sendMessageImage",
+      message: result.error || result.message || "Gui tin nhan kem anh that bai",
+      rawError: result.error,
+    };
+  }
+
+  return {
+    success: true,
+    action: "sendMessageImage",
+    message: "Nhan tin kem anh thanh cong",
+    content: finalText,
+    result: result.result,
+    sentMessages: result.sentMessages || [],
+    chatMessage: result.sentMessages?.at(-1) || null,
+  };
 }
 
 async sendImages(accountId, userId, memberName, imageSources = [], member = {}) {
@@ -892,6 +958,8 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
 
  async runBatchAction({
   batchId = `${Date.now()}_${Math.random().toString(36).slice(2)}`,
+  uid = "",
+  groupLink = "",
   accountIds,
   members,
   doAddFriend = false,
@@ -916,12 +984,12 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
   }
 
   if (!members?.length) {
-    this.emit("batch:done", { batchId, totalMembers: 0, processed: 0 });
+    this.emit("batch:done", { batchId, uid, groupLink, totalMembers: 0, processed: 0 });
     return { success: false, batchId, error: "Không có members" };
   }
 
   if (!accountIds?.length) {
-    this.emit("batch:done", { batchId, totalMembers: 0, processed: 0 });
+    this.emit("batch:done", { batchId, uid, groupLink, totalMembers: 0, processed: 0 });
     return {
       success: false,
       batchId,
@@ -945,7 +1013,7 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
   });
 
   if (!validAccountIds.length) {
-    this.emit("batch:done", { batchId, totalMembers: 0, processed: 0 });
+    this.emit("batch:done", { batchId, uid, groupLink, totalMembers: 0, processed: 0 });
     return {
       success: false,
       batchId,
@@ -960,7 +1028,13 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
     startedAt: Date.now(),
   });
 
-  const totalMembers = members.length * maxLoops;
+  const uniqueMembers = dedupeRecipients(members);
+  const skippedDuplicates = members.length - uniqueMembers.length;
+  if (skippedDuplicates > 0) {
+    console.log(`[runBatchAction:${batchId}] Skip ${skippedDuplicates} duplicate recipients`);
+  }
+
+  const totalMembers = uniqueMembers.length * maxLoops;
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const isAborted = () => this._batches.get(batchId)?.abort === true;
@@ -988,7 +1062,7 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
     for (let loop = 0; loop < maxLoops; loop++) {
       if (isAborted()) break;
 
-      for (const member of members) {
+      for (const member of uniqueMembers) {
         if (isAborted()) break;
 
         const accountId = validAccountIds[accIdx % validAccountIds.length];
@@ -1002,11 +1076,11 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
           actionPromises.push(this.addFriend(accountId, member.userId, member.name, friendMsg));
         }
 
-        if (doSendMessage) {
+        if (doSendMessage && doSendImage && imageSources.length) {
+          actionPromises.push(this.sendMessageWithImages(accountId, member.userId, member.name, messageText, imageSources, member));
+        } else if (doSendMessage) {
           actionPromises.push(this.sendMessage(accountId, member.userId, member.name, messageText, member));
-        }
-
-        if (doSendImage && imageSources.length) {
+        } else if (doSendImage && imageSources.length) {
           actionPromises.push(this.sendImages(accountId, member.userId, member.name, imageSources, member));
         }
 
@@ -1041,6 +1115,8 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
 
         this.emit("action:result", {
           batchId,
+          uid,
+          groupLink,
           accountId,
           accountName: accName,
           userId: member.userId,
@@ -1079,6 +1155,8 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
 
   this.emit("batch:done", {
     batchId,
+    uid,
+    groupLink,
     totalMembers,
     processed,
   });

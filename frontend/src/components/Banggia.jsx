@@ -316,7 +316,7 @@ const s = {
     overflowY: "auto",
     background: "#f6f8fb",
     color: "#0f172a",
-    fontFamily: "'Inter','Segoe UI',sans-serif",
+    fontFamily: "var(--sans)",
     fontSize: 13,
     boxSizing: "border-box",
   },

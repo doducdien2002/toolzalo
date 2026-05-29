@@ -1524,7 +1524,7 @@ const S = {
     display: "flex",
     height: "100%",
     overflow: "hidden",
-    fontFamily: "'Segoe UI', sans-serif",
+    fontFamily: "var(--sans)",
     background: "#f3f6fa",
   },
   sidebar: {

@@ -79,6 +79,8 @@ messageRoutes.post("/batch", async (req, res) => {
     delayMax,
     interval2Loop,
     maxLoops,
+    uid,
+    groupLink,
   } = req.body;
 
   if (!accountIds?.length) {
@@ -133,6 +135,8 @@ messageRoutes.post("/batch", async (req, res) => {
 
   zaloManager.runBatchAction({
     batchId,
+    uid,
+    groupLink,
     accountIds: validAccountIds,
     members,
     doAddFriend: !!doAddFriend,

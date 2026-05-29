@@ -7,7 +7,7 @@
   justify-content: center;
   position: relative;
   overflow: hidden;
-  font-family: 'Segoe UI', sans-serif;
+  font-family: var(--sans);
 }
 
 /* Grid background */
@@ -60,7 +60,7 @@
   align-items: center;
   justify-content: center;
   font-size: 22px;
-  font-weight: 900;
+  font-weight: 700;
   color: #fff;
   box-shadow: 0 4px 16px rgba(0, 132, 255, 0.4);
 }
@@ -72,22 +72,22 @@
 
 .logoMain {
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 650;
   color: #fff;
-  letter-spacing: -0.3px;
+  letter-spacing: 0;
 }
 
 .logoSub {
   font-size: 11px;
   color: rgba(255,255,255,0.4);
-  letter-spacing: 0.5px;
+  letter-spacing: 0;
   text-transform: uppercase;
 }
 
 /* ── Heading ── */
 .title {
   font-size: 24px;
-  font-weight: 700;
+  font-weight: 650;
   color: #fff;
   margin: 0 0 4px;
 }
@@ -113,10 +113,10 @@
 
 .label {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: rgba(255,255,255,0.5);
   text-transform: uppercase;
-  letter-spacing: 0.6px;
+  letter-spacing: 0;
 }
 
 .inputWrap {
@@ -196,7 +196,7 @@
   border-radius: 10px;
   color: #fff;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   transition: opacity 0.2s, transform 0.15s;
   display: flex;

@@ -15,7 +15,7 @@ const S = {
     minHeight: "100vh",
     background: "#f6f8fb",
     color: "#0f172a",
-    fontFamily: "'Inter','Segoe UI',sans-serif",
+    fontFamily: "var(--sans)",
     fontSize: 13,
   },
   header: {
@@ -453,7 +453,7 @@ export default function ZaloGroupFinder() {
   return (
     <div style={S.page}>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700;800&display=swap');
         *{box-sizing:border-box}
         ::-webkit-scrollbar{width:6px;height:6px}
         ::-webkit-scrollbar-track{background:#f1f5f9}

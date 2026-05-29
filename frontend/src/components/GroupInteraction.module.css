@@ -1280,3 +1280,129 @@
     min-height: 520px;
   }
 }
+
+/* Đồng bộ cụm nút thao tác với màn Nhắn tin bạn bè */
+.actionBar {
+  justify-content: flex-end !important;
+  min-height: 64px !important;
+  padding: 12px 26px !important;
+  gap: 8px !important;
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.04) !important;
+}
+
+.actionBtn,
+.runBtn,
+.stopBtn {
+  height: 36px !important;
+  min-height: 36px !important;
+  border-radius: 8px !important;
+  padding: 0 15px !important;
+  font-size: 13px !important;
+  font-weight: 800 !important;
+  line-height: 1 !important;
+  box-shadow: none !important;
+}
+
+.actionBtn {
+  order: 1 !important;
+  background: #ffffff !important;
+  border: 1px solid #dbe3ef !important;
+  color: #334155 !important;
+}
+
+.actionBtn:hover {
+  background: #f8fbff !important;
+  border-color: #b9c8de !important;
+  color: #1d4ed8 !important;
+}
+
+.runBtn {
+  order: 2 !important;
+  background: #7ea2f6 !important;
+  border: 1px solid #7ea2f6 !important;
+  color: #ffffff !important;
+}
+
+.runBtn:hover:not(:disabled) {
+  background: #6f94ee !important;
+  border-color: #6f94ee !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.runBtn:disabled {
+  background: #dbe4f1 !important;
+  border-color: #dbe4f1 !important;
+  color: #94a3b8 !important;
+  opacity: 1 !important;
+  cursor: not-allowed !important;
+}
+
+.stopBtn {
+  order: 2 !important;
+  background: #ef4444 !important;
+  border: 1px solid #ef4444 !important;
+  color: #ffffff !important;
+}
+
+.stopBtn:hover {
+  background: #dc2626 !important;
+  border-color: #dc2626 !important;
+  transform: none !important;
+}
+
+@media (max-width: 560px) {
+  .actionBar {
+    justify-content: stretch !important;
+    padding: 10px 12px !important;
+  }
+
+  .actionBtn,
+  .runBtn,
+  .stopBtn {
+    flex: 1 1 auto !important;
+  }
+}
+
+/* Đưa nút chạy/cấu hình lên cùng hàng Thành viên - Nhật ký */
+.wrap > .actionBar {
+  display: none !important;
+}
+
+.tabs {
+  min-height: 58px !important;
+  padding: 0 14px !important;
+}
+
+.tabActions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-left: 12px;
+}
+
+.tabActions .actionBtn,
+.tabActions .runBtn,
+.tabActions .stopBtn {
+  flex: 0 0 auto !important;
+}
+
+@media (max-width: 760px) {
+  .tabs {
+    flex-wrap: wrap !important;
+    align-content: center !important;
+    gap: 4px 8px !important;
+    padding: 8px 12px !important;
+  }
+
+  .tabActions {
+    width: 100%;
+    margin-left: 0;
+    padding-left: 0;
+    justify-content: flex-start;
+  }
+}

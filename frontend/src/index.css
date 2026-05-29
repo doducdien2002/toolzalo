@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=DM+Mono:wght@400;500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700;800&family=DM+Mono:wght@400;500&display=swap');
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -31,7 +31,7 @@
   --shadow-lg: 0 12px 32px rgba(0,0,0,0.12), 0 4px 8px rgba(0,0,0,0.06);
   --shadow-xl: 0 24px 48px rgba(0,0,0,0.14), 0 8px 16px rgba(0,0,0,0.08);
   --mono: 'DM Mono', monospace;
-  --sans: 'DM Sans', sans-serif;
+  --sans: 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
@@ -40,12 +40,16 @@
 
 body {
   font-family: var(--sans);
+  font-weight: 400;
   background: var(--bg);
   color: var(--text);
   font-size: 13px;
   overflow: hidden;
   height: 100vh;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: geometricPrecision;
+  font-optical-sizing: auto;
 }
 
 #root { height: 100vh; display: flex; flex-direction: column; }
@@ -91,8 +95,8 @@ input:focus, textarea:focus, select:focus {
   padding: 7px 15px;
   border-radius: var(--r-sm);
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.15px;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .btn-primary  { background: var(--accent); color: #fff; box-shadow: 0 2px 8px rgba(67,97,238,0.28); }
@@ -114,7 +118,7 @@ input:focus, textarea:focus, select:focus {
 .badge {
   display: inline-flex; align-items: center; gap: 3px;
   padding: 2px 8px; border-radius: 20px;
-  font-size: 10.5px; font-weight: 600; font-family: var(--mono);
+  font-size: 10.5px; font-weight: 500; font-family: var(--mono);
 }
 .badge-green  { background: var(--green-soft);  color: #059669; border: 1px solid rgba(16,185,129,0.2); }
 .badge-red    { background: var(--red-soft);    color: #dc2626; border: 1px solid rgba(239,68,68,0.2); }
@@ -122,8 +126,8 @@ input:focus, textarea:focus, select:focus {
 .badge-yellow { background: var(--yellow-soft); color: #d97706; border: 1px solid rgba(245,158,11,0.2); }
 
 /* ── Role tags ── */
-.tag-role-0 { color: #d97706; font-weight: 600; font-size: 11px; }
-.tag-role-1 { color: #7c3aed; font-weight: 600; font-size: 11px; }
+.tag-role-0 { color: #d97706; font-weight: 500; font-size: 11px; }
+.tag-role-1 { color: #7c3aed; font-weight: 500; font-size: 11px; }
 .tag-role-2 { color: var(--text3); font-size: 11px; }
 
 /* ── Animations ── */

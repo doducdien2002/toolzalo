@@ -51,7 +51,7 @@ function ConfigModal({
     background: "#fff", border: "1px solid #e5e7eb", borderRadius: 12,
     width: 460, maxWidth: "95vw",
     boxShadow: "0 20px 60px rgba(0,0,0,0.2)",
-    fontFamily: "'Inter','Segoe UI',sans-serif",
+    fontFamily: "var(--sans)",
   };
   const inp = {
     padding: "7px 10px", borderRadius: 7, border: "1px solid #d1d5db",
@@ -309,9 +309,9 @@ export default function InviteToGroup({ socket }) {
   };
 
   return (
-    <div style={{ fontFamily: "'Inter','Segoe UI',sans-serif", background: "#f0f2f5", minHeight: "100vh", fontSize: 13, color: "#111827" }}>
+    <div style={{ fontFamily: "var(--sans)", background: "#f0f2f5", minHeight: "100vh", fontSize: 13, color: "#111827" }}>
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;450;500;600;700;800&display=swap');
         *{box-sizing:border-box;margin:0;padding:0}
         ::-webkit-scrollbar{width:5px;height:5px}
         ::-webkit-scrollbar-track{background:#f3f4f6}
@@ -339,10 +339,11 @@ export default function InviteToGroup({ socket }) {
 
       {/* ══ FLOATING ACTION BAR ══ */}
       <div style={{
-        position: "fixed", bottom: 20, right: 20, zIndex: 9999,
-        display: "flex", gap: 8, alignItems: "center",
-        background: "#fff", border: "1px solid #e5e7eb", borderRadius: 12,
-        padding: "8px 12px", boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+        position: "sticky", top: 0, zIndex: 20,
+        display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end",
+        margin: "12px 12px 0",
+        background: "#fff", border: "1px solid #e5e7eb", borderRadius: 10,
+        padding: "10px 12px", boxShadow: "0 10px 26px rgba(15,23,42,0.05)",
       }}>
         {connected
           ? <span style={{ fontSize: 10, background: "#f0fdf4", color: "#16a34a", border: "1px solid #bbf7d0", borderRadius: 8, padding: "1px 7px" }}>● Online</span>
@@ -352,8 +353,8 @@ export default function InviteToGroup({ socket }) {
           onClick={() => setModalOpen(true)}
           disabled={running}
           style={{
-            padding: "6px 12px", borderRadius: 7, fontSize: 12, fontWeight: 500,
-            border: "1px solid #d1d5db", background: "#f9fafb",
+            height: 36, padding: "0 15px", borderRadius: 8, fontSize: 13, fontWeight: 800,
+            border: "1px solid #dbe3ef", background: "#fff",
             color: running ? "#9ca3af" : "#374151",
             cursor: running ? "not-allowed" : "pointer", fontFamily: "inherit",
           }}
@@ -362,18 +363,18 @@ export default function InviteToGroup({ socket }) {
         </button>
         {running ? (
           <button onClick={handleStop} style={{
-            padding: "6px 16px", borderRadius: 7, fontSize: 12, fontWeight: 600,
-            border: "1px solid #fecaca", background: "#fef2f2", color: "#dc2626",
+            height: 36, padding: "0 15px", borderRadius: 8, fontSize: 13, fontWeight: 800,
+            border: "1px solid #ef4444", background: "#ef4444", color: "#fff",
             cursor: "pointer", fontFamily: "inherit",
           }}>
             ⏹ Dừng
           </button>
         ) : (
           <button onClick={handleRun} disabled={!canRun} style={{
-            padding: "6px 16px", borderRadius: 7, fontSize: 12, fontWeight: 600,
-            border: "none",
-            background: canRun ? "linear-gradient(135deg,#3b82f6,#2563eb)" : "#e2e8f0",
-            color: canRun ? "#fff" : "#9ca3af",
+            height: 36, padding: "0 15px", borderRadius: 8, fontSize: 13, fontWeight: 800,
+            border: `1px solid ${canRun ? "#7ea2f6" : "#dbe4f1"}`,
+            background: canRun ? "#7ea2f6" : "#dbe4f1",
+            color: canRun ? "#fff" : "#94a3b8",
             cursor: canRun ? "pointer" : "not-allowed",
             fontFamily: "inherit", whiteSpace: "nowrap",
           }}>

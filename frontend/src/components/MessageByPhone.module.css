@@ -907,3 +907,76 @@
     height: 72px;
   }
 }
+
+/* Đồng bộ cụm nút Nhắn tin theo SĐT với các màn nhắn tin khác */
+.header {
+  justify-content: flex-end;
+  min-height: 58px;
+  margin: 10px 12px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.05);
+}
+
+.headerBtns {
+  margin-left: auto;
+  gap: 8px;
+}
+
+.btnConfig,
+.btnStart,
+.btnStop {
+  height: 36px;
+  min-height: 36px;
+  border-radius: 8px;
+  padding: 0 15px;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: none;
+  transform: none;
+}
+
+.btnConfig {
+  background: #ffffff;
+  border: 1px solid #dbe3ef;
+  color: #334155;
+}
+
+.btnConfig:hover {
+  background: #f8fbff;
+  border-color: #b9c8de;
+  color: #1d4ed8;
+}
+
+.btnStart {
+  border: 1px solid #7ea2f6;
+  background: #7ea2f6;
+  color: #ffffff;
+}
+
+.btnStart:hover:not(:disabled) {
+  background: #6f94ee;
+  border-color: #6f94ee;
+  transform: none;
+}
+
+.btnStart:disabled {
+  opacity: 1;
+  background: #dbe4f1;
+  border-color: #dbe4f1;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.btnStop {
+  border: 1px solid #ef4444;
+  background: #ef4444;
+  color: #ffffff;
+}
+
+.btnStop:hover {
+  opacity: 1;
+  background: #dc2626;
+  border-color: #dc2626;
+  transform: none;
+}

@@ -1525,3 +1525,36 @@
     background: rgba(255, 255, 255, 0.94);
   }
 }
+
+/* Lighter typography for commercial-tool UI */
+.sidebarBrand,
+.accountPageTitle,
+.comingSoonTitle,
+.profileEditorTitle {
+  font-weight: 700 !important;
+}
+
+.sidebarItemLabel,
+.sidebarSubActive,
+.breadcrumbNav,
+.breadcrumbSub,
+.runningBadge,
+.accTriggerName,
+.accTriggerBadge,
+.accPanelHead,
+.accName,
+.userBadgeName,
+.profileEditorField,
+.profileFileBtn,
+.profileEditorActions button,
+.accTable th,
+.accTableName {
+  font-weight: 600 !important;
+}
+
+.accTriggerPlaceholder,
+.accAvatarPH,
+.accTableAvatarPH,
+.userBadgeAvatar {
+  font-weight: 650 !important;
+}
