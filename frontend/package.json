@@ -13,7 +13,7 @@
     "zustand": "^4.4.1"
   },
   "scripts": {
-    "start": "set HOST=localhost&& react-scripts start",
+   "start": "react-scripts start",
     "build": "react-scripts build"
   },
   "proxy": "http://localhost:5000",

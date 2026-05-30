@@ -21,6 +21,7 @@ import { messageRoutes } from "./routes/messageRoutes.js";
 import { qrRoutes } from "./routes/qrRoutes.js";
 import { schedulerRoutes } from "./routes/schedulerRoutes.js";
 import { adminRoutes } from "./routes/adminRoutes.js";
+import { zaloSearchRoutes } from "./routes/zaloSearchRoutes.js";
 import { ZaloManager } from "./services/ZaloManager.js";
 import { QrLoginService } from "./services/QrLoginService.js";
 import { SchedulerService } from "./services/SchedulerService.js";
@@ -71,6 +72,7 @@ app.use("/api/messages",  messageRoutes);
 app.use("/api/qr",        qrRoutes);
 app.use("/api/scheduler", schedulerRoutes);
 app.use("/api/admin",     adminRoutes);
+app.use("/api/zalo-search", zaloSearchRoutes);
 app.use("/api", healthRouter);
 
 app.post("/api/users/:uid/batch-config", (req, res) => {

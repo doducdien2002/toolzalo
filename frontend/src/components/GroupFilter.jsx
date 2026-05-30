@@ -1,6 +1,8 @@
 import { useState, useRef, useCallback, useEffect } from "react";
+import { useStore } from "../store/useStore";
+import { API_URL } from "../config/backend";
 
-const API_BASE = import.meta.env.VITE_BACKEND_URL || "http://localhost:5000";
+const API_BASE = API_URL.replace(/\/api$/, "");
 
 const PLATFORMS = [
   { label: "Facebook", value: "site:facebook.com" },
@@ -321,6 +323,7 @@ function ProgressTicker({ pages, delayMs, startPage }) {
 }
 
 export default function ZaloGroupFinder() {
+  const selectedAccountIds = useStore((s) => s.selectedAccountIds);
   const [keyword, setKeyword] = useState("");
   const [keyword2, setKeyword2] = useState("");
   const [platform, setPlatform] = useState("site:facebook.com");
@@ -358,6 +361,7 @@ export default function ZaloGroupFinder() {
     abortRef.current = controller;
 
     try {
+      const accountId = selectedAccountIds?.[0] || "";
       const res = await fetch(`${API_BASE}/api/zalo-search/scrape`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -369,6 +373,7 @@ export default function ZaloGroupFinder() {
           pages: Number(pages),
           startPage: Number(startPage),
           delayMs: Number(delayMs),
+          accountId,
         }),
       });
 
@@ -401,7 +406,7 @@ export default function ZaloGroupFinder() {
         setStatus("error");
       }
     }
-  }, [keyword, keyword2, platform, pages, startPage, delayMs]);
+  }, [keyword, keyword2, platform, pages, startPage, delayMs, selectedAccountIds]);
 
   const handleStop = () => abortRef.current?.abort();
 
@@ -409,6 +414,8 @@ export default function ZaloGroupFinder() {
     const q = search.toLowerCase();
     return (
       r.link.toLowerCase().includes(q) ||
+      (r.groupName || "").toLowerCase().includes(q) ||
+      (r.groupId || "").toLowerCase().includes(q) ||
       (r.title || "").toLowerCase().includes(q) ||
       (r.snippet || "").toLowerCase().includes(q)
     );

@@ -2,8 +2,9 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import { useAuth } from "../AuthContext";
 import { useStore } from "../store/useStore";
+import { API_URL } from "../config/backend";
 
-const API = `${import.meta.env.VITE_BACKEND_URL || "https://toolzalo.onrender.com"}/api/scheduler`;
+const API = `${API_URL}/scheduler`;
 
 const STATUS = {
   active:  { label: "Đang chờ",  color: "#2563eb", bg: "#eff6ff", border: "#bfdbfe" },
@@ -39,6 +40,40 @@ function splitTime(value) {
     hour: String(hour || "00").padStart(2, "0").slice(0, 2),
     minute: String(minute || "00").padStart(2, "0").slice(0, 2),
   };
+}
+
+function intervalUnitLabel(unit) {
+  return { minutes: "phút", hours: "giờ", days: "ngày" }[unit] || unit;
+}
+
+function getSchedulePreview(form) {
+  const now = new Date();
+
+  if (form.scheduleType === "once") {
+    if (!form.runAt) return { label: "Chưa chọn thời gian chạy", tone: "warn" };
+    const runAt = new Date(`${form.runAt}:00+07:00`);
+    if (Number.isNaN(runAt.getTime())) return { label: "Thời gian không hợp lệ", tone: "warn" };
+    if (runAt.getTime() <= now.getTime()) return { label: "Thời gian đã qua, hãy chọn giờ trong tương lai", tone: "danger" };
+    return { label: `Sẽ chạy một lần lúc ${runAt.toLocaleString("vi-VN")}`, tone: "ok" };
+  }
+
+  if (form.scheduleType === "interval") {
+    const value = Math.max(1, Number(form.intervalValue) || 1);
+    const unit = form.intervalUnit || "hours";
+    const unitMs = { minutes: 60000, hours: 3600000, days: 86400000 }[unit] || 3600000;
+    const firstRun = new Date(now.getTime() + value * unitMs);
+    return { label: `Lần đầu chạy sau ${value} ${intervalUnitLabel(unit)}: ${firstRun.toLocaleString("vi-VN")}`, tone: "ok" };
+  }
+
+  if (form.scheduleType === "daily") {
+    const [h = 8, m = 0] = String(form.dailyTime || "08:00").split(":").map(Number);
+    const next = new Date();
+    next.setHours(h, m, 0, 0);
+    if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1);
+    return { label: `Lần tới chạy lúc ${next.toLocaleString("vi-VN")}`, tone: "ok" };
+  }
+
+  return { label: "", tone: "ok" };
 }
 
 function dedupeMembers(members = []) {
@@ -148,6 +183,14 @@ export function SchedulerModal({ onClose }) {
     if (!user?.uid) return alert("Bạn chưa đăng nhập");
     if (!accountSlots.length) return alert("Chưa có tài khoản nào.");
 
+    if (form.scheduleType === "once") {
+      if (!form.runAt) return alert("Vui lòng chọn ngày giờ chạy.");
+      const runAtMs = new Date(`${form.runAt}:00+07:00`).getTime();
+      if (!Number.isFinite(runAtMs) || runAtMs <= Date.now()) {
+        return alert("Thời gian chạy đã qua. Vui lòng chọn giờ trong tương lai.");
+      }
+    }
+
     const { doAddFriend, doSendMessage, doSendImage } = batchConfig || {};
     if (!doAddFriend && !doSendMessage && !doSendImage) {
       return alert("⚠️ Chưa bật hành động nào!\nVui lòng bật Kết bạn / Nhắn tin / Gửi ảnh ở màn hình chính.");
@@ -214,6 +257,7 @@ export function SchedulerModal({ onClose }) {
 
   const runAtParts = splitDateTimeLocal(form.runAt);
   const dailyTimeParts = splitTime(form.dailyTime);
+  const schedulePreview = getSchedulePreview(form);
 
   const setRunAtPart = (part, value) => {
     const cur = splitDateTimeLocal(form.runAt);
@@ -612,6 +656,11 @@ export function SchedulerModal({ onClose }) {
                   <span style={s.time24Hint}>24h</span>
                 </div>
               )}
+
+              <div style={s.schedulePreview(schedulePreview.tone)}>
+                <span style={s.previewDot(schedulePreview.tone)} />
+                <span>{schedulePreview.label}</span>
+              </div>
             </div>
 
             <div style={s.formSection}>
@@ -1233,6 +1282,27 @@ const s = {
     fontSize: 12,
     fontWeight: 850,
   },
+  schedulePreview: (tone) => ({
+    marginTop: 8,
+    padding: "9px 11px",
+    borderRadius: 8,
+    border: `1px solid ${tone === "danger" ? "#fecaca" : tone === "warn" ? "#fde68a" : "#bbf7d0"}`,
+    background: tone === "danger" ? "#fef2f2" : tone === "warn" ? "#fffbeb" : "#f0fdf4",
+    color: tone === "danger" ? "#b91c1c" : tone === "warn" ? "#92400e" : "#047857",
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    fontSize: 12,
+    fontWeight: 800,
+    lineHeight: 1.45,
+  }),
+  previewDot: (tone) => ({
+    width: 8,
+    height: 8,
+    borderRadius: "50%",
+    flexShrink: 0,
+    background: tone === "danger" ? "#ef4444" : tone === "warn" ? "#f59e0b" : "#10b981",
+  }),
   assignHead: {
     display: "flex",
     justifyContent: "space-between",

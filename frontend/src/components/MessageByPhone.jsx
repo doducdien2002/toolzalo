@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import styles from "./MessageByPhone.module.css";
 import { ConfigModal } from "./ConfigModal";
 import { useStore } from "../store/useStore";
+import { PhoneScanLogic } from "../utils/PhoneScanLogic";
 
 const DEFAULT_FORM = {
   doAddFriend:   false,
@@ -31,6 +32,7 @@ export function MessageByPhone({ socket }) {
   const [logs, setLogs]               = useState([]);
   const [progress, setProgress]       = useState(null);
   const [configOpen, setConfigOpen]   = useState(false);
+  const [rawPhoneText, setRawPhoneText] = useState("");
 
   const txtInputRef = useRef(null);
   const logEndRef   = useRef(null);
@@ -62,12 +64,33 @@ export function MessageByPhone({ socket }) {
     return () => { ["msg:progress", "msg:done", "msg:error"].forEach(e => socket.off(e)); };
   }, [socket, addLog]);
 
+  const importPhonesFromText = useCallback((content, sourceLabel = "nội dung") => {
+    const result = PhoneScanLogic.extractAllSdt(content, {
+      filterDuplicate: form.locTrung,
+      existing: form.locTrung ? phones.map((p) => p.phone) : [],
+    });
+
+    if (!result.phones.length) {
+      addLog(`Không tìm thấy SĐT hợp lệ từ ${sourceLabel}`, "warn");
+      return;
+    }
+
+    const startIndex = phones.length;
+    const newRows = result.phones.map((phone, index) => ({ id: startIndex + index, phone }));
+    const newIds = newRows.map((row) => row.id);
+
+    setPhones((prev) => [...prev, ...newRows]);
+    setSelPhoneIds((prev) => [...new Set([...prev, ...newIds])]);
+    addLog(`Đã tách ${result.phones.length} SĐT từ ${sourceLabel}${result.duplicateCount ? `, bỏ ${result.duplicateCount} số trùng` : ""}`, "info");
+  }, [addLog, form.locTrung, phones]);
+
   const handleUploadTxt = (e) => {
     const file = e.target.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = ev => {
-      const lines = ev.target.result.split("\n").map(l => l.trim()).filter(Boolean);
-      const deduped = form.locTrung ? [...new Set(lines)] : lines;
+      const { phones: deduped } = PhoneScanLogic.extractAllSdt(ev.target.result, {
+        filterDuplicate: form.locTrung,
+      });
       setPhones(deduped.map((p, i) => ({ id: i, phone: p })));
       setSelPhoneIds(deduped.map((_, i) => i));
       addLog(`📋 Đã tải ${deduped.length} số điện thoại`, "info");
@@ -210,6 +233,32 @@ export function MessageByPhone({ socket }) {
             </div>
 
             {/* Bảng SĐT có scroll riêng */}
+            <textarea
+              className={styles.textarea}
+              value={rawPhoneText}
+              onChange={(e) => setRawPhoneText(e.target.value)}
+              placeholder="Dán nội dung chứa SĐT: 0912 345 678, +84 912-345-678, 84.912.345.678..."
+              rows={4}
+            />
+            <div className={styles.inlineRow}>
+              <button
+                className={styles.btnAction}
+                type="button"
+                onClick={() => importPhonesFromText(rawPhoneText, "nội dung dán")}
+                disabled={!rawPhoneText.trim()}
+              >
+                Tách SĐT
+              </button>
+              <button
+                className={styles.btnAction}
+                type="button"
+                onClick={() => setRawPhoneText("")}
+                disabled={!rawPhoneText}
+              >
+                Xóa nội dung
+              </button>
+            </div>
+
             <div className={styles.friendsTableWrap}>
               <table className={styles.table}>
                 <thead><tr>

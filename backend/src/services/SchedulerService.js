@@ -43,7 +43,9 @@ function nextRunTime(job) {
 
   if (job.scheduleType === "interval") {
     const intervalMs = job.intervalValue * unitToMs(job.intervalUnit);
-    const lastRun = job.lastRunAt ? new Date(job.lastRunAt).getTime() : 0;
+    const lastRun = job.lastRunAt
+      ? new Date(job.lastRunAt).getTime()
+      : new Date(job.createdAt || now).getTime();
     const next = lastRun + intervalMs;
     return next > now ? next : now + 1000;
   }

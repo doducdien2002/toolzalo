@@ -626,9 +626,6 @@ export const useStore = create((set, get) => {
     const keepAlive = get()._keepAlive;
     if (keepAlive) { clearInterval(keepAlive); set({ _keepAlive: null }); }
 
-    const timer = get()._safetyTimer;
-    if (timer) { clearTimeout(timer); set({ _safetyTimer: null }); }
-
     const processed = get()._processedCount;
 
     setTimeout(() => {
@@ -760,7 +757,6 @@ export const useStore = create((set, get) => {
     accounts:           [],
     selectedAccountIds: [],
     _currentUid:        null,
-    _safetyTimer:       null,
     _keepAlive:         null,
     _processedCount:    0,
 
@@ -1281,7 +1277,7 @@ set({ accounts, selectedAccountIds: nextSelected });
         if (data?.success === false) {
           set({
             running: false, _startingBatch: false, _currentBatchId: null,
-            _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+            _keepAlive: null, _processedCount: 0,
           });
           get().addToast({
             type:    data.authError ? "error" : "warning",
@@ -1320,26 +1316,10 @@ set({ accounts, selectedAccountIds: nextSelected });
 
         set({ _keepAlive: keepAlive });
 
-        const safetyTimer = setTimeout(() => {
-          if (get().running && get()._currentBatchId === batchId) {
-            const kA = get()._keepAlive;
-            if (kA) clearInterval(kA);
-            set({
-              running: false, _startingBatch: false, _currentBatchId: null,
-              _safetyTimer: null, _keepAlive: null, _processedCount: 0,
-            });
-            get().addToast({ type: "warning", message: "⚠️ Timeout: batch đã chạy quá 15 phút, tự dừng." });
-          }
-        }, 15 * 60 * 1000);
-
-        set({ _safetyTimer: safetyTimer });
-
         return data || { success: true };
 
       } catch (err) {
-        const timer     = get()._safetyTimer;
         const keepAlive = get()._keepAlive;
-        if (timer)     clearTimeout(timer);
         if (keepAlive) clearInterval(keepAlive);
 
         const message = err?.response?.data?.error || err?.response?.data?.message || err.message || "Không thể chạy batch.";
@@ -1347,7 +1327,7 @@ set({ accounts, selectedAccountIds: nextSelected });
 
         set({
           running: false, _startingBatch: false, _currentBatchId: null,
-          _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+          _keepAlive: null, _processedCount: 0,
         });
 
         get().addToast({ type: "error", message: `❌ ${message}`, duration: 8000 });
@@ -1366,24 +1346,35 @@ set({ accounts, selectedAccountIds: nextSelected });
     },
 
     stopBatch: async () => {
-      const timer     = get()._safetyTimer;
       const keepAlive = get()._keepAlive;
       const batchId   = get()._currentBatchId;
 
-      if (timer)     clearTimeout(timer);
-      if (keepAlive) clearInterval(keepAlive);
-
       try {
         if (batchId) {
-          await axios.post(`${API}/messages/batch/stop`, { batchId });
+          const { data } = await axios.post(`${API}/messages/batch/stop`, { batchId });
+          if (!data?.success) {
+            throw new Error(data?.error || "Backend không xác nhận dừng batch.");
+          }
+
+          get().addToast({ type: "warning", message: "🛑 Đã gửi yêu cầu dừng, đang chờ backend xác nhận..." });
+          get().addLog({
+            action: "system", status: "warning",
+            message: "🛑 Người dùng yêu cầu dừng batch.",
+            timestamp: new Date().toISOString(),
+          });
+          return;
         }
       } catch (err) {
         console.warn("[stopBatch] backend stop lỗi:", err.message);
+        get().addToast({ type: "error", message: `❌ Không thể dừng backend: ${err.message}`, duration: 8000 });
+        return;
       }
+
+      if (keepAlive) clearInterval(keepAlive);
 
       set({
         running: false, _startingBatch: false, _currentBatchId: null,
-        _safetyTimer: null, _keepAlive: null, _processedCount: 0,
+        _keepAlive: null, _processedCount: 0,
       });
 
       get().addToast({ type: "warning", message: "🛑 Đã dừng tiến trình!" });
