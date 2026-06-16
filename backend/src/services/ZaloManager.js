@@ -77,14 +77,14 @@ function normalizeGroupMemberId(value) {
   if (value && typeof value === "object") {
     value = value.id || value.userId || value.uid || value.memberId || value.globalId || "";
   }
-  return String(value || "").split("_")[0].trim();
+  return String(value || "").split(/[_:]/)[0].trim();
 }
 
 function toList(value) {
   if (!value) return [];
   if (Array.isArray(value)) return value;
   if (typeof value === "object") return Object.entries(value).map(([key, item]) => {
-    if (item && typeof item === "object") return item;
+    if (item && typeof item === "object") return { id: key, ...item };
     return key;
   });
   return [value];
@@ -146,6 +146,28 @@ function normalizeGroupLinkCandidate(value = "") {
   if (full) return full;
   if (/^[A-Za-z0-9_-]+$/.test(s)) return `https://zalo.me/g/${s}`;
   return "";
+}
+
+function getGroupLinkCode(value = "") {
+  const link = normalizeGroupLinkCandidate(value);
+  return link ? link.split("/").filter(Boolean).pop() : "";
+}
+
+function getExpectedGroupMemberCount(group = {}) {
+  return Number(
+    group.totalMember ||
+    group.totalMem ||
+    group.memberCount ||
+    group.memberIds?.length ||
+    group.memVerList?.length ||
+    0
+  );
+}
+
+function isPartialLinkMemberResult(result = {}, expectedFallback = 0) {
+  const members = result.members || [];
+  const expected = Number(result.totalMember || expectedFallback || 0);
+  return expected > 0 && members.length < expected;
 }
 
 function formatGroupMember(rawMember, idx, creatorId = "", adminIds = new Set()) {
@@ -560,6 +582,52 @@ removeAccount(accountId) {
     return members;
   }
 
+  async _findJoinedGroupIdByLink(api, groupLink) {
+    const linkCode = getGroupLinkCode(groupLink);
+    if (!linkCode) return "";
+
+    const matchesLink = (candidate) => {
+      const candidateCode = getGroupLinkCode(candidate);
+      return candidateCode && candidateCode === linkCode;
+    };
+
+    try {
+      let raw = null;
+      if (typeof api.getAllGroups === "function") raw = await api.getAllGroups();
+      else if (typeof api.getGroupList === "function") raw = await api.getGroupList();
+
+      const directGroups = raw?.data || raw?.groups || raw?.list || (Array.isArray(raw) ? raw : []);
+      const gridVerMap = raw?.gridVerMap || raw?.data?.gridVerMap || {};
+
+      if (Array.isArray(directGroups)) {
+        for (const group of directGroups) {
+          if (!matchesLink(getGroupJoinLink(group))) continue;
+          return String(group.groupId || group.grid || group.id || group.threadId || "");
+        }
+      }
+
+      const directIds = Array.isArray(directGroups)
+        ? directGroups.map((group) => String(group.groupId || group.grid || group.id || group.threadId || ""))
+        : [];
+      const groupIds = [...new Set([...Object.keys(gridVerMap), ...directIds].filter(Boolean))];
+
+      for (let i = 0; i < groupIds.length; i += 50) {
+        const ids = groupIds.slice(i, i + 50);
+        const infoResult = await api.getGroupInfo(ids);
+        const gridInfoMap = infoResult?.gridInfoMap || infoResult?.data?.gridInfoMap || {};
+
+        for (const group of Object.values(gridInfoMap)) {
+          if (!matchesLink(getGroupJoinLink(group))) continue;
+          return String(group.groupId || group.grid || group.id || "");
+        }
+      }
+    } catch (err) {
+      console.warn("[getGroupMembers] tim groupId tu link nhom da tham gia loi:", err.message);
+    }
+
+    return "";
+  }
+
   async _getGroupMembersFromLink(api, groupLink, source = "groupLinkInfo") {
     const link = normalizeGroupLinkCandidate(groupLink);
     if (!link) return null;
@@ -649,6 +717,8 @@ removeAccount(accountId) {
           };
         }
 
+        const expectedMemberCount = getExpectedGroupMemberCount(group);
+
         let joinedGroupLink = getGroupJoinLink(group);
         if (!joinedGroupLink && typeof api.getGroupLinkDetail === "function") {
           try {
@@ -663,11 +733,17 @@ removeAccount(accountId) {
           try {
             const linkedResult = await this._getGroupMembersFromLink(api, joinedGroupLink, "joinedGroupLinkInfo");
             if (linkedResult?.success && linkedResult.members?.length) {
-              return {
-                ...linkedResult,
-                groupId: linkedResult.groupId || groupId,
-                groupName: group.name || "",
-              };
+              const linkedExpected = Number(linkedResult.totalMember || expectedMemberCount || 0);
+              if (!isPartialLinkMemberResult(linkedResult, expectedMemberCount)) {
+                return {
+                  ...linkedResult,
+                  groupId: linkedResult.groupId || groupId,
+                  groupName: group.name || "",
+                };
+              }
+              console.warn(
+                `[getGroupMembers] link-info chi tra ${linkedResult.members.length}/${linkedExpected}, fallback sang getGroupInfo memVerList`
+              );
             }
           } catch (err) {
             console.warn("[getGroupMembers] quet member bang link nhom da tham gia loi:", err.message);
@@ -759,6 +835,25 @@ removeAccount(accountId) {
       }
 
       const linkedResult = await this._getGroupMembersFromLink(api, groupLink, "groupLinkInfo");
+      if (linkedResult?.success && isPartialLinkMemberResult(linkedResult)) {
+        console.warn(
+          `[getGroupMembers] link-info chi tra ${linkedResult.members.length}/${linkedResult.totalMember}, tim groupId de fallback getGroupInfo memVerList`
+        );
+
+        const fallbackGroupId = linkedResult.groupId || await this._findJoinedGroupIdByLink(api, groupLink);
+        if (fallbackGroupId) {
+          return this.getGroupMembers(accountId, { groupId: fallbackGroupId, groupLink });
+        }
+
+        return {
+          success: false,
+          error: `Link-info chi tra preview ${linkedResult.members.length}/${linkedResult.totalMember}. Hay chon dung nick da tham gia nhom nay de fallback memVerList.`,
+          groupLink,
+          total: 0,
+          totalMember: linkedResult.totalMember,
+          source: "groupLinkInfoPreviewRejected",
+        };
+      }
       if (linkedResult) return linkedResult;
       return { success: false, error: "Khong quet duoc thanh vien tu link/nhom nay." };
     } catch (err) {
