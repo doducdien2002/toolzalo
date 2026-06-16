@@ -51,6 +51,78 @@ function dedupeRecipients(members = []) {
   });
 }
 
+function normalizeAvatar(av = "") {
+  if (!av) return "";
+  return String(av).startsWith("//") ? `https:${av}` : String(av);
+}
+
+function parseGender(gender) {
+  if (gender === 0 || gender === "0") return "Nam";
+  if (gender === 1 || gender === "1") return "Nu";
+  if (gender === 2 || gender === "2") return "Nu";
+  return "";
+}
+
+function parseDob(sdob, dob) {
+  if (sdob && typeof sdob === "string" && sdob.trim()) return sdob.trim();
+  if (dob && Number(dob) > 0) {
+    const value = Number(dob);
+    const d = new Date(value < 1e12 ? value * 1000 : value);
+    return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+  }
+  return "";
+}
+
+function normalizeGroupMemberId(value) {
+  if (value && typeof value === "object") {
+    value = value.id || value.userId || value.uid || value.memberId || value.globalId || "";
+  }
+  return String(value || "").split("_")[0].trim();
+}
+
+function toList(value) {
+  if (!value) return [];
+  if (Array.isArray(value)) return value;
+  if (typeof value === "object") return Object.entries(value).map(([key, item]) => {
+    if (item && typeof item === "object") return item;
+    return key;
+  });
+  return [value];
+}
+
+function collectGroupMemberIds(group = {}) {
+  const ids = [];
+  [
+    group.memberIds,
+    group.memVerList,
+    group.currentMems,
+    group.members,
+  ].forEach((source) => {
+    toList(source).forEach((item) => {
+      const id = normalizeGroupMemberId(item);
+      if (id) ids.push(id);
+    });
+  });
+  return [...new Set(ids)];
+}
+
+function getProfileMap(result = {}) {
+  return result?.profiles || result?.data?.profiles || result?.changed_profiles || result?.data?.changed_profiles || {};
+}
+
+function isZaloGroupLink(value = "") {
+  return /^(https?:\/\/)?zalo\.me\/g\//i.test(String(value).trim());
+}
+
+function normalizeGroupLinkInput(value = "") {
+  const s = String(value || "").trim();
+  if (!s) return "";
+  if (s.startsWith("https://zalo.me/g/")) return s;
+  if (s.startsWith("http://zalo.me/g/")) return s.replace("http://", "https://");
+  if (s.startsWith("zalo.me/g/")) return `https://${s}`;
+  return "";
+}
+
 function parseMessageContent(content) {
   if (typeof content !== "string") return content || {};
   const trimmed = content.trim();
@@ -384,10 +456,123 @@ removeAccount(accountId) {
     return enrichStickerAttachment(api, raw);
   }
 
-  async getGroupMembers(accountId, groupLink) {
+  async getGroupMembers(accountId, groupTarget) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, error: "Vui Lòng Đăng Nhập Lại" };
     try {
+      const target = typeof groupTarget === "object" && groupTarget !== null
+        ? groupTarget
+        : { groupLink: groupTarget };
+
+      const rawGroupLink = target.groupLink || target.link || "";
+      const rawGroupId = target.groupId || target.id || "";
+      const groupLink = isZaloGroupLink(rawGroupLink) ? normalizeGroupLinkInput(rawGroupLink) : "";
+      const groupId = String(rawGroupId || (!groupLink ? rawGroupLink : "")).trim();
+
+      if (groupId) {
+        let res = await api.getGroupInfo([groupId]);
+        let group =
+          res?.gridInfoMap?.[groupId] ||
+          res?.data?.gridInfoMap?.[groupId] ||
+          res?.[groupId] ||
+          null;
+
+        if (!group && typeof api.getGroupInfo2 === "function") {
+          res = await api.getGroupInfo2(groupId);
+          group = res?.data || res?.groupInfo || res;
+        }
+
+        if (!group) {
+          return {
+            success: false,
+            error: "Khong tim thay nhom. Hay chon dung nick dang nam trong nhom nay.",
+          };
+        }
+
+        const creatorId = String(group.creatorId || "");
+        const adminIds = new Set((group.adminIds || []).map(String));
+        const currentMems = toList(group.currentMems);
+        const currentMemMap = new Map(
+          currentMems
+            .map((m) => [normalizeGroupMemberId(m.id || m.userId || m.uid), m])
+            .filter(([id]) => id)
+        );
+
+        const memberIds = collectGroupMemberIds(group);
+
+        const formatted = memberIds.map((memberId, idx) => {
+          const current = currentMemMap.get(memberId) || {};
+          let role = "Thành viên";
+          if (memberId === creatorId) role = "Trưởng nhóm";
+          else if (adminIds.has(memberId)) role = "Phó nhóm";
+
+          return {
+            stt: idx + 1,
+            userId: memberId,
+            globalId: String(current.globalId || current.uid || current.id || memberId),
+            name: current.dName || current.displayName || current.zaloName || memberId,
+            gender: parseGender(current.gender),
+            dob: parseDob(current.sdob, current.dob),
+            phone: current.phoneNumber || current.phone || "",
+            role,
+            avatar: normalizeAvatar(current.avatar),
+            status: "",
+            selected: false,
+          };
+        });
+
+        for (let i = 0; i < formatted.length; i += 50) {
+          const chunk = formatted.slice(i, i + 50);
+          const ids = chunk.map((m) => m.userId);
+
+          try {
+            const resInfo = typeof api.getGroupMembersInfo === "function"
+              ? await api.getGroupMembersInfo(ids)
+              : null;
+            const profiles = getProfileMap(resInfo);
+            chunk.forEach((m) => {
+              const info = profiles[m.userId] || profiles[`${m.userId}_0`];
+              if (!info) return;
+              m.globalId = String(info.globalId || info.id || m.globalId || m.userId);
+              m.name = info.displayName || info.zaloName || m.name || m.userId;
+              m.avatar = normalizeAvatar(info.avatar) || m.avatar;
+            });
+          } catch (err) {
+            console.warn("[getGroupMembers] getGroupMembersInfo loi:", err.message);
+          }
+
+          try {
+            const resInfo = await api.getUserInfo(ids);
+            const profiles = getProfileMap(resInfo);
+            chunk.forEach((m) => {
+              const info = profiles[m.userId] || profiles[String(m.userId)];
+              if (!info) return;
+              m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
+              m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
+              m.avatar = normalizeAvatar(info.avatar) || m.avatar;
+              m.phone = info.phoneNumber || m.phone || "";
+              m.gender = parseGender(info.gender) || m.gender;
+              m.dob = parseDob(info.sdob, info.dob) || m.dob;
+            });
+          } catch (err) {
+            console.warn("[getGroupMembers] getUserInfo loi:", err.message);
+          }
+        }
+
+        return {
+          success: true,
+          members: formatted,
+          groupId,
+          groupLink: group.linkJoin || groupLink || "",
+          total: formatted.length,
+          source: "groupInfo",
+        };
+      }
+
+      if (!groupLink) {
+        return { success: false, error: "Thieu link nhom hoac ID nhom." };
+      }
+
       const firstPage   = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
       let allMembers    = firstPage?.currentMems || [];
       const totalMember = firstPage?.totalMember || 0;
@@ -411,9 +596,9 @@ removeAccount(accountId) {
           stt: idx + 1, userId: memberId,
           globalId: String(m.globalId || m.uid || m.id || m.userId || memberId),
           name:   m.dName || m.displayName || m.zaloName || "Unknown",
-          gender: m.gender === 1 ? "Nam" : m.gender === 2 ? "Nữ" : "",
-          dob: m.dob || "", phone: m.phoneNumber || "", role,
-          avatar: m.avatar ? (m.avatar.startsWith("//") ? `https:${m.avatar}` : m.avatar) : "",
+          gender: parseGender(m.gender),
+          dob: parseDob(m.sdob, m.dob), phone: m.phoneNumber || "", role,
+          avatar: normalizeAvatar(m.avatar),
           status: "", selected: false,
         };
       });
@@ -422,12 +607,16 @@ removeAccount(accountId) {
         const chunk = formatted.slice(i, i + 50);
         try {
           const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
-          const profiles = resInfo?.changed_profiles || {};
+          const profiles = getProfileMap(resInfo);
           chunk.forEach(m => {
             const info = profiles[m.userId];
             if (info) {
-              m.avatar = info.avatar || m.avatar || "";
-              if (!m.name || m.name === "Unknown") m.name = info.displayName || m.userId;
+              m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
+              m.avatar = normalizeAvatar(info.avatar) || m.avatar || "";
+              m.phone = info.phoneNumber || m.phone || "";
+              m.gender = parseGender(info.gender) || m.gender;
+              m.dob = parseDob(info.sdob, info.dob) || m.dob;
+              if (!m.name || m.name === "Unknown") m.name = info.displayName || info.zaloName || m.userId;
             }
           });
         } catch (err) {
@@ -435,7 +624,7 @@ removeAccount(accountId) {
         }
       }
 
-      return { success: true, members: formatted, groupLink, total: allMembers.length };
+      return { success: true, members: formatted, groupLink, groupId: firstPage?.groupId || "", total: allMembers.length, source: "groupLinkInfo" };
     } catch (err) {
       console.error("[getGroupMembers] ❌", err.message);
       return { success: false, error: err.message };

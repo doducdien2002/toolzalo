@@ -36,6 +36,10 @@ function groupLinkToKey(link) {
   return (link || "unknown").replace(/https?:\/\//g, "").replace(/[^a-zA-Z0-9]/g, "_");
 }
 
+function isZaloGroupLink(value = "") {
+  return /^(https?:\/\/)?zalo\.me\/g\//i.test(String(value).trim());
+}
+
 function toUserKey(userId) {
   return `u_${String(userId)}`;
 }
@@ -961,7 +965,7 @@ set({ accounts, selectedAccountIds: nextSelected });
         return;
       }
       if (!allLinks.length) {
-        get().addToast({ type: "warning", message: "⚠️ Vui lòng nhập link nhóm!" });
+        get().addToast({ type: "warning", message: "Vui long chon nhom da tham gia!" });
         return;
       }
 
@@ -985,14 +989,16 @@ set({ accounts, selectedAccountIds: nextSelected });
 
         for (const link of allLinks) {
           try {
+            const useLink = isZaloGroupLink(link);
             const { data } = await axios.post(`${API}/groups/members`, {
               accountId: selectedAccountIds[0],
-              groupLink: link,
+              ...(useLink ? { groupLink: link } : { groupId: link }),
             });
             if (data.success) {
               const membersWithSource = data.members.map(m => ({
                 ...m,
-                _groupLink: link,
+                _groupLink: data.groupLink || (useLink ? link : ""),
+                _groupId: data.groupId || (!useLink ? link : ""),
               }));
               allMembers = [...allMembers, ...membersWithSource];
               successes.push({ link, count: data.members.length });

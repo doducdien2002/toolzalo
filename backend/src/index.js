@@ -980,6 +980,26 @@ io.on("connection", (socket) => {
 
       let members = [];
 
+      if (groupId) {
+        const result = await zaloManager.getGroupMembers(accountId, { groupId });
+        if (!result.success) {
+          return socket.emit("group-members:error", {
+            accountId,
+            accountName: accName,
+            errorType: "notfound",
+            message: result.error || "Không lấy được thành viên nhóm.",
+          });
+        }
+
+        members = result.members || [];
+        if (skipLeader) {
+          members = members.filter(m => m.role === "Thành viên");
+        }
+
+        console.log(`[get:group-members] getGroupInfo service → ${members.length} thành viên`);
+        return socket.emit("group-members:list", members);
+      }
+
       if (groupLink) {
         console.log(`[get:group-members] Dùng getGroupLinkInfo, link=${groupLink}`);
         try {

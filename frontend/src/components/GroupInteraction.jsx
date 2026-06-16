@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useStore } from "../store/useStore";
 import { useAuth } from "../AuthContext";
 import { SchedulerModal } from "./SchedulerModal";
+import { API_URL } from "../config/backend";
 import styles from "./GroupInteraction.module.css";
 
 function roleLabel(role) {
@@ -123,6 +124,8 @@ function useCountdown(running, delayMin, delayMax) {
   return countdown;
 }
 
+// Kept for rollback compatibility; the active flow uses JoinedGroupPicker below.
+// eslint-disable-next-line no-unused-vars
 function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
   const [expanded, setExpanded] = useState(false);
   const textareaRef = useRef(null);
@@ -140,12 +143,12 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
   if (!expanded) {
     return (
       <div className={styles.groupInput} style={{ flexWrap: "wrap", gap: 6 }}>
-        <span className={styles.inputLabel}>Link nhóm</span>
+        <span className={styles.inputLabel}>Link/ID nhóm</span>
 
         <div style={{ flex: 1, position: "relative", minWidth: 180 }}>
           <input
             className={styles.linkInput}
-            placeholder="https://zalo.me/g/xxxxxx"
+            placeholder="https://zalo.me/g/xxxxxx hoặc ID nhóm"
             value={groupLinks[0] || ""}
             onChange={(e) => {
               const newLinks = [...groupLinks];
@@ -172,7 +175,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
                 userSelect: "none",
               }}
               onClick={() => setExpanded(true)}
-              title="Xem tất cả link"
+              title="Xem tất cả link/ID"
             >
               +{linkCount - 1}
             </span>
@@ -182,10 +185,10 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
         <button
           className="btn btn-ghost btn-sm"
           onClick={() => setExpanded(true)}
-          title="Thêm nhiều link"
+          title="Thêm nhiều link/ID"
           style={{ whiteSpace: "nowrap", fontSize: 12 }}
         >
-          ➕ Nhiều link
+          ➕ Nhiều link/ID
         </button>
 
         <button
@@ -204,12 +207,12 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 6, width: "100%" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span className={styles.inputLabel} style={{ flexShrink: 0 }}>
-          Link nhóm
+          Link/ID nhóm
         </span>
 
         <span style={{ fontSize: 12, color: "var(--text2)" }}>
-          Mỗi link một dòng — đã có{" "}
-          <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> link
+          Mỗi link hoặc ID một dòng — đã có{" "}
+          <b style={{ color: "var(--primary,#3b82f6)" }}>{linkCount}</b> mục
         </span>
 
         <button
@@ -224,7 +227,7 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
       <textarea
         ref={textareaRef}
         className={styles.linkInput}
-        placeholder={"https://zalo.me/g/xxxxxx\nhttps://zalo.me/g/yyyyyy\nhttps://zalo.me/g/zzzzzz"}
+        placeholder={"https://zalo.me/g/xxxxxx\n1234567890123456789\nhttps://zalo.me/g/yyyyyy"}
         value={raw}
         onChange={handleTextareaChange}
         rows={4}
@@ -281,6 +284,136 @@ function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
           {loadingMembers ? "⏳ Đang quét..." : `🔍 Quét ${linkCount > 1 ? `(${linkCount} nhóm)` : ""}`}
         </button>
       </div>
+    </div>
+  );
+}
+
+function getJoinedGroupTarget(group) {
+  return String(group?.groupId || group?.id || group?.threadId || group?.groupLink || "").trim();
+}
+
+function JoinedGroupPicker({ selectedAccountIds, groupLinks, onChange, onFetch, loadingMembers, addToast }) {
+  const activeAccountId = selectedAccountIds?.[0] || "";
+  const [groups, setGroups] = useState([]);
+  const [loadingGroups, setLoadingGroups] = useState(false);
+  const [groupError, setGroupError] = useState("");
+
+  const selectedSet = new Set((groupLinks || []).map(String));
+  const selectedCount = selectedSet.size;
+
+  const loadGroups = async () => {
+    if (!activeAccountId) {
+      setGroups([]);
+      setGroupError("");
+      return;
+    }
+
+    setLoadingGroups(true);
+    setGroupError("");
+
+    try {
+      const res = await fetch(`${API_URL}/groups?accountId=${encodeURIComponent(activeAccountId)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+      setGroups(data.groups || []);
+    } catch (err) {
+      const message = err?.message || "Khong load duoc danh sach nhom.";
+      setGroupError(message);
+      addToast?.({ type: "error", message: `Khong load duoc danh sach nhom: ${message}`, duration: 6000 });
+    } finally {
+      setLoadingGroups(false);
+    }
+  };
+
+  useEffect(() => {
+    onChange([]);
+    loadGroups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeAccountId]);
+
+  const toggleGroup = (group) => {
+    const target = getJoinedGroupTarget(group);
+    if (!target) return;
+    const next = selectedSet.has(target)
+      ? (groupLinks || []).filter((item) => String(item) !== target)
+      : [...(groupLinks || []), target];
+    onChange(next);
+  };
+
+  const toggleAllGroups = () => {
+    const targets = groups.map(getJoinedGroupTarget).filter(Boolean);
+    onChange(selectedCount && selectedCount === targets.length ? [] : targets);
+  };
+
+  return (
+    <div className={styles.groupInput} style={{ alignItems: "stretch", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span className={styles.inputLabel}>Nhom da tham gia</span>
+        <button className="btn btn-ghost btn-sm" onClick={loadGroups} disabled={!activeAccountId || loadingGroups}>
+          {loadingGroups ? "Dang tai..." : "Tai lai"}
+        </button>
+        <button className="btn btn-ghost btn-sm" onClick={toggleAllGroups} disabled={!groups.length || loadingGroups}>
+          {selectedCount && selectedCount === groups.length ? "Bo chon tat ca" : "Chon tat ca"}
+        </button>
+        <button className="btn btn-primary btn-sm" onClick={onFetch} disabled={loadingMembers || !selectedCount}>
+          {loadingMembers ? "Dang quet..." : `Quet (${selectedCount})`}
+        </button>
+      </div>
+
+      {!activeAccountId && (
+        <div style={{ color: "var(--text2)", fontSize: 12 }}>
+          Chon tai khoan truoc de lay danh sach nhom da tham gia.
+        </div>
+      )}
+
+      {groupError && (
+        <div style={{ color: "var(--red,#ef4444)", fontSize: 12 }}>
+          {groupError}
+        </div>
+      )}
+
+      {activeAccountId && (
+        <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
+          {loadingGroups ? (
+            <span style={{ color: "var(--text2)", fontSize: 12 }}>Dang tai nhom...</span>
+          ) : groups.length ? groups.map((group) => {
+            const target = getJoinedGroupTarget(group);
+            const checked = selectedSet.has(target);
+            return (
+              <button
+                key={target}
+                type="button"
+                onClick={() => toggleGroup(group)}
+                title={group.groupId || group.groupLink || group.name}
+                style={{
+                  minWidth: 190,
+                  maxWidth: 260,
+                  border: `1px solid ${checked ? "var(--primary,#3b82f6)" : "var(--border)"}`,
+                  background: checked ? "rgba(59,130,246,0.12)" : "var(--bg2)",
+                  color: "var(--text)",
+                  borderRadius: 8,
+                  padding: "7px 9px",
+                  cursor: "pointer",
+                  textAlign: "left",
+                  flexShrink: 0,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+                  <input type="checkbox" checked={checked} readOnly style={{ accentColor: "var(--primary,#3b82f6)" }} />
+                  <span style={{ fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {group.name || group.groupName || target}
+                  </span>
+                </div>
+                <div style={{ marginTop: 3, color: "var(--text2)", fontSize: 11 }}>
+                  {group.totalMember || 0} thanh vien
+                </div>
+              </button>
+            );
+          }) : (
+            <span style={{ color: "var(--text2)", fontSize: 12 }}>Tai khoan nay chua co nhom hoac chua load duoc nhom.</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -408,7 +541,7 @@ export function GroupInteraction() {
     }
 
     if (!linkCount) {
-      notifyRunError("Vui lòng nhập link nhóm trước khi quét.");
+      notifyRunError("Vui long chon nhom da tham gia truoc khi quet.");
       return;
     }
 
@@ -482,11 +615,13 @@ export function GroupInteraction() {
   return (
     <div className={styles.wrap}>
       <div className={styles.topBar}>
-        <MultiLinkInput
+        <JoinedGroupPicker
+          selectedAccountIds={selectedAccountIds}
           groupLinks={groupLinks}
           onChange={handleGroupLinksChange}
           onFetch={handleFetchMembers}
           loadingMembers={loadingMembers}
+          addToast={addToast}
         />
 
         <div className={styles.stats}>
@@ -755,7 +890,7 @@ function MemberTable({
     return (
       <div className={styles.emptyState}>
         <div className={styles.emptyIcon}>👥</div>
-        <div>Nhập link nhóm và nhấn "Quét" để bắt đầu</div>
+        <div>Chon nhom da tham gia va nhan "Quet" de bat dau</div>
       </div>
     );
   }

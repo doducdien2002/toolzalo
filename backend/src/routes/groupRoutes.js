@@ -154,24 +154,47 @@ groupRoutes.get("/", async (req, res) => {
     const api = zaloManager.getApi(accountId);
     if (!api) return res.status(404).json({ success: false, error: "Account not found" });
 
-    const raw        = await api.getAllGroups();
-    const gridVerMap = raw?.gridVerMap || raw?.data?.gridVerMap || {};
-    const groupIds   = Object.keys(gridVerMap);
+    let raw = null;
+    if (typeof api.getAllGroups === "function") raw = await api.getAllGroups();
+    else if (typeof api.getGroupList === "function") raw = await api.getGroupList();
 
-    if (!groupIds.length) return res.json({ success: true, groups: [] });
+    const directGroups = raw?.data || raw?.groups || raw?.list || (Array.isArray(raw) ? raw : []);
+    const gridVerMap   = raw?.gridVerMap || raw?.data?.gridVerMap || {};
+    let groupIds       = Object.keys(gridVerMap);
+    const result       = [];
 
-    const result = [];
+    if (Array.isArray(directGroups) && directGroups.length) {
+      directGroups.forEach((g) => {
+        const groupId = String(g.groupId || g.grid || g.id || g.threadId || "");
+        if (!groupId) return;
+        groupIds.push(groupId);
+        result.push({
+          accountId,
+          groupId,
+          groupLink:   g.linkJoin || g.groupLink || "",
+          name:        g.name || g.groupName || g.displayName || "Khong ten",
+          avatar:      g.avt || g.avatar || "",
+          totalMember: g.totalMem || g.totalMember || g.memberCount || g.memberIds?.length || g.memVerList?.length || 0,
+        });
+      });
+    }
+
+    groupIds = [...new Set(groupIds.filter(Boolean))];
+    const loadedIds = new Set(result.map((g) => String(g.groupId)));
+
     for (let i = 0; i < groupIds.length; i += 50) {
-      const infoResult  = await api.getGroupInfo(groupIds.slice(i, i + 50));
-      const gridInfoMap = infoResult?.gridInfoMap || {};
+      const ids = groupIds.slice(i, i + 50).filter((id) => !loadedIds.has(String(id)));
+      if (!ids.length) continue;
+      const infoResult  = await api.getGroupInfo(ids);
+      const gridInfoMap = infoResult?.gridInfoMap || infoResult?.data?.gridInfoMap || {};
       Object.values(gridInfoMap).forEach((g) => {
         result.push({
           accountId,
-          groupId:     g.groupId,
-          groupLink:   g.linkJoin || "",
-          name:        g.name || "Không tên",
-          avatar:      g.avt || "",
-          totalMember: g.totalMem || g.memVerList?.length || g.memberIds?.length || 0,
+          groupId:     String(g.groupId || g.grid || g.id || ""),
+          groupLink:   g.linkJoin || g.groupLink || "",
+          name:        g.name || g.groupName || "Khong ten",
+          avatar:      g.avt || g.avatar || "",
+          totalMember: g.totalMem || g.totalMember || g.memberIds?.length || g.memVerList?.length || 0,
         });
       });
     }
@@ -347,12 +370,8 @@ groupRoutes.get("/:groupId/members", async (req, res) => {
   if (!accountId)
     return res.status(400).json({ success: false, error: "Thiếu accountId." });
 
-  const groupLink = normalizeGroupLink(groupId);
-  if (!groupLink)
-    return res.status(400).json({ success: false, error: "groupId/link nhóm không hợp lệ." });
-
   try {
-    const result = await zaloManager.getGroupMembers(accountId, groupLink);
+    const result = await zaloManager.getGroupMembers(accountId, { groupId });
     if (result.success && result.members) {
       result.members = result.members.map(normalizeMember);
     }
@@ -365,17 +384,13 @@ groupRoutes.get("/:groupId/members", async (req, res) => {
 // POST /api/groups/members
 groupRoutes.post("/members", async (req, res) => {
   const zaloManager = req.app.get("zaloManager");
-  const { accountId, groupLink: rawLink } = req.body;
+  const { accountId, groupLink: rawLink, groupId } = req.body;
 
   if (!accountId) return res.status(400).json({ success: false, error: "Thiếu accountId." });
-  if (!rawLink)   return res.status(400).json({ success: false, error: "Thiếu groupLink." });
-
-  const groupLink = normalizeGroupLink(rawLink);
-  if (!groupLink)
-    return res.status(400).json({ success: false, error: "groupLink không hợp lệ." });
+  if (!rawLink && !groupId) return res.status(400).json({ success: false, error: "Thiếu groupLink hoặc groupId." });
 
   try {
-    const result = await zaloManager.getGroupMembers(accountId, groupLink);
+    const result = await zaloManager.getGroupMembers(accountId, { groupLink: rawLink, groupId });
     if (result.success && result.members) {
       result.members = result.members.map(normalizeMember);
     }
