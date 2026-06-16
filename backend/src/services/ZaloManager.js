@@ -90,14 +90,22 @@ function toList(value) {
   return [value];
 }
 
-function collectGroupMemberIds(group = {}) {
+function collectGroupMemberIds(group = {}, { includePreview = false } = {}) {
   const ids = [];
-  [
+  const sources = [
     group.memberIds,
     group.memVerList,
-    group.currentMems,
-    group.members,
-  ].forEach((source) => {
+    group.member_ids,
+    group.mem_ver_list,
+    group.membersId,
+    group.membersIds,
+  ];
+
+  if (includePreview) {
+    sources.push(group.currentMems, group.members, group.mems);
+  }
+
+  sources.forEach((source) => {
     toList(source).forEach((item) => {
       const id = normalizeGroupMemberId(item);
       if (id) ids.push(id);
@@ -118,12 +126,40 @@ function getGroupJoinLink(group = {}) {
 }
 
 function getProfileMap(result = {}) {
-  return result?.profiles || result?.data?.profiles || result?.changed_profiles || result?.data?.changed_profiles || {};
+  const profiles =
+    result?.profiles ||
+    result?.data?.profiles ||
+    result?.changed_profiles ||
+    result?.data?.changed_profiles ||
+    result?.profile ||
+    result?.data?.profile ||
+    {};
+
+  if (Array.isArray(profiles)) {
+    return profiles.reduce((map, profile) => {
+      const id = normalizeGroupMemberId(profile?.id || profile?.userId || profile?.uid || profile?.globalId);
+      if (id) map[id] = profile;
+      return map;
+    }, {});
+  }
+
+  return profiles || {};
 }
 
 function getProfileByMemberId(profiles = {}, memberId = "") {
   const id = String(memberId || "");
   return profiles[id] || profiles[`${id}_0`] || profiles[id.split("_")[0]] || null;
+}
+
+function applyProfileToMember(member, info = {}) {
+  if (!member || !info) return member;
+  member.globalId = String(info.globalId || info.uid || info.id || info.userId || member.globalId || member.userId);
+  member.name = info.displayName || info.zaloName || info.dName || info.username || member.name || member.userId;
+  member.avatar = normalizeAvatar(info.avatar || info.avt || info.fullAvt) || member.avatar;
+  member.phone = info.phoneNumber || info.phone || member.phone || "";
+  member.gender = parseGender(info.gender) || member.gender;
+  member.dob = parseDob(info.sdob, info.dob) || member.dob;
+  return member;
 }
 
 function isZaloGroupLink(value = "") {
@@ -520,8 +556,8 @@ removeAccount(accountId) {
   }
 
   async _enrichGroupMembers(api, members) {
-    for (let i = 0; i < members.length; i += 50) {
-      const chunk = members.slice(i, i + 50);
+    for (let i = 0; i < members.length; i += 100) {
+      const chunk = members.slice(i, i + 100);
       const ids = chunk.map((m) => m.userId).filter(Boolean);
       if (!ids.length) continue;
 
@@ -532,13 +568,7 @@ removeAccount(accountId) {
         const profiles = getProfileMap(resInfo);
         chunk.forEach((m) => {
           const info = getProfileByMemberId(profiles, m.userId);
-          if (!info) return;
-          m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
-          m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
-          m.avatar = normalizeAvatar(info.avatar || info.avt) || m.avatar;
-          m.phone = info.phoneNumber || info.phone || m.phone || "";
-          m.gender = parseGender(info.gender) || m.gender;
-          m.dob = parseDob(info.sdob, info.dob) || m.dob;
+          if (info) applyProfileToMember(m, info);
         });
       } catch (err) {
         console.warn("[getGroupMembers] getGroupMembersInfo loi:", err.message);
@@ -549,13 +579,7 @@ removeAccount(accountId) {
         const profiles = getProfileMap(resInfo);
         chunk.forEach((m) => {
           const info = getProfileByMemberId(profiles, m.userId);
-          if (!info) return;
-          m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
-          m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
-          m.avatar = normalizeAvatar(info.avatar || info.avt) || m.avatar;
-          m.phone = info.phoneNumber || info.phone || m.phone || "";
-          m.gender = parseGender(info.gender) || m.gender;
-          m.dob = parseDob(info.sdob, info.dob) || m.dob;
+          if (info) applyProfileToMember(m, info);
         });
       } catch (err) {
         console.warn("[getGroupMembers] getUserInfo loi:", err.message);
@@ -663,7 +687,19 @@ removeAccount(accountId) {
             .filter(([id]) => id)
         );
 
-        const memberIds = collectGroupMemberIds(group);
+        let memberIds = collectGroupMemberIds(group);
+        const expectedMemberCount = Number(group.totalMember || group.totalMem || group.memberCount || 0);
+
+        if (!memberIds.length) {
+          memberIds = collectGroupMemberIds(group, { includePreview: true });
+          console.warn(
+            `[getGroupMembers] groupId=${groupId} khong co memberIds/memVerList, fallback preview=${memberIds.length}`
+          );
+        } else if (expectedMemberCount > 0 && memberIds.length < expectedMemberCount) {
+          console.warn(
+            `[getGroupMembers] memberIds ${memberIds.length}/${expectedMemberCount}, van tiep tuc quet profiles theo logic goc, groupId=${groupId}`
+          );
+        }
 
         const formatted = memberIds.map((memberId, idx) => {
           const current = currentMemMap.get(memberId) || {};
@@ -686,43 +722,7 @@ removeAccount(accountId) {
           };
         });
 
-        for (let i = 0; i < formatted.length; i += 50) {
-          const chunk = formatted.slice(i, i + 50);
-          const ids = chunk.map((m) => m.userId);
-
-          try {
-            const resInfo = typeof api.getGroupMembersInfo === "function"
-              ? await api.getGroupMembersInfo(ids)
-              : null;
-            const profiles = getProfileMap(resInfo);
-            chunk.forEach((m) => {
-              const info = getProfileByMemberId(profiles, m.userId);
-              if (!info) return;
-              m.globalId = String(info.globalId || info.id || m.globalId || m.userId);
-              m.name = info.displayName || info.zaloName || m.name || m.userId;
-              m.avatar = normalizeAvatar(info.avatar) || m.avatar;
-            });
-          } catch (err) {
-            console.warn("[getGroupMembers] getGroupMembersInfo loi:", err.message);
-          }
-
-          try {
-            const resInfo = await api.getUserInfo(ids);
-            const profiles = getProfileMap(resInfo);
-            chunk.forEach((m) => {
-              const info = getProfileByMemberId(profiles, m.userId);
-              if (!info) return;
-              m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
-              m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
-              m.avatar = normalizeAvatar(info.avatar) || m.avatar;
-              m.phone = info.phoneNumber || m.phone || "";
-              m.gender = parseGender(info.gender) || m.gender;
-              m.dob = parseDob(info.sdob, info.dob) || m.dob;
-            });
-          } catch (err) {
-            console.warn("[getGroupMembers] getUserInfo loi:", err.message);
-          }
-        }
+        await this._enrichGroupMembers(api, formatted);
 
         return {
           success: true,
@@ -730,6 +730,7 @@ removeAccount(accountId) {
           groupId,
           groupLink: joinedGroupLink || getGroupJoinLink(group) || groupLink || "",
           total: formatted.length,
+          totalMember: expectedMemberCount || formatted.length,
           source: "joinedGroupInfo",
         };
       }
