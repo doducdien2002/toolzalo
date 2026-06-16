@@ -153,23 +153,6 @@ function getGroupLinkCode(value = "") {
   return link ? link.split("/").filter(Boolean).pop() : "";
 }
 
-function getExpectedGroupMemberCount(group = {}) {
-  return Number(
-    group.totalMember ||
-    group.totalMem ||
-    group.memberCount ||
-    group.memberIds?.length ||
-    group.memVerList?.length ||
-    0
-  );
-}
-
-function isPartialLinkMemberResult(result = {}, expectedFallback = 0) {
-  const members = result.members || [];
-  const expected = Number(result.totalMember || expectedFallback || 0);
-  return expected > 0 && members.length < expected;
-}
-
 function formatGroupMember(rawMember, idx, creatorId = "", adminIds = new Set()) {
   const memberId = normalizeGroupMemberId(
     rawMember?.id ||
@@ -628,62 +611,6 @@ removeAccount(accountId) {
     return "";
   }
 
-  async _getGroupMembersFromLink(api, groupLink, source = "groupLinkInfo") {
-    const link = normalizeGroupLinkCandidate(groupLink);
-    if (!link) return null;
-
-    const pages = [];
-    let page = 1;
-    let lastPage = null;
-    let creatorId = "";
-    let adminIds = new Set();
-    const allMembers = [];
-
-    while (page <= 100) {
-      const pageData = await api.getGroupLinkInfo({ link, memberPage: page });
-      lastPage = pageData;
-      pages.push(pageData);
-
-      if (page === 1) {
-        creatorId = String(pageData?.creatorId || "");
-        adminIds = new Set((pageData?.adminIds || []).map((id) => normalizeGroupMemberId(id)));
-      }
-
-      const pageMembers = toList(pageData?.currentMems);
-      pageMembers.forEach((member) => allMembers.push(member));
-
-      const totalMember = Number(pageData?.totalMember || lastPage?.totalMember || 0);
-      const hasMore = String(pageData?.hasMoreMember || "") === "1";
-      if (!hasMore && (!totalMember || allMembers.length >= totalMember)) break;
-      if (!pageMembers.length && page > 1) break;
-      page += 1;
-    }
-
-    const seen = new Set();
-    const formatted = allMembers
-      .map((member) => {
-        const formattedMember = formatGroupMember(member, seen.size, creatorId, adminIds);
-        if (!formattedMember || seen.has(formattedMember.userId)) return null;
-        seen.add(formattedMember.userId);
-        formattedMember.stt = seen.size;
-        return formattedMember;
-      })
-      .filter(Boolean);
-
-    await this._enrichGroupMembers(api, formatted);
-
-    return {
-      success: true,
-      members: formatted,
-      groupLink: link,
-      groupId: lastPage?.groupId || "",
-      total: formatted.length,
-      totalMember: Number(lastPage?.totalMember || formatted.length),
-      pages: pages.length,
-      source,
-    };
-  }
-
   async getGroupMembers(accountId, groupTarget) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, error: "Vui Lòng Đăng Nhập Lại" };
@@ -717,8 +644,6 @@ removeAccount(accountId) {
           };
         }
 
-        const expectedMemberCount = getExpectedGroupMemberCount(group);
-
         let joinedGroupLink = getGroupJoinLink(group);
         if (!joinedGroupLink && typeof api.getGroupLinkDetail === "function") {
           try {
@@ -726,27 +651,6 @@ removeAccount(accountId) {
             joinedGroupLink = normalizeGroupLinkCandidate(linkDetail?.link);
           } catch (err) {
             console.warn("[getGroupMembers] getGroupLinkDetail loi:", err.message);
-          }
-        }
-
-        if (joinedGroupLink) {
-          try {
-            const linkedResult = await this._getGroupMembersFromLink(api, joinedGroupLink, "joinedGroupLinkInfo");
-            if (linkedResult?.success && linkedResult.members?.length) {
-              const linkedExpected = Number(linkedResult.totalMember || expectedMemberCount || 0);
-              if (!isPartialLinkMemberResult(linkedResult, expectedMemberCount)) {
-                return {
-                  ...linkedResult,
-                  groupId: linkedResult.groupId || groupId,
-                  groupName: group.name || "",
-                };
-              }
-              console.warn(
-                `[getGroupMembers] link-info chi tra ${linkedResult.members.length}/${linkedExpected}, fallback sang getGroupInfo memVerList`
-              );
-            }
-          } catch (err) {
-            console.warn("[getGroupMembers] quet member bang link nhom da tham gia loi:", err.message);
           }
         }
 
@@ -826,7 +730,7 @@ removeAccount(accountId) {
           groupId,
           groupLink: joinedGroupLink || getGroupJoinLink(group) || groupLink || "",
           total: formatted.length,
-          source: joinedGroupLink ? "groupInfoFallbackAfterLink" : "groupInfoFallback",
+          source: "joinedGroupInfo",
         };
       }
 
@@ -834,28 +738,27 @@ removeAccount(accountId) {
         return { success: false, error: "Thieu link nhom hoac ID nhom." };
       }
 
-      const linkedResult = await this._getGroupMembersFromLink(api, groupLink, "groupLinkInfo");
-      if (linkedResult?.success && isPartialLinkMemberResult(linkedResult)) {
-        console.warn(
-          `[getGroupMembers] link-info chi tra ${linkedResult.members.length}/${linkedResult.totalMember}, tim groupId de fallback getGroupInfo memVerList`
-        );
-
-        const fallbackGroupId = linkedResult.groupId || await this._findJoinedGroupIdByLink(api, groupLink);
-        if (fallbackGroupId) {
-          return this.getGroupMembers(accountId, { groupId: fallbackGroupId, groupLink });
+      let joinedGroupId = await this._findJoinedGroupIdByLink(api, groupLink);
+      if (!joinedGroupId) {
+        try {
+          const linkInfo = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
+          joinedGroupId = String(linkInfo?.groupId || linkInfo?.grid || linkInfo?.id || "");
+        } catch (err) {
+          console.warn("[getGroupMembers] lay groupId tu link-info loi:", err.message);
         }
-
-        return {
-          success: false,
-          error: `Link-info chi tra preview ${linkedResult.members.length}/${linkedResult.totalMember}. Hay chon dung nick da tham gia nhom nay de fallback memVerList.`,
-          groupLink,
-          total: 0,
-          totalMember: linkedResult.totalMember,
-          source: "groupLinkInfoPreviewRejected",
-        };
       }
-      if (linkedResult) return linkedResult;
-      return { success: false, error: "Khong quet duoc thanh vien tu link/nhom nay." };
+
+      if (joinedGroupId) {
+        return this.getGroupMembers(accountId, { groupId: joinedGroupId, groupLink });
+      }
+
+      return {
+        success: false,
+        error: "Nick nay chua tham gia nhom nay hoac khong tim thay groupId trong danh sach nhom da tham gia.",
+        groupLink,
+        total: 0,
+        source: "joinedGroupsOnly",
+      };
     } catch (err) {
       console.error("[getGroupMembers] ❌", err.message);
       return { success: false, error: err.message };
