@@ -106,8 +106,24 @@ function collectGroupMemberIds(group = {}) {
   return [...new Set(ids)];
 }
 
+function getGroupJoinLink(group = {}) {
+  return normalizeGroupLinkCandidate(
+    group.linkJoin ||
+    group.groupLink ||
+    group.link ||
+    group.joinLink ||
+    group.url ||
+    ""
+  );
+}
+
 function getProfileMap(result = {}) {
   return result?.profiles || result?.data?.profiles || result?.changed_profiles || result?.data?.changed_profiles || {};
+}
+
+function getProfileByMemberId(profiles = {}, memberId = "") {
+  const id = String(memberId || "");
+  return profiles[id] || profiles[`${id}_0`] || profiles[id.split("_")[0]] || null;
 }
 
 function isZaloGroupLink(value = "") {
@@ -121,6 +137,48 @@ function normalizeGroupLinkInput(value = "") {
   if (s.startsWith("http://zalo.me/g/")) return s.replace("http://", "https://");
   if (s.startsWith("zalo.me/g/")) return `https://${s}`;
   return "";
+}
+
+function normalizeGroupLinkCandidate(value = "") {
+  const s = String(value || "").trim();
+  if (!s) return "";
+  const full = normalizeGroupLinkInput(s);
+  if (full) return full;
+  if (/^[A-Za-z0-9_-]+$/.test(s)) return `https://zalo.me/g/${s}`;
+  return "";
+}
+
+function formatGroupMember(rawMember, idx, creatorId = "", adminIds = new Set()) {
+  const memberId = normalizeGroupMemberId(
+    rawMember?.id ||
+    rawMember?.userId ||
+    rawMember?.uid ||
+    rawMember?.memberId ||
+    rawMember?.globalId ||
+    rawMember
+  );
+
+  if (!memberId) return null;
+
+  let role = "Thành viên";
+  if (memberId === String(creatorId || "")) role = "Trưởng nhóm";
+  else if (adminIds.has(memberId) || adminIds.has(`${memberId}_0`)) role = "Phó nhóm";
+
+  const m = rawMember && typeof rawMember === "object" ? rawMember : {};
+
+  return {
+    stt: idx + 1,
+    userId: memberId,
+    globalId: String(m.globalId || m.uid || m.id || m.userId || memberId),
+    name: m.dName || m.displayName || m.zaloName || m.username || memberId,
+    gender: parseGender(m.gender),
+    dob: parseDob(m.sdob, m.dob),
+    phone: m.phoneNumber || m.phone || "",
+    role,
+    avatar: normalizeAvatar(m.avatar || m.avt || m.fullAvt),
+    status: "",
+    selected: false,
+  };
 }
 
 function parseMessageContent(content) {
@@ -456,6 +514,108 @@ removeAccount(accountId) {
     return enrichStickerAttachment(api, raw);
   }
 
+  async _enrichGroupMembers(api, members) {
+    for (let i = 0; i < members.length; i += 50) {
+      const chunk = members.slice(i, i + 50);
+      const ids = chunk.map((m) => m.userId).filter(Boolean);
+      if (!ids.length) continue;
+
+      try {
+        const resInfo = typeof api.getGroupMembersInfo === "function"
+          ? await api.getGroupMembersInfo(ids)
+          : null;
+        const profiles = getProfileMap(resInfo);
+        chunk.forEach((m) => {
+          const info = getProfileByMemberId(profiles, m.userId);
+          if (!info) return;
+          m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
+          m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
+          m.avatar = normalizeAvatar(info.avatar || info.avt) || m.avatar;
+          m.phone = info.phoneNumber || info.phone || m.phone || "";
+          m.gender = parseGender(info.gender) || m.gender;
+          m.dob = parseDob(info.sdob, info.dob) || m.dob;
+        });
+      } catch (err) {
+        console.warn("[getGroupMembers] getGroupMembersInfo loi:", err.message);
+      }
+
+      try {
+        const resInfo = await api.getUserInfo(ids);
+        const profiles = getProfileMap(resInfo);
+        chunk.forEach((m) => {
+          const info = getProfileByMemberId(profiles, m.userId);
+          if (!info) return;
+          m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
+          m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
+          m.avatar = normalizeAvatar(info.avatar || info.avt) || m.avatar;
+          m.phone = info.phoneNumber || info.phone || m.phone || "";
+          m.gender = parseGender(info.gender) || m.gender;
+          m.dob = parseDob(info.sdob, info.dob) || m.dob;
+        });
+      } catch (err) {
+        console.warn("[getGroupMembers] getUserInfo loi:", err.message);
+      }
+    }
+
+    return members;
+  }
+
+  async _getGroupMembersFromLink(api, groupLink, source = "groupLinkInfo") {
+    const link = normalizeGroupLinkCandidate(groupLink);
+    if (!link) return null;
+
+    const pages = [];
+    let page = 1;
+    let lastPage = null;
+    let creatorId = "";
+    let adminIds = new Set();
+    const allMembers = [];
+
+    while (page <= 100) {
+      const pageData = await api.getGroupLinkInfo({ link, memberPage: page });
+      lastPage = pageData;
+      pages.push(pageData);
+
+      if (page === 1) {
+        creatorId = String(pageData?.creatorId || "");
+        adminIds = new Set((pageData?.adminIds || []).map((id) => normalizeGroupMemberId(id)));
+      }
+
+      const pageMembers = toList(pageData?.currentMems);
+      pageMembers.forEach((member) => allMembers.push(member));
+
+      const totalMember = Number(pageData?.totalMember || lastPage?.totalMember || 0);
+      const hasMore = String(pageData?.hasMoreMember || "") === "1";
+      if (!hasMore && (!totalMember || allMembers.length >= totalMember)) break;
+      if (!pageMembers.length && page > 1) break;
+      page += 1;
+    }
+
+    const seen = new Set();
+    const formatted = allMembers
+      .map((member) => {
+        const formattedMember = formatGroupMember(member, seen.size, creatorId, adminIds);
+        if (!formattedMember || seen.has(formattedMember.userId)) return null;
+        seen.add(formattedMember.userId);
+        formattedMember.stt = seen.size;
+        return formattedMember;
+      })
+      .filter(Boolean);
+
+    await this._enrichGroupMembers(api, formatted);
+
+    return {
+      success: true,
+      members: formatted,
+      groupLink: link,
+      groupId: lastPage?.groupId || "",
+      total: formatted.length,
+      totalMember: Number(lastPage?.totalMember || formatted.length),
+      pages: pages.length,
+      source,
+    };
+  }
+
   async getGroupMembers(accountId, groupTarget) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, error: "Vui Lòng Đăng Nhập Lại" };
@@ -489,8 +649,33 @@ removeAccount(accountId) {
           };
         }
 
+        let joinedGroupLink = getGroupJoinLink(group);
+        if (!joinedGroupLink && typeof api.getGroupLinkDetail === "function") {
+          try {
+            const linkDetail = await api.getGroupLinkDetail(groupId);
+            joinedGroupLink = normalizeGroupLinkCandidate(linkDetail?.link);
+          } catch (err) {
+            console.warn("[getGroupMembers] getGroupLinkDetail loi:", err.message);
+          }
+        }
+
+        if (joinedGroupLink) {
+          try {
+            const linkedResult = await this._getGroupMembersFromLink(api, joinedGroupLink, "joinedGroupLinkInfo");
+            if (linkedResult?.success && linkedResult.members?.length) {
+              return {
+                ...linkedResult,
+                groupId: linkedResult.groupId || groupId,
+                groupName: group.name || "",
+              };
+            }
+          } catch (err) {
+            console.warn("[getGroupMembers] quet member bang link nhom da tham gia loi:", err.message);
+          }
+        }
+
         const creatorId = String(group.creatorId || "");
-        const adminIds = new Set((group.adminIds || []).map(String));
+        const adminIds = new Set((group.adminIds || []).map((id) => normalizeGroupMemberId(id)));
         const currentMems = toList(group.currentMems);
         const currentMemMap = new Map(
           currentMems
@@ -531,7 +716,7 @@ removeAccount(accountId) {
               : null;
             const profiles = getProfileMap(resInfo);
             chunk.forEach((m) => {
-              const info = profiles[m.userId] || profiles[`${m.userId}_0`];
+              const info = getProfileByMemberId(profiles, m.userId);
               if (!info) return;
               m.globalId = String(info.globalId || info.id || m.globalId || m.userId);
               m.name = info.displayName || info.zaloName || m.name || m.userId;
@@ -545,7 +730,7 @@ removeAccount(accountId) {
             const resInfo = await api.getUserInfo(ids);
             const profiles = getProfileMap(resInfo);
             chunk.forEach((m) => {
-              const info = profiles[m.userId] || profiles[String(m.userId)];
+              const info = getProfileByMemberId(profiles, m.userId);
               if (!info) return;
               m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
               m.name = info.displayName || info.zaloName || info.username || m.name || m.userId;
@@ -563,9 +748,9 @@ removeAccount(accountId) {
           success: true,
           members: formatted,
           groupId,
-          groupLink: group.linkJoin || groupLink || "",
+          groupLink: joinedGroupLink || getGroupJoinLink(group) || groupLink || "",
           total: formatted.length,
-          source: "groupInfo",
+          source: joinedGroupLink ? "groupInfoFallbackAfterLink" : "groupInfoFallback",
         };
       }
 
@@ -573,58 +758,9 @@ removeAccount(accountId) {
         return { success: false, error: "Thieu link nhom hoac ID nhom." };
       }
 
-      const firstPage   = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
-      let allMembers    = firstPage?.currentMems || [];
-      const totalMember = firstPage?.totalMember || 0;
-      const creatorId   = String(firstPage?.creatorId || "");
-      const adminIds    = new Set((firstPage?.adminIds || []).map(String));
-      let memberPage    = 2;
-      while (allMembers.length < totalMember) {
-        const nextPage    = await api.getGroupLinkInfo({ link: groupLink, memberPage });
-        const pageMembers = nextPage?.currentMems || [];
-        if (!pageMembers.length) break;
-        allMembers = allMembers.concat(pageMembers);
-        memberPage++;
-        if (memberPage > 100) break;
-      }
-      const formatted = allMembers.map((m, idx) => {
-        const memberId = String(m.id || m.userId || m.uid || "");
-        let role = "Thành viên";
-        if (memberId === creatorId) role = "Trưởng nhóm";
-        else if (adminIds.has(memberId)) role = "Phó nhóm";
-        return {
-          stt: idx + 1, userId: memberId,
-          globalId: String(m.globalId || m.uid || m.id || m.userId || memberId),
-          name:   m.dName || m.displayName || m.zaloName || "Unknown",
-          gender: parseGender(m.gender),
-          dob: parseDob(m.sdob, m.dob), phone: m.phoneNumber || "", role,
-          avatar: normalizeAvatar(m.avatar),
-          status: "", selected: false,
-        };
-      });
-
-      for (let i = 0; i < formatted.length; i += 50) {
-        const chunk = formatted.slice(i, i + 50);
-        try {
-          const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
-          const profiles = getProfileMap(resInfo);
-          chunk.forEach(m => {
-            const info = profiles[m.userId];
-            if (info) {
-              m.globalId = String(info.globalId || info.uid || info.id || m.globalId || m.userId);
-              m.avatar = normalizeAvatar(info.avatar) || m.avatar || "";
-              m.phone = info.phoneNumber || m.phone || "";
-              m.gender = parseGender(info.gender) || m.gender;
-              m.dob = parseDob(info.sdob, info.dob) || m.dob;
-              if (!m.name || m.name === "Unknown") m.name = info.displayName || info.zaloName || m.userId;
-            }
-          });
-        } catch (err) {
-          console.error("[getGroupMembers] getUserInfo lỗi:", err.message);
-        }
-      }
-
-      return { success: true, members: formatted, groupLink, groupId: firstPage?.groupId || "", total: allMembers.length, source: "groupLinkInfo" };
+      const linkedResult = await this._getGroupMembersFromLink(api, groupLink, "groupLinkInfo");
+      if (linkedResult) return linkedResult;
+      return { success: false, error: "Khong quet duoc thanh vien tu link/nhom nay." };
     } catch (err) {
       console.error("[getGroupMembers] ❌", err.message);
       return { success: false, error: err.message };
