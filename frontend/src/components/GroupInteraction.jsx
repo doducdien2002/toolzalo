@@ -966,7 +966,7 @@ function MemberTable({
     return (
       <div className={styles.emptyState}>
         <div className={styles.emptyIcon}>👥</div>
-        <div>Chon nhom da tham gia va nhan "Quet" de bat dau</div>
+        <div>Chọn Nhóm Tham Gia và ấn Quét</div>
       </div>
     );
   }
@@ -1546,9 +1546,9 @@ function LogRow({ log, i }) {
         </td>
 
         <td>
-          {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
+          {log.status === "success" && <span className="badge badge-green"> OK</span>}
           {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
-          {log.status === "error" && <span className="badge badge-red">✗ Lỗi</span>}
+          {log.status === "error" && <span className="badge badge-red"> Lỗi</span>}
         </td>
 
         <td style={{ fontSize: 11 }}>
@@ -1580,9 +1580,9 @@ function LogRow({ log, i }) {
       <td>{ACTION_BADGE[log.action] || null}</td>
 
       <td>
-        {log.status === "success" && <span className="badge badge-green">✓ OK</span>}
+        {log.status === "success" && <span className="badge badge-green"> OK</span>}
         {log.status === "partial" && <span className="badge badge-yellow">⚠ Một phần</span>}
-        {log.status === "error" && <span className="badge badge-red">✗ Lỗi</span>}
+        {log.status === "error" && <span className="badge badge-red"> Lỗi</span>}
       </td>
 
       <td style={{ fontSize: 11, color: "var(--text2)" }}>{log.message || log.summary}</td>

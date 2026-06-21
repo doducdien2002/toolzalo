@@ -164,19 +164,19 @@ export function AccountManager({ socket }) {
             <b>{selectedAccountIds.length}</b>/{accounts.length}
           </span>
           <button className={styles.addBtn} onClick={() => setShowLogin(true)}>
-            + Th?m
+            + Thêm
           </button>
         </div>
       </div>
 
       {loadingRestore && (
         <div style={{ padding: "6px 12px", fontSize: 12, color: "var(--text2)" }}>
-          ? ?ang kh?i ph?c t?i kho?n...
+         Đang Khôi Phục Tài Khoản
         </div>
       )}
 
       {accounts.length > 0 && !loadingRestore && (
-        <div className={styles.hint}>?? Chu?t ph?i ?? xem t?y ch?n</div>
+        <div className={styles.hint}>Chuột Phải Xem Tùy Chỉnh</div>
       )}
 
       <div className={styles.tableWrap}>
@@ -185,10 +185,10 @@ export function AccountManager({ socket }) {
             <tr>
               <th style={{ width: 28 }}>?</th>
               <th style={{ width: 26 }}>#</th>
-              <th>T?n</th>
-              <th style={{ width: 110 }}>S?T</th>
-              <th style={{ width: 70 }}>B?n b?</th>
-              <th style={{ width: 60 }}>Nh?m</th>
+              <th>Tên</th>
+              <th style={{ width: 110 }}>Stt</th>
+              <th style={{ width: 70 }}>Bạn Bè</th>
+              <th style={{ width: 60 }}>Nhóm</th>
               <th style={{ width: 70 }}>Live</th>
               <th style={{ width: 36 }}></th>
             </tr>
@@ -198,9 +198,9 @@ export function AccountManager({ socket }) {
               <tr>
                 <td colSpan={8} className={styles.empty}>
                   <span className={styles.emptyIcon}>??</span>
-                  <div style={{ marginBottom: 10, fontSize: 12 }}>Ch?a c? t?i kho?n n?o</div>
+                  <div style={{ marginBottom: 10, fontSize: 12 }}>Chưa có tài khoản nào</div>
                   <button className="btn btn-primary btn-sm" onClick={() => setShowLogin(true)}>
-                    + Th?m t?i kho?n
+                    + Thêm tài khoản
                   </button>
                 </td>
               </tr>
@@ -259,10 +259,10 @@ export function AccountManager({ socket }) {
                     <button
                       className={styles.refreshBtn}
                       onClick={(e) => { e.stopPropagation(); refreshExtra(acc.accountId); }}
-                      title="L?m m?i s? b?n b? / nh?m"
+                      title="Làm mới số bạn bè / nhóm"
                       disabled={loading}
                     >
-                      {loading ? "?" : "?"}
+                      {loading ? "⏳" : "🔄"}
                     </button>
                   </td>
                 </tr>
