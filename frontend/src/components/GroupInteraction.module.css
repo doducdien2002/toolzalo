@@ -1623,3 +1623,10 @@
 .topBar {
   overflow: visible !important;
 }
+.wrap {
+  overflow: clip !important;
+}
+.topBar {
+  overflow: visible !important;
+  backdrop-filter: none !important;
+}
