@@ -148,7 +148,7 @@
   top: calc(100% + 6px);
   left: 0;
   right: 0;
-  overflow: hidden;
+
   border: 1px solid #d8e1ee;
   border-radius: 12px;
   background: #fff;
@@ -201,9 +201,8 @@
 }
 
 .joinedList {
-  max-height: 700px;
+  max-height: 300px;
   overflow-y: auto;
-  overflow-x: visible; /* không đủ, cần fix ở dropdown */
   padding: 6px;
 }
 
