@@ -203,7 +203,14 @@
 .joinedList {
   max-height: 700px;
   overflow-y: auto;
+  overflow-x: visible; /* không đủ, cần fix ở dropdown */
   padding: 6px;
+}
+
+/* Dropdown cần position fixed thay vì absolute */
+.dropdownMenu {
+  position: fixed;  /* ← thay vì absolute */
+  z-index: 9999;
 }
 
 .joinedOption {
@@ -1613,4 +1620,7 @@
     padding-left: 0;
     justify-content: flex-start;
   }
+}
+.topBar {
+  overflow: visible !important;
 }
