@@ -48,6 +48,25 @@ function fromUserKey(key) {
   return key.startsWith("u_") ? key.slice(2) : String(key);
 }
 
+function getSentIdsFromSnapshotData(data = {}) {
+  const ids = new Set();
+
+  Object.entries(data.users || {}).forEach(([key, detail]) => {
+    const userId = String(detail?.userId || "").trim();
+    if (userId) ids.add(userId);
+    else ids.add(fromUserKey(key));
+  });
+
+  if (!ids.size) {
+    (data.userIds || []).forEach((id) => {
+      const s = String(id).trim();
+      if (s) ids.add(s.startsWith("z_") ? s.slice(2) : s);
+    });
+  }
+
+  return ids;
+}
+
 function safeFirestoreId(...parts) {
   return parts
     .map((part) => String(part || "").trim().replace(/[^a-zA-Z0-9_-]/g, "_"))
@@ -220,12 +239,7 @@ async function loadSentFromFirestore(groupLink) {
     if (snap.exists()) {
       const data = snap.data();
 
-      const ids = new Set(
-        (data.userIds || []).map(id => {
-          const s = String(id).trim();
-          return s.startsWith("z_") ? s.slice(2) : s;
-        })
-      );
+      const ids = getSentIdsFromSnapshotData(data);
 
       const phones = new Set((data.phones || []).map(String).filter(Boolean));
 
@@ -276,12 +290,7 @@ function subscribeGroupSentLog(links, onUpdate) {
       if (!snap.exists()) return;
       const data = snap.data();
 
-      const ids = new Set(
-        (data.userIds || []).map(id => {
-          const s = String(id).trim();
-          return s.startsWith("z_") ? s.slice(2) : s;
-        })
-      );
+      const ids = getSentIdsFromSnapshotData(data);
       const phones = new Set(
         (data.phones || []).map(String).filter(Boolean)
       );
