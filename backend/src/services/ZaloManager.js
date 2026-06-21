@@ -1,4 +1,4 @@
-import { Zalo } from "zca-js";
+﻿import { Zalo } from "zca-js";
 import { v4 as uuidv4 } from "uuid";
 import sharp from "sharp";
 import fs from "fs";
@@ -6,7 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { ThreadType } from "zca-js";
 import { saveChatMessage } from "./ChatMemoryStore.js";
-// Thêm vào đầu file, sau các import khác
+// ThĂªm vĂ o Ä‘áº§u file, sau cĂ¡c import khĂ¡c
 import { adminDb } from "../firebaseAdmin.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir   = path.resolve(__dirname, "../../");
@@ -201,9 +201,9 @@ function formatGroupMember(rawMember, idx, creatorId = "", adminIds = new Set())
 
   if (!memberId) return null;
 
-  let role = "Thành viên";
-  if (memberId === String(creatorId || "")) role = "Trưởng nhóm";
-  else if (adminIds.has(memberId) || adminIds.has(`${memberId}_0`)) role = "Phó nhóm";
+  let role = "ThĂ nh viĂªn";
+  if (memberId === String(creatorId || "")) role = "TrÆ°á»Ÿng nhĂ³m";
+  else if (adminIds.has(memberId) || adminIds.has(`${memberId}_0`)) role = "PhĂ³ nhĂ³m";
 
   const m = rawMember && typeof rawMember === "object" ? rawMember : {};
 
@@ -283,7 +283,7 @@ function loadSavedAccounts() {
       return JSON.parse(fs.readFileSync(ACCOUNTS_FILE, "utf-8"));
     }
   } catch (err) {
-    console.error("[loadSavedAccounts] Lỗi đọc file:", err.message);
+    console.error("[loadSavedAccounts] Lá»—i Ä‘á»c file:", err.message);
   }
   return [];
 }
@@ -299,31 +299,65 @@ function persistAccounts(accounts) {
     }));
     fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify(data, null, 2), "utf-8");
   } catch (err) {
-    console.error("[persistAccounts] Lỗi ghi file:", err.message);
+    console.error("[persistAccounts] Lá»—i ghi file:", err.message);
   }
 }
 
+function attachFullGroupMembersApi(api) {
+  if (!api?.custom || typeof api.getFullGroupMembers === "function") return;
+
+  try {
+    api.custom("getFullGroupMembers", async ({ utils, props }) => {
+      const groupId = String(props?.groupId || "").trim();
+      const offset = Math.max(0, Number(props?.offset) || 0);
+      const count = Math.min(200, Math.max(1, Number(props?.count) || 200));
+
+      if (!groupId) throw new Error("Missing groupId");
+
+      const encryptedParams = utils.encodeAES(JSON.stringify({ groupId, offset, count }));
+      if (!encryptedParams) throw new Error("Failed to encrypt getmembers params");
+
+      const url = utils.makeURL("https://tt-group-wpa.zalo.me/api/group/getmembers", {
+        zpw_ver: "678",
+        zpw_type: "30",
+        params: encryptedParams,
+      });
+
+      const response = await utils.request(url, {
+        method: "GET",
+        headers: {
+          Origin: "https://chat.zalo.me",
+          Referer: "https://chat.zalo.me/",
+        },
+      });
+
+      return utils.resolve(response);
+    });
+  } catch (err) {
+    console.warn("[attachFullGroupMembersApi] cannot attach custom API:", err.message);
+  }
+}
 export class ZaloManager {
   constructor(io) {
     this._chatListeners = new Map();
 this.io = io;
 this.accounts = new Map();
 
-// Quản lý nhiều batch song song.
-// Mỗi batch có batchId riêng, abort riêng.
+// Quáº£n lĂ½ nhiá»u batch song song.
+// Má»—i batch cĂ³ batchId riĂªng, abort riĂªng.
 this._batches = new Map();
-    // ✅ FIX 1: Đánh dấu restore status để /health trả đúng trạng thái
+    // âœ… FIX 1: ÄĂ¡nh dáº¥u restore status Ä‘á»ƒ /health tráº£ Ä‘Ăºng tráº¡ng thĂ¡i
     this._restoreDone    = false;
     this._restorePromise = this._restoreAccounts().then(() => {
       this._restoreDone = true;
-      console.log(`[ZaloManager] ✅ Restore hoàn tất, accounts: ${this.accounts.size}`);
+      console.log(`[ZaloManager] âœ… Restore hoĂ n táº¥t, accounts: ${this.accounts.size}`);
     });
   }
 
   async _restoreAccounts() {
     const saved = loadSavedAccounts();
     if (!saved.length) return;
-    console.log(`[restore] 🔄 Đang restore ${saved.length} tài khoản...`);
+    console.log(`[restore] đŸ”„ Äang restore ${saved.length} tĂ i khoáº£n...`);
     for (const item of saved) {
       try {
         await this.addAccount({
@@ -332,9 +366,9 @@ this._batches = new Map();
           userAgent: item.userAgent,
           _forceId:  item.accountId,
         });
-        console.log(`[restore] ✅ Restored: ${item.info?.name || item.accountId}`);
+        console.log(`[restore] âœ… Restored: ${item.info?.name || item.accountId}`);
       } catch (err) {
-        console.error(`[restore] ❌ Lỗi restore ${item.accountId}:`, err.message);
+        console.error(`[restore] âŒ Lá»—i restore ${item.accountId}:`, err.message);
       }
     }
   }
@@ -345,18 +379,18 @@ this._batches = new Map();
 
 stopBatch(batchId) {
   if (!batchId) {
-    return { success: false, error: "Thiếu batchId." };
+    return { success: false, error: "Thiáº¿u batchId." };
   }
 
   const batch = this._batches.get(batchId);
 
   if (!batch) {
-    return { success: false, error: "Không tìm thấy batch đang chạy." };
+    return { success: false, error: "KhĂ´ng tĂ¬m tháº¥y batch Ä‘ang cháº¡y." };
   }
 
   batch.abort = true;
 
-  console.log(`[stopBatch] ⏹ Đã yêu cầu dừng batch=${batchId}`);
+  console.log(`[stopBatch] â¹ ÄĂ£ yĂªu cáº§u dá»«ng batch=${batchId}`);
   return { success: true, batchId };
 }
 
@@ -430,6 +464,7 @@ stopBatch(batchId) {
       });
 
       const api = await zalo.login({ cookie: parsedCookie, imei: imei || uuidv4(), userAgent: ua });
+      attachFullGroupMembersApi(api);
 
       const profile = await api.fetchAccountInfo();
       const info = {
@@ -444,10 +479,10 @@ stopBatch(batchId) {
       this._attachChatListener(accountId, api);
       persistAccounts(this.accounts);
       this.emit("account:added", { accountId, info });
-      console.log(`[addAccount] ✅ Account added: ${info.name} (${info.id})`);
+      console.log(`[addAccount] âœ… Account added: ${info.name} (${info.id})`);
       return { success: true, accountId, info };
     } catch (err) {
-      console.error("[addAccount] ❌ Error:", err);
+      console.error("[addAccount] âŒ Error:", err);
       return { success: false, error: err.message };
     }
   }
@@ -589,6 +624,57 @@ removeAccount(accountId) {
     return members;
   }
 
+  async _getFullGroupMembersViaEndpoint(api, groupId, group = {}) {
+    if (typeof api.getFullGroupMembers !== "function") return null;
+
+    const creatorId = String(group.creatorId || "");
+    const adminIds = new Set((group.adminIds || []).map((id) => normalizeGroupMemberId(id)));
+    const members = [];
+    const count = 200;
+    let offset = 0;
+    let totalMember = Number(group.totalMember || group.totalMem || group.memberCount || 0);
+
+    while (true) {
+      const data = await api.getFullGroupMembers({ groupId, offset, count });
+      const pageMembers =
+        data?.memberList ||
+        data?.members ||
+        data?.mems ||
+        data?.data?.memberList ||
+        [];
+
+      if (!Array.isArray(pageMembers) || pageMembers.length === 0) break;
+
+      if (!totalMember) {
+        totalMember = Number(data?.totalMember || data?.totalMem || data?.total || data?.memberCount || 0);
+      }
+
+      for (const rawMember of pageMembers) {
+        const formatted = formatGroupMember(rawMember, members.length, creatorId, adminIds);
+        if (formatted) members.push(formatted);
+      }
+
+      if (totalMember > 0 && members.length >= totalMember) break;
+      if (pageMembers.length < count) break;
+
+      offset += count;
+      if (offset > 100000) break;
+    }
+
+    if (!members.length) return null;
+
+    await this._enrichGroupMembers(api, members);
+
+    return {
+      success: true,
+      members,
+      groupId,
+      groupLink: getGroupJoinLink(group),
+      total: members.length,
+      totalMember: totalMember || members.length,
+      source: "getmembers",
+    };
+  }
   async _findJoinedGroupIdByLink(api, groupLink) {
     const linkCode = getGroupLinkCode(groupLink);
     if (!linkCode) return "";
@@ -637,7 +723,7 @@ removeAccount(accountId) {
 
   async getGroupMembers(accountId, groupTarget) {
     const api = this.getApi(accountId);
-    if (!api) return { success: false, error: "Vui Lòng Đăng Nhập Lại" };
+    if (!api) return { success: false, error: "Vui LĂ²ng ÄÄƒng Nháº­p Láº¡i" };
     try {
       const target = typeof groupTarget === "object" && groupTarget !== null
         ? groupTarget
@@ -703,9 +789,9 @@ removeAccount(accountId) {
 
         const formatted = memberIds.map((memberId, idx) => {
           const current = currentMemMap.get(memberId) || {};
-          let role = "Thành viên";
-          if (memberId === creatorId) role = "Trưởng nhóm";
-          else if (adminIds.has(memberId)) role = "Phó nhóm";
+          let role = "ThĂ nh viĂªn";
+          if (memberId === creatorId) role = "TrÆ°á»Ÿng nhĂ³m";
+          else if (adminIds.has(memberId)) role = "PhĂ³ nhĂ³m";
 
           return {
             stt: idx + 1,
@@ -761,18 +847,38 @@ removeAccount(accountId) {
         source: "joinedGroupsOnly",
       };
     } catch (err) {
-      console.error("[getGroupMembers] ❌", err.message);
+      console.error("[getGroupMembers] âŒ", err.message);
       return { success: false, error: err.message };
     }
   }
-
+async debugGroup(accountId, groupId) {
+    const api = this.getApi(accountId);
+    if (!api) return { error: "No API" };
+    
+    const res = await api.getGroupInfo([groupId]);
+    const group = res?.gridInfoMap?.[groupId];
+    
+    console.log("totalMember:", group?.totalMember);
+    console.log("memberIds.length:", group?.memberIds?.length);
+    console.log("memVerList.length:", group?.memVerList?.length);
+    console.log("hasMoreMember:", group?.hasMoreMember);
+    console.log("currentMems.length:", group?.currentMems?.length);
+    
+    return {
+        totalMember: group?.totalMember,
+        memberIds: group?.memberIds?.length,
+        memVerList: group?.memVerList?.length,
+        hasMoreMember: group?.hasMoreMember,
+        currentMems: group?.currentMems?.length,
+    };
+}
   async addFriend(accountId, userId, memberName, friendMsg) {
     const api = this.getApi(accountId);
     if (!api) return { success: false, action: "addFriend", error: "Account not found" };
-    const msg = (friendMsg || "Xin chào {name}, mình muốn kết bạn!").replace(/\{name\}/g, memberName);
+    const msg = (friendMsg || "Xin chĂ o {name}, mĂ¬nh muá»‘n káº¿t báº¡n!").replace(/\{name\}/g, memberName);
     try {
       await api.sendFriendRequest(msg, userId);
-      return { success: true, action: "addFriend", message: "Kết bạn thành công" };
+      return { success: true, action: "addFriend", message: "Káº¿t báº¡n thĂ nh cĂ´ng" };
     } catch (err) {
       return { success: false, action: "addFriend", message: this._friendlyError("addFriend", err.message), rawError: err.message };
     }
@@ -785,10 +891,10 @@ removeAccount(accountId) {
   const acc = this.accounts.get(accountId);
   const accName = acc?.info?.name || accountId;
 
-  const finalText = (messageText || "Xin chào {name}!").replace(/\{name\}/g, memberName);
+  const finalText = (messageText || "Xin chĂ o {name}!").replace(/\{name\}/g, memberName);
 
   try {
-    console.log(`[sendMessage] 📤 uid=${userId} text="${finalText}"`);
+    console.log(`[sendMessage] đŸ“¤ uid=${userId} text="${finalText}"`);
 
     const result = await api.sendMessage({ msg: finalText }, userId, ThreadType.User);
 
@@ -827,14 +933,14 @@ removeAccount(accountId) {
     return {
       success: true,
       action: "sendMessage",
-      message: "Nhắn tin thành công",
+      message: "Nháº¯n tin thĂ nh cĂ´ng",
       content: finalText,
       threadId: userId,
       chatMessage: saved,
       sentMessages: saved ? [saved] : [],
     };
   } catch (err) {
-    console.error(`[sendMessage] ❌ uid=${userId} error:`, err.message);
+    console.error(`[sendMessage] âŒ uid=${userId} error:`, err.message);
     return {
       success: false,
       action: "sendMessage",
@@ -871,7 +977,7 @@ async sendChatImages({
   }
 
   if (!threadId || !imageSources.length) {
-    return { success: false, action: "sendImage", error: "Thiếu hội thoại hoặc ảnh." };
+    return { success: false, action: "sendImage", error: "Thiáº¿u há»™i thoáº¡i hoáº·c áº£nh." };
   }
 
   const acc = this.accounts.get(accountId);
@@ -890,7 +996,7 @@ async sendChatImages({
     } else {
       const filePath = path.resolve(rootDir, src.value);
       if (!fs.existsSync(filePath)) {
-        return { success: false, action: "sendImage", error: `File không tồn tại: ${filePath}` };
+        return { success: false, action: "sendImage", error: `File khĂ´ng tá»“n táº¡i: ${filePath}` };
       }
       buffer = await fs.promises.readFile(filePath);
     }
@@ -1011,15 +1117,15 @@ async sendMessageWithImages(accountId, userId, memberName, messageText, imageSou
 }
 
 async sendImages(accountId, userId, memberName, imageSources = [], member = {}) {
-  console.log(`[sendImages] 🚀 START accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);
+  console.log(`[sendImages] đŸ€ START accountId=${accountId} userId=${userId} sources=${JSON.stringify(imageSources)}`);
   
   const api = this.getApi(accountId);
   if (!api) {
-    console.error(`[sendImages] ❌ Không có API`);
-    return { success: false, action: "sendImage", error: "Vui Lòng Đăng Nhập Lại" };
+    console.error(`[sendImages] âŒ KhĂ´ng cĂ³ API`);
+    return { success: false, action: "sendImage", error: "Vui LĂ²ng ÄÄƒng Nháº­p Láº¡i" };
   }
   if (!imageSources.length) {
-    console.warn(`[sendImages] ⚠️ Không có ảnh`);
+    console.warn(`[sendImages] â ï¸ KhĂ´ng cĂ³ áº£nh`);
     return { success: true, action: "sendImage", skipped: true };
   }
 
@@ -1032,35 +1138,35 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
 
   for (let i = 0; i < imageSources.length; i++) {
     const src = imageSources[i];
-    console.log(`[sendImages] 🔍 [${i+1}] src=`, JSON.stringify(src));
+    console.log(`[sendImages] đŸ” [${i+1}] src=`, JSON.stringify(src));
 
     try {
-      // ── Đọc Buffer ──
+      // â”€â”€ Äá»c Buffer â”€â”€
       let buffer;
       if (src.type === "url") {
-        console.log(`[sendImages] 🌐 Fetch URL: ${src.value}`);
+        console.log(`[sendImages] đŸŒ Fetch URL: ${src.value}`);
         const res = await fetch(src.value);
         buffer = Buffer.from(await res.arrayBuffer());
       } else {
         const filePath = path.resolve(rootDir, src.value);
-        console.log(`[sendImages] 📁 filePath=${filePath} exists=${fs.existsSync(filePath)}`);
+        console.log(`[sendImages] đŸ“ filePath=${filePath} exists=${fs.existsSync(filePath)}`);
         if (!fs.existsSync(filePath)) {
-          errors.push({ index: i + 1, error: "File không tồn tại: " + filePath });
+          errors.push({ index: i + 1, error: "File khĂ´ng tá»“n táº¡i: " + filePath });
           continue;
         }
         buffer = await fs.promises.readFile(filePath);
-        console.log(`[sendImages] 📦 buffer size=${buffer.length}`);
+        console.log(`[sendImages] đŸ“¦ buffer size=${buffer.length}`);
       }
 
-      // ── Sharp metadata ──
+      // â”€â”€ Sharp metadata â”€â”€
       const sharpImg = sharp(buffer);
       const meta = await sharpImg.metadata();
-      console.log(`[sendImages] 🖼️ meta: format=${meta.format} w=${meta.width} h=${meta.height}`);
+      console.log(`[sendImages] đŸ–¼ï¸ meta: format=${meta.format} w=${meta.width} h=${meta.height}`);
 
       let finalBuffer;
       if (meta.format !== "jpeg" && meta.format !== "jpg") {
         finalBuffer = await sharpImg.jpeg({ quality: 90 }).toBuffer();
-        console.log(`[sendImages] 🔄 Converted to JPEG size=${finalBuffer.length}`);
+        console.log(`[sendImages] đŸ”„ Converted to JPEG size=${finalBuffer.length}`);
       } else {
         finalBuffer = buffer;
       }
@@ -1075,13 +1181,13 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
         },
       };
 
-      console.log(`[sendImages] 📤 Gọi sendMessage với attachment...`);
+      console.log(`[sendImages] đŸ“¤ Gá»i sendMessage vá»›i attachment...`);
       const result = await api.sendMessage(
         { msg: "", attachments: [attachmentSource] },
         userId,
         ThreadType.User
       );
-      console.log(`[sendImages] ✅ Result:`, JSON.stringify(result));
+      console.log(`[sendImages] âœ… Result:`, JSON.stringify(result));
       successCount++;
 
       const attachment = imageSourceToAttachment(src, meta, finalBuffer.length, i);
@@ -1122,8 +1228,8 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
       if (i < imageSources.length - 1) await delay(1500);
 
     } catch (err) {
-      console.error(`[sendImages] ❌ [${i+1}] CATCH:`, err.message);
-      console.error(`[sendImages] ❌ Stack:`, err.stack);
+      console.error(`[sendImages] âŒ [${i+1}] CATCH:`, err.message);
+      console.error(`[sendImages] âŒ Stack:`, err.stack);
       errors.push({ index: i + 1, error: err.message });
     }
   }
@@ -1131,45 +1237,45 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
   const finalResult = {
     success: errors.length === 0,
     action: "sendImage",
-    message: `Gửi ${successCount}/${imageSources.length} ảnh thành công`,
+    message: `Gá»­i ${successCount}/${imageSources.length} áº£nh thĂ nh cĂ´ng`,
     sentMessages,
     images: sentMessages.flatMap((msg) => msg.attachments || []),
     ...(errors.length > 0 && { errors }),
   };
-  console.log(`[sendImages] 🏁 DONE`, JSON.stringify(finalResult));
+  console.log(`[sendImages] đŸ DONE`, JSON.stringify(finalResult));
   return finalResult;
 }
   _friendlyError(action, rawError = "") {
     const msg = rawError.toLowerCase();
 
     if (action === "addFriend") {
-      if (msg.includes("already") || msg.includes("friend"))   return "Đã là bạn bè hoặc đã gửi lời mời";
-      if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn kết bạn";
-      if (msg.includes("limit") || msg.includes("quota"))      return "Đã đạt giới hạn gửi lời mời";
-      if (msg.includes("privacy") || msg.includes("private"))  return "Tài khoản không cho phép kết bạn";
-      return `Kết bạn thất bại: ${rawError}`;
+      if (msg.includes("already") || msg.includes("friend"))   return "ÄĂ£ lĂ  báº¡n bĂ¨ hoáº·c Ä‘Ă£ gá»­i lá»i má»i";
+      if (msg.includes("block") || msg.includes("cháº·n"))       return "NgÆ°á»i dĂ¹ng Ä‘Ă£ cháº·n káº¿t báº¡n";
+      if (msg.includes("limit") || msg.includes("quota"))      return "ÄĂ£ Ä‘áº¡t giá»›i háº¡n gá»­i lá»i má»i";
+      if (msg.includes("privacy") || msg.includes("private"))  return "TĂ i khoáº£n khĂ´ng cho phĂ©p káº¿t báº¡n";
+      return `Káº¿t báº¡n tháº¥t báº¡i: ${rawError}`;
     }
 
     if (action === "sendMessage") {
-      if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn nhắn tin";
-      if (msg.includes("friend") || msg.includes("stranger"))  return "Chỉ bạn bè mới có thể nhắn tin";
-      if (msg.includes("limit") || msg.includes("quota"))      return "Đã đạt giới hạn gửi tin nhắn";
-      if (msg.includes("privacy") || msg.includes("private"))  return "Tài khoản không cho phép nhận tin nhắn";
-      return `Nhắn tin thất bại: ${rawError}`;
+      if (msg.includes("block") || msg.includes("cháº·n"))       return "NgÆ°á»i dĂ¹ng Ä‘Ă£ cháº·n nháº¯n tin";
+      if (msg.includes("friend") || msg.includes("stranger"))  return "Chá»‰ báº¡n bĂ¨ má»›i cĂ³ thá»ƒ nháº¯n tin";
+      if (msg.includes("limit") || msg.includes("quota"))      return "ÄĂ£ Ä‘áº¡t giá»›i háº¡n gá»­i tin nháº¯n";
+      if (msg.includes("privacy") || msg.includes("private"))  return "TĂ i khoáº£n khĂ´ng cho phĂ©p nháº­n tin nháº¯n";
+      return `Nháº¯n tin tháº¥t báº¡i: ${rawError}`;
     }
 
     if (action === "sendImage") {
-      if (msg.includes("block") || msg.includes("chặn"))       return "Người dùng đã chặn gửi ảnh";
-      if (msg.includes("size") || msg.includes("large"))       return "File ảnh quá lớn";
-      return `Gửi ảnh thất bại: ${rawError}`;
+      if (msg.includes("block") || msg.includes("cháº·n"))       return "NgÆ°á»i dĂ¹ng Ä‘Ă£ cháº·n gá»­i áº£nh";
+      if (msg.includes("size") || msg.includes("large"))       return "File áº£nh quĂ¡ lá»›n";
+      return `Gá»­i áº£nh tháº¥t báº¡i: ${rawError}`;
     }
 
     return rawError;
   }
 
-  // ─────────────────────────────────────────────
-  // joinGroup — Tham gia nhóm qua link
-  // ─────────────────────────────────────────────
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // joinGroup â€” Tham gia nhĂ³m qua link
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   async joinGroup(accountId, link) {
     const api = this.getApi(accountId);
     const accInfo = this.getAccounts().find((a) => a.accountId === accountId);
@@ -1179,74 +1285,74 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
       return {
         success:   false,
         authError: true,
-        error:     `Tài khoản "${accName}" chưa đăng nhập hoặc không hợp lệ.`,
+        error:     `TĂ i khoáº£n "${accName}" chÆ°a Ä‘Äƒng nháº­p hoáº·c khĂ´ng há»£p lá»‡.`,
       };
     }
 
     try {
-      // Thử lấy thông tin nhóm trước để check đã là member chưa
+      // Thá»­ láº¥y thĂ´ng tin nhĂ³m trÆ°á»›c Ä‘á»ƒ check Ä‘Ă£ lĂ  member chÆ°a
       let groupInfo = null;
       try {
         groupInfo = await api.getGroupLinkInfo({ link, memberPage: 1 });
       } catch (_) {
-        // Bỏ qua — cứ thử join
+        // Bá» qua â€” cá»© thá»­ join
       }
 
-      // Nếu đã là thành viên
+      // Náº¿u Ä‘Ă£ lĂ  thĂ nh viĂªn
       if (groupInfo?.isMember === true || groupInfo?.joined === true) {
-        console.log(`[joinGroup] ℹ️ accId=${accountId} đã là member của: ${link}`);
+        console.log(`[joinGroup] â„¹ï¸ accId=${accountId} Ä‘Ă£ lĂ  member cá»§a: ${link}`);
         return {
           success:       true,
           alreadyMember: true,
-          message:       "Tài khoản đã là thành viên của nhóm này.",
+          message:       "TĂ i khoáº£n Ä‘Ă£ lĂ  thĂ nh viĂªn cá»§a nhĂ³m nĂ y.",
           groupName:     groupInfo?.name || "",
           groupId:       groupInfo?.groupId || "",
         };
       }
 
-      console.log(`[joinGroup] 🔗 accId=${accountId} đang join: ${link}`);
+      console.log(`[joinGroup] đŸ”— accId=${accountId} Ä‘ang join: ${link}`);
       const result = await api.joinGroupLink(link);
-      console.log(`[joinGroup] ✅ accId=${accountId} join thành công: ${link}`);
+      console.log(`[joinGroup] âœ… accId=${accountId} join thĂ nh cĂ´ng: ${link}`);
 
       return {
         success:       true,
         alreadyMember: false,
-        message:       "Đã tham gia nhóm thành công.",
+        message:       "ÄĂ£ tham gia nhĂ³m thĂ nh cĂ´ng.",
         raw:           result,
       };
     } catch (err) {
       const msg = err?.message || String(err) || "";
       const low = msg.toLowerCase();
 
-      console.error(`[joinGroup] ❌ accId=${accountId} link=${link} error:`, msg);
+      console.error(`[joinGroup] âŒ accId=${accountId} link=${link} error:`, msg);
 
-      // Đã là thành viên (Zalo trả lỗi)
+      // ÄĂ£ lĂ  thĂ nh viĂªn (Zalo tráº£ lá»—i)
       if (
         low.includes("already") || low.includes("member") ||
-        low.includes("đã là") || low.includes("joined") ||
+        low.includes("Ä‘Ă£ lĂ ") || low.includes("joined") ||
         low.includes("tham gia")
       ) {
         return {
           success:       true,
           alreadyMember: true,
-          message:       "Tài khoản đã là thành viên của nhóm này.",
+          message:       "TĂ i khoáº£n Ä‘Ă£ lĂ  thĂ nh viĂªn cá»§a nhĂ³m nĂ y.",
         };
       }
 
-      // Link hết hạn / không tồn tại
+      // Link háº¿t háº¡n / khĂ´ng tá»“n táº¡i
       if (
         low.includes("not found") || low.includes("invalid") ||
         low.includes("expired") || low.includes("404") ||
-        low.includes("không tồn tại") || low.includes("hết hạn") ||
+        low.includes("khĂ´ng tá»“n táº¡i") || low.includes("háº¿t háº¡n") ||
         low.includes("invalid link")
       ) {
         return {
           success: false,
-          error:   "Link nhóm không hợp lệ hoặc đã hết hạn.",
+          error:   "Link nhĂ³m khĂ´ng há»£p lá»‡ hoáº·c Ä‘Ă£ háº¿t háº¡n.",
         };
       }
 
-      // Nhóm đầy / bị hạn chế / bị chặn
+      // NhĂ³m Ä‘áº§y / bá»‹ háº¡n cháº¿ / bá»‹ cháº·n
       if (
         low.includes("full") || low.includes("limit") ||
         low.includes("restricted") || low.includes("block") ||
@@ -1255,27 +1361,27 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
       ) {
         return {
           success: false,
-          error:   "Nhóm đã đầy hoặc tài khoản bị hạn chế tham gia nhóm.",
+          error:   "NhĂ³m Ä‘Ă£ Ä‘áº§y hoáº·c tĂ i khoáº£n bá»‹ háº¡n cháº¿ tham gia nhĂ³m.",
         };
       }
 
-      // Lỗi auth / session
+      // Lá»—i auth / session
       if (
         low.includes("login") || low.includes("session") ||
         low.includes("token") || low.includes("unauthorized") ||
         low.includes("unauthenticated") || low.includes("403") ||
-        low.includes("cookie") || low.includes("hết phiên")
+        low.includes("cookie") || low.includes("háº¿t phiĂªn")
       ) {
         return {
           success:   false,
           authError: true,
-          error:     `Tài khoản "${accName}" hết phiên đăng nhập. Vui lòng đăng nhập lại.`,
+          error:     `TĂ i khoáº£n "${accName}" háº¿t phiĂªn Ä‘Äƒng nháº­p. Vui lĂ²ng Ä‘Äƒng nháº­p láº¡i.`,
         };
       }
 
       return {
         success: false,
-        error:   msg || "Lỗi không xác định khi tham gia nhóm.",
+        error:   msg || "Lá»—i khĂ´ng xĂ¡c Ä‘á»‹nh khi tham gia nhĂ³m.",
       };
     }
   }
@@ -1297,19 +1403,19 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
   interval2Loop = 5,
   maxLoops = 1,
 }) {
-  console.log(`[runBatchAction:${batchId}] 🚀 Nhận batch: ${members?.length || 0} members, ${accountIds?.length || 0} accounts`);
+  console.log(`[runBatchAction:${batchId}] đŸ€ Nháº­n batch: ${members?.length || 0} members, ${accountIds?.length || 0} accounts`);
 
   if (this._batches.has(batchId)) {
     return {
       success: false,
       batchId,
-      error: "Batch này đang chạy.",
+      error: "Batch nĂ y Ä‘ang cháº¡y.",
     };
   }
 
   if (!members?.length) {
     this.emit("batch:done", { batchId, uid, groupLink, totalMembers: 0, processed: 0 });
-    return { success: false, batchId, error: "Không có members" };
+    return { success: false, batchId, error: "KhĂ´ng cĂ³ members" };
   }
 
   if (!accountIds?.length) {
@@ -1318,7 +1424,7 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
       success: false,
       batchId,
       authError: true,
-      error: "Vui lòng đăng nhập lại hoặc chọn tài khoản gửi.",
+      error: "Vui lĂ²ng Ä‘Äƒng nháº­p láº¡i hoáº·c chá»n tĂ i khoáº£n gá»­i.",
     };
   }
 
@@ -1342,7 +1448,7 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
       success: false,
       batchId,
       authError: true,
-      error: "Tất cả tài khoản đã hết phiên. Vui lòng đăng nhập lại.",
+      error: "Táº¥t cáº£ tĂ i khoáº£n Ä‘Ă£ háº¿t phiĂªn. Vui lĂ²ng Ä‘Äƒng nháº­p láº¡i.",
     };
   }
 
@@ -1415,7 +1521,7 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
           return {
             success: false,
             action: "unknown",
-            message: r.reason?.message || "Lỗi không xác định",
+            message: r.reason?.message || "Lá»—i khĂ´ng xĂ¡c Ä‘á»‹nh",
           };
         });
 
@@ -1424,14 +1530,14 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
         const overallStatus = allSuccess ? "success" : anySuccess ? "partial" : "error";
 
         const summaryParts = actionResults.map((r) => {
-          const icon = r.success ? "✅" : "❌";
+          const icon = r.success ? "âœ…" : "âŒ";
           const label = {
-            addFriend: "Kết bạn",
-            sendMessage: "Nhắn tin",
-            sendImage: "Gửi ảnh",
+            addFriend: "Káº¿t báº¡n",
+            sendMessage: "Nháº¯n tin",
+            sendImage: "Gá»­i áº£nh",
           }[r.action] || r.action;
 
-          return `${icon} ${label}: ${r.message || (r.success ? "Thành công" : "Thất bại")}`;
+          return `${icon} ${label}: ${r.message || (r.success ? "ThĂ nh cĂ´ng" : "Tháº¥t báº¡i")}`;
         });
 
         const sentMessages = actionResults.flatMap((r) => r.sentMessages || (r.chatMessage ? [r.chatMessage] : []));
@@ -1471,7 +1577,7 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
     }
   } catch (err) {
     if (err.message !== "ABORTED") {
-      console.error(`[runBatchAction:${batchId}] ❌ Lỗi:`, err.message);
+      console.error(`[runBatchAction:${batchId}] âŒ Lá»—i:`, err.message);
     }
   } finally {
     this._batches.delete(batchId);
@@ -1493,3 +1599,5 @@ async sendImages(accountId, userId, memberName, imageSources = [], member = {}) 
   };
 }
 }
+
+
