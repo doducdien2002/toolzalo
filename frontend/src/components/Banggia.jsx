@@ -314,7 +314,7 @@ const s = {
     minHeight: "100%",
     height: "100%",
     overflowY: "auto",
-    background: "#f6f8fb",
+    background: "#e6f7ff",
     color: "#0f172a",
     fontFamily: "var(--sans)",
     fontSize: 13,

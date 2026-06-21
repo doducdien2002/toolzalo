@@ -96,19 +96,37 @@ export function AccountManager({ socket }) {
   }, []);
 
   const handleRemove = useCallback(async (accountId) => {
+    const ids = selectedAccountIds.includes(accountId) ? selectedAccountIds : [accountId];
+    const accountIds = [...new Set(ids.map(String).filter(Boolean))];
+
+    if (!accountIds.length) {
+      setCtxMenu(null);
+      return;
+    }
+
     try {
       const headers = await getAuthHeaders();
-      await axios.delete(API + "/accounts/" + accountId, { headers });
+      await Promise.all(accountIds.map(async (id) => {
+        try {
+          await axios.delete(API + "/accounts/" + id, { headers });
+        } catch (err) {
+          if (err?.response?.status !== 404) throw err;
+        }
+      }));
       if (user?.uid) {
-        await deleteDoc(doc(db, "users", user.uid, "accounts", accountId));
+        await Promise.all(accountIds.map((id) => deleteDoc(doc(db, "users", user.uid, "accounts", id))));
       }
       await fetchAccounts(user?.uid);
-      setExtraInfo((prev) => { const n = { ...prev }; delete n[accountId]; return n; });
+      setExtraInfo((prev) => {
+        const n = { ...prev };
+        accountIds.forEach((id) => { delete n[id]; });
+        return n;
+      });
     } catch (err) {
       console.error("Remove account l?i:", err.message);
     }
     setCtxMenu(null);
-  }, [user?.uid, fetchAccounts]);
+  }, [selectedAccountIds, user?.uid, fetchAccounts]);
 
   const handleRightClick = useCallback((e, account) => {
     e.preventDefault();

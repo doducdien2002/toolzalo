@@ -1,8 +1,8 @@
 :root {
   --sidebar-width: 246px;
   --bg1: #ffffff;
-  --bg2: #f3f6fb;
-  --bg3: #eef3fa;
+  --bg2: #e6f7ff;
+  --bg3: #e6f7ff;
   --border: #dde5f0;
   --border2: #cbd7e6;
   --text1: #172033;
@@ -32,8 +32,8 @@
   height: 100vh;
   overflow: hidden;
   background:
-    radial-gradient(circle at top left, rgba(22, 119, 255, 0.08), transparent 34%),
-    linear-gradient(180deg, #f8fbff 0%, var(--bg2) 100%);
+    radial-gradient(circle at top left, rgba(14, 165, 233, 0.12), transparent 34%),
+    linear-gradient(180deg, #f2fbff 0%, var(--bg2) 100%);
   color: var(--text1);
 }
 
@@ -297,8 +297,8 @@
 
 .topBar {
   height: 52px;
-  background: rgba(255, 255, 255, 0.82);
-  border-bottom: 1px solid var(--border);
+  background: #e6f7ff;
+  border-bottom: 1px solid #bfe8f8;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -361,6 +361,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  background: #e6f7ff;
 }
 
 /* Running */
@@ -1211,8 +1212,8 @@
   --sidebar-width: 246px;
 
   --bg1: #ffffff;
-  --bg2: #f5f7fb;
-  --bg3: #eef2f7;
+  --bg2: #e6f7ff;
+  --bg3: #e6f7ff;
 
   --border: #e1e7ef;
   --border2: #cbd5e1;
@@ -1241,8 +1242,8 @@
 
 .app {
   background:
-    radial-gradient(circle at top left, rgba(37, 99, 235, 0.08), transparent 30%),
-    linear-gradient(180deg, #f8fafc 0%, #eef2f7 100%);
+    radial-gradient(circle at top left, rgba(14, 165, 233, 0.12), transparent 30%),
+    linear-gradient(180deg, #f2fbff 0%, #e6f7ff 100%);
   color: var(--text1);
 }
 
@@ -1366,8 +1367,8 @@
 
 /* Top bar */
 .topBar {
-  background: rgba(255, 255, 255, 0.88);
-  border-bottom: 1px solid var(--border);
+  background: #e6f7ff;
+  border-bottom: 1px solid #bfe8f8;
   box-shadow: 0 1px 0 rgba(15, 23, 42, 0.02);
 }
 
@@ -1522,7 +1523,7 @@
   }
 
   .topBar {
-    background: rgba(255, 255, 255, 0.94);
+    background: #e6f7ff;
   }
 }
 

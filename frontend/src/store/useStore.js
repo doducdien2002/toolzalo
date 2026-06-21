@@ -879,17 +879,37 @@ set({ accounts, selectedAccountIds: nextSelected });
 
     removeAccount: async (accountId) => {
       const uid = get()._currentUid;
+      const selectedIds = get().selectedAccountIds || [];
+      const ids = Array.isArray(accountId)
+        ? accountId
+        : (selectedIds.includes(accountId) ? selectedIds : [accountId]);
+      const accountIds = [...new Set(ids.map(String).filter(Boolean))];
+
+      if (!accountIds.length) return;
+
       try {
         const headers = await getAuthHeaders();
-        await axios.delete(`${API}/accounts/${accountId}`, { headers });
-        if (uid) {
-          await deleteDoc(doc(db, "users", uid, "accounts", accountId));
-        }
-        set((s) => ({
-          accounts:           s.accounts.filter(a => a.accountId !== accountId),
-          selectedAccountIds: s.selectedAccountIds.filter(id => id !== accountId),
+        await Promise.all(accountIds.map(async (id) => {
+          try {
+            await axios.delete(`${API}/accounts/${id}`, { headers });
+          } catch (err) {
+            if (err?.response?.status !== 404) throw err;
+          }
         }));
-        get().addToast({ type: "success", message: "✅ Đã xóa tài khoản" });
+        if (uid) {
+          await Promise.all(accountIds.map((id) => deleteDoc(doc(db, "users", uid, "accounts", id))));
+        }
+        const removed = new Set(accountIds);
+        set((s) => ({
+          accounts:           s.accounts.filter(a => !removed.has(String(a.accountId))),
+          selectedAccountIds: s.selectedAccountIds.filter(id => !removed.has(String(id))),
+        }));
+        get().addToast({
+          type: "success",
+          message: accountIds.length > 1
+            ? `✅ Đã xóa ${accountIds.length} tài khoản`
+            : "✅ Đã xóa tài khoản",
+        });
       } catch (err) {
         get().addToast({ type: "error", message: `❌ Xóa tài khoản thất bại: ${err.message}` });
       }

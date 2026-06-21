@@ -1527,7 +1527,7 @@ const S = {
     height: "100%",
     overflow: "hidden",
     fontFamily: "var(--sans)",
-    background: "#f3f6fa",
+    background: "#e6f7ff",
   },
   sidebar: {
     width: 330,
@@ -1929,7 +1929,7 @@ const S = {
     display: "flex",
     flexDirection: "column",
     overflow: "hidden",
-    background: "#f3f6fa",
+    background: "#e6f7ff",
   },
   chatPanel: {
     display: "flex",
@@ -2067,7 +2067,7 @@ const S = {
     minHeight: 0,
     overflowY: "auto",
     padding: 16,
-    background: "#f3f6fa",
+    background: "#e6f7ff",
   },
   msgRow: {
     display: "flex",

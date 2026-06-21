@@ -915,7 +915,7 @@ const s = {
     display: "flex",
     flexDirection: "column",
     gap: 12,
-    background: "#f6f8fb",
+    background: "#e6f7ff",
   },
   emptyState: {
     textAlign: "center",

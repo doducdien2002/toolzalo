@@ -15,7 +15,7 @@ const PLATFORMS = [
 const S = {
   page: {
     minHeight: "100vh",
-    background: "#f6f8fb",
+    background: "#e6f7ff",
     color: "#0f172a",
     fontFamily: "var(--sans)",
     fontSize: 13,

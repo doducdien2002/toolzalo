@@ -62,7 +62,7 @@ const S = {
   page: {
     minHeight: "100%",
     padding: 14,
-    background: "#f6f8fb",
+    background: "#e6f7ff",
     color: "var(--text,#0f172a)",
   },
   header: {

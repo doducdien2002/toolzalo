@@ -266,7 +266,7 @@ export function MessageByFriends({ socket }) {
       display: "flex",
       flexDirection: "column",
       gap: 12,
-      background: "#f6f8fb",
+      background: "#e6f7ff",
       minHeight: "100%",
     },
     top: {

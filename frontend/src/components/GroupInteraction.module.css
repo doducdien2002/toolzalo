@@ -4,7 +4,7 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: #f4f7fb;
+  background: #e6f7ff;
   overflow: hidden;
   color: var(--text, #172033);
 }
@@ -201,7 +201,7 @@
 }
 
 .joinedList {
-  max-height: 300px;
+  max-height: calc(48px * 6 + 12px);
   overflow-y: auto;
   padding: 6px;
 }
@@ -893,15 +893,15 @@
 ════════════════════════════════════════════════ */
 
 .wrap {
-  background: #f6f8fc !important;
+  background: #e6f7ff !important;
 }
 
 /* Giảm cảm giác nhiều thanh ngang */
 .topBar,
 .actionBar,
 .tabs {
-  background: #ffffff !important;
-  border-bottom: 1px solid #e7edf6 !important;
+  background: #e6f7ff !important;
+  border-bottom: 1px solid #bfe8f8 !important;
 }
 
 .topBar {
@@ -921,8 +921,8 @@
 /* Input link nhìn như một search bar chính */
 .groupInput {
   min-height: 44px !important;
-  background: #ffffff !important;
-  border: 1px solid #dfe7f2 !important;
+  background: #f5fcff !important;
+  border: 1px solid #bfe8f8 !important;
   border-radius: 12px !important;
   box-shadow: none !important;
 }
@@ -952,8 +952,8 @@
 .countdown {
   min-height: 30px !important;
   padding: 5px 10px !important;
-  background: #f8fafc !important;
-  border: 1px solid #e2e8f0 !important;
+  background: #f5fcff !important;
+  border: 1px solid #bfe8f8 !important;
   border-radius: 999px !important;
   color: #64748b !important;
   box-shadow: none !important;
@@ -985,8 +985,8 @@
 }
 
 .actionBtn {
-  background: #f8fafc !important;
-  border: 1px solid #dfe7f2 !important;
+  background: #f5fcff !important;
+  border: 1px solid #bfe8f8 !important;
   color: #526177 !important;
   border-radius: 10px !important;
   min-height: 34px !important;
@@ -1015,8 +1015,8 @@
 
 /* Khu filter/search thành một khối nhẹ */
 .tableWrap > div:first-child {
-  background: #f6f8fc !important;
-  border-bottom: 1px solid #e7edf6 !important;
+  background: #e6f7ff !important;
+  border-bottom: 1px solid #bfe8f8 !important;
   padding: 12px 18px !important;
 }
 
@@ -1047,7 +1047,7 @@
 /* Bảng compact hơn, dễ quét hơn */
 .tableWrap,
 .logWrap {
-  background: #ffffff !important;
+  background: #e6f7ff !important;
 }
 
 .table {
@@ -1057,15 +1057,15 @@
 }
 
 .table thead {
-  background: #f8fafc !important;
+  background: #d9f2ff !important;
 }
 
 .table th {
   height: 40px !important;
   padding: 0 12px !important;
-  background: #f8fafc !important;
+  background: #d9f2ff !important;
   color: #94a3b8 !important;
-  border-bottom: 1px solid #e2e8f0 !important;
+  border-bottom: 1px solid #bfe8f8 !important;
   font-size: 10.5px !important;
   font-weight: 850 !important;
 }
@@ -1073,12 +1073,17 @@
 .table td {
   height: 48px !important;
   padding: 6px 12px !important;
-  border-bottom: 1px solid #edf2f7 !important;
+  background: #e6f7ff !important;
+  border-bottom: 1px solid #cdefff !important;
   color: #334155 !important;
 }
 
 .table tbody tr:hover {
-  background: #f8fbff !important;
+  background: #d9f2ff !important;
+}
+
+.table tbody tr:hover td {
+  background: #d9f2ff !important;
 }
 
 .rowSelected {
@@ -1129,7 +1134,7 @@
 /* Empty/loading sạch hơn */
 .emptyState,
 .loadingWrap {
-  background: #ffffff !important;
+  background: #e6f7ff !important;
   color: #64748b !important;
 }
 
@@ -1164,8 +1169,8 @@
   position: sticky !important;
   top: 0 !important;
   z-index: 20 !important;
-  background: #f6f8fc !important;
-  border-bottom: 1px solid #e2e8f0 !important;
+  background: #e6f7ff !important;
+  border-bottom: 1px solid #bfe8f8 !important;
 }
 
 /* Header bảng nằm dưới thanh tìm kiếm */
@@ -1173,7 +1178,7 @@
   position: sticky !important;
   top: 96px !important;
   z-index: 15 !important;
-  background: #f8fafc !important;
+  background: #d9f2ff !important;
 }
 /* Fix: thanh search/STT cố định, không che header bảng */
 .tableWrap {
@@ -1186,8 +1191,8 @@
   position: sticky !important;
   top: 0 !important;
   z-index: 30 !important;
-  background: #f6f8fc !important;
-  border-bottom: 1px solid #e2e8f0 !important;
+  background: #e6f7ff !important;
+  border-bottom: 1px solid #bfe8f8 !important;
   box-shadow: 0 6px 14px rgba(15, 23, 42, 0.06) !important;
 }
 
@@ -1199,7 +1204,7 @@
 }
 
 .table th {
-  background: #f8fafc !important;
+  background: #d9f2ff !important;
 }
 .workspace {
   flex: 1;
@@ -1501,8 +1506,8 @@
   min-height: 64px !important;
   padding: 12px 26px !important;
   gap: 8px !important;
-  background: #ffffff !important;
-  border-bottom: 1px solid #e2e8f0 !important;
+  background: #e6f7ff !important;
+  border-bottom: 1px solid #bfe8f8 !important;
   box-shadow: 0 10px 26px rgba(15, 23, 42, 0.04) !important;
 }
 
@@ -1521,8 +1526,8 @@
 
 .actionBtn {
   order: 1 !important;
-  background: #ffffff !important;
-  border: 1px solid #dbe3ef !important;
+  background: #f5fcff !important;
+  border: 1px solid #bfe8f8 !important;
   color: #334155 !important;
 }
 
