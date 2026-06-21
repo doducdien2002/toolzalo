@@ -3,12 +3,33 @@ import { useStore } from "../store/useStore";
 import { useAuth } from "../AuthContext";
 import { LoginModal } from "./LoginModal";
 import { ContextMenu } from "./ContextMenu";
-import { collection, getDocs, deleteDoc, doc } from "firebase/firestore";
+import { deleteDoc, doc } from "firebase/firestore";
 import { db } from "../firebase";
 import styles from "./AccountManager.module.css";
 import axios from "axios";
+import { API_URL } from "../config/backend";
+import { getAuthHeaders } from "../utils/authHeaders";
 
-const API = `${"https://toolzalo.onrender.com"}/api`;
+const API = API_URL;
+const EMPTY = "-";
+
+async function fetchAccountCounts(accountId) {
+  const headers = await getAuthHeaders();
+  const [friendsRes, groupsRes] = await Promise.allSettled([
+    axios.get(API + "/accounts/" + accountId + "/friends/count", { headers }),
+    axios.get(API + "/accounts/" + accountId + "/groups/count", { headers }),
+  ]);
+
+  return {
+    friends: friendsRes.status === "fulfilled"
+      ? (friendsRes.value.data?.count ?? friendsRes.value.data?.total ?? EMPTY)
+      : EMPTY,
+    groups: groupsRes.status === "fulfilled"
+      ? (groupsRes.value.data?.count ?? groupsRes.value.data?.total ?? EMPTY)
+      : EMPTY,
+  };
+}
+
 export function AccountManager({ socket }) {
   const accounts            = useStore((s) => s.accounts);
   const selectedAccountIds  = useStore((s) => s.selectedAccountIds);
@@ -22,106 +43,69 @@ export function AccountManager({ socket }) {
   const [qrRelogin,      setQrRelogin]      = useState(null);
   const [loadingRestore, setLoadingRestore] = useState(false);
 
-  // accountId → { friends: number|null, groups: number|null, loading: bool }
   const [extraInfo, setExtraInfo] = useState({});
 
-  // ── Tự động load tài khoản từ Firestore khi user đăng nhập ──
   useEffect(() => {
     if (!user?.uid) return;
-    const restoreAccounts = async () => {
+    const loadAccounts = async () => {
       setLoadingRestore(true);
       try {
-        const snap = await getDocs(collection(db, "users", user.uid, "zaloAccounts"));
-        if (snap.empty) return;
-        for (const docSnap of snap.docs) {
-          const { cookie, imei, userAgent } = docSnap.data();
-          try {
-            await axios.post(`${API}/accounts/add`, { cookie, imei, userAgent });
-          } catch (err) {
-            console.error("Auto restore lỗi:", err.message);
-          }
-        }
-        await fetchAccounts();
+        await fetchAccounts(user.uid);
       } catch (err) {
-        console.error("restoreAccounts error:", err.message);
+        console.error("loadAccounts error:", err.message);
       } finally {
         setLoadingRestore(false);
       }
     };
-    restoreAccounts();
-  }, [user?.uid]);
+    loadAccounts();
+  }, [user?.uid, fetchAccounts]);
 
-  // ── Fetch số bạn bè + số nhóm khi danh sách accounts thay đổi ──
   useEffect(() => {
     if (!accounts.length) return;
 
     accounts.forEach(async (acc) => {
       const id = acc.accountId;
 
-      // Bỏ qua nếu đã có data hoặc đang load
-      setExtraInfo(prev => {
+      let shouldFetch = false;
+      setExtraInfo((prev) => {
         if (prev[id]) return prev;
+        shouldFetch = true;
         return { ...prev, [id]: { friends: null, groups: null, loading: true } };
       });
+      if (!shouldFetch) return;
 
       try {
-        const [friendsRes, groupsRes] = await Promise.allSettled([
-          axios.get(`${API}/accounts/${id}/friends/count`),
-          axios.get(`${API}/accounts/${id}/groups/count`),
-        ]);
-
-        const friends = friendsRes.status === "fulfilled"
-          ? (friendsRes.value.data?.count ?? friendsRes.value.data?.total ?? "—")
-          : "—";
-
-        const groups = groupsRes.status === "fulfilled"
-          ? (groupsRes.value.data?.count ?? groupsRes.value.data?.total ?? "—")
-          : "—";
-
-        setExtraInfo(prev => ({
-          ...prev,
-          [id]: { friends, groups, loading: false },
-        }));
-      } catch {
-        setExtraInfo(prev => ({
-          ...prev,
-          [id]: { friends: "—", groups: "—", loading: false },
-        }));
+        const counts = await fetchAccountCounts(id);
+        setExtraInfo((prev) => ({ ...prev, [id]: { ...counts, loading: false } }));
+      } catch (err) {
+        console.error("fetchAccountCounts error:", err.message);
+        setExtraInfo((prev) => ({ ...prev, [id]: { friends: EMPTY, groups: EMPTY, loading: false } }));
       }
     });
   }, [accounts]);
 
-  // ── Refresh thủ công một tài khoản ──
   const refreshExtra = useCallback(async (id) => {
-    setExtraInfo(prev => ({ ...prev, [id]: { friends: null, groups: null, loading: true } }));
+    setExtraInfo((prev) => ({ ...prev, [id]: { friends: null, groups: null, loading: true } }));
     try {
-      const [friendsRes, groupsRes] = await Promise.allSettled([
-        axios.get(`${API}/accounts/${id}/friends/count`),
-        axios.get(`${API}/accounts/${id}/groups/count`),
-      ]);
-      const friends = friendsRes.status === "fulfilled"
-        ? (friendsRes.value.data?.count ?? friendsRes.value.data?.total ?? "—")
-        : "—";
-      const groups = groupsRes.status === "fulfilled"
-        ? (groupsRes.value.data?.count ?? groupsRes.value.data?.total ?? "—")
-        : "—";
-      setExtraInfo(prev => ({ ...prev, [id]: { friends, groups, loading: false } }));
-    } catch {
-      setExtraInfo(prev => ({ ...prev, [id]: { friends: "—", groups: "—", loading: false } }));
+      const counts = await fetchAccountCounts(id);
+      setExtraInfo((prev) => ({ ...prev, [id]: { ...counts, loading: false } }));
+    } catch (err) {
+      console.error("refreshExtra error:", err.message);
+      setExtraInfo((prev) => ({ ...prev, [id]: { friends: EMPTY, groups: EMPTY, loading: false } }));
     }
   }, []);
 
-  // ── Xoá tài khoản ──
   const handleRemove = useCallback(async (accountId) => {
     try {
-      await axios.delete(`${API}/accounts/${accountId}`);
+      const headers = await getAuthHeaders();
+      await axios.delete(API + "/accounts/" + accountId, { headers });
       if (user?.uid) {
-        await deleteDoc(doc(db, "users", user.uid, "zaloAccounts", accountId));
+        await deleteDoc(doc(db, "users", user.uid, "accounts", accountId));
       }
-      await fetchAccounts();
-      setExtraInfo(prev => { const n = { ...prev }; delete n[accountId]; return n; });
+      await fetchAccounts(user?.uid);
+      setExtraInfo((prev) => { const n = { ...prev }; delete n[accountId]; return n; });
     } catch (err) {
-      console.error("Remove account lỗi:", err.message);
+      console.error("Remove account l?i:", err.message);
     }
     setCtxMenu(null);
   }, [user?.uid, fetchAccounts]);
@@ -131,7 +115,6 @@ export function AccountManager({ socket }) {
     setCtxMenu({ x: e.clientX, y: e.clientY, account });
   }, []);
 
-  // Tổng hợp để hiển thị ở header
   const totalFriends = Object.values(extraInfo).reduce((s, v) => {
     const n = Number(v?.friends);
     return isNaN(n) ? s : s + n;
@@ -143,20 +126,19 @@ export function AccountManager({ socket }) {
 
   return (
     <div className={styles.wrap}>
-      {/* Header */}
       <div className={styles.header}>
         <div className={styles.title}>
-          <div className={styles.titleIcon}>👤</div>
-          Tài khoản
+          <div className={styles.titleIcon}>??</div>
+          T?i kho?n
         </div>
         <div className={styles.actions}>
           {accounts.length > 0 && (
             <div className={styles.statsRow}>
-              <span className={styles.statChip} title="Tổng bạn bè">
-                🤝 {totalFriends > 0 ? totalFriends.toLocaleString() : "—"}
+              <span className={styles.statChip} title="T?ng b?n b?">
+                ?? {totalFriends > 0 ? totalFriends.toLocaleString() : EMPTY}
               </span>
-              <span className={styles.statChip} title="Tổng nhóm">
-                👥 {totalGroups > 0 ? totalGroups.toLocaleString() : "—"}
+              <span className={styles.statChip} title="T?ng nh?m">
+                ?? {totalGroups > 0 ? totalGroups.toLocaleString() : EMPTY}
               </span>
             </div>
           )}
@@ -164,32 +146,31 @@ export function AccountManager({ socket }) {
             <b>{selectedAccountIds.length}</b>/{accounts.length}
           </span>
           <button className={styles.addBtn} onClick={() => setShowLogin(true)}>
-            + Thêm
+            + Th?m
           </button>
         </div>
       </div>
 
       {loadingRestore && (
         <div style={{ padding: "6px 12px", fontSize: 12, color: "var(--text2)" }}>
-          ⏳ Đang khôi phục tài khoản...
+          ? ?ang kh?i ph?c t?i kho?n...
         </div>
       )}
 
       {accounts.length > 0 && !loadingRestore && (
-        <div className={styles.hint}>💡 Chuột phải để xem tùy chọn</div>
+        <div className={styles.hint}>?? Chu?t ph?i ?? xem t?y ch?n</div>
       )}
 
-      {/* Table */}
       <div className={styles.tableWrap}>
         <table className={styles.table}>
           <thead>
             <tr>
-              <th style={{ width: 28 }}>✓</th>
+              <th style={{ width: 28 }}>?</th>
               <th style={{ width: 26 }}>#</th>
-              <th>Tên</th>
-              <th style={{ width: 110 }}>SĐT</th>
-              <th style={{ width: 70 }}>Bạn bè</th>
-              <th style={{ width: 60 }}>Nhóm</th>
+              <th>T?n</th>
+              <th style={{ width: 110 }}>S?T</th>
+              <th style={{ width: 70 }}>B?n b?</th>
+              <th style={{ width: 60 }}>Nh?m</th>
               <th style={{ width: 70 }}>Live</th>
               <th style={{ width: 36 }}></th>
             </tr>
@@ -198,10 +179,10 @@ export function AccountManager({ socket }) {
             {accounts.length === 0 && !loadingRestore && (
               <tr>
                 <td colSpan={8} className={styles.empty}>
-                  <span className={styles.emptyIcon}>👤</span>
-                  <div style={{ marginBottom: 10, fontSize: 12 }}>Chưa có tài khoản nào</div>
+                  <span className={styles.emptyIcon}>??</span>
+                  <div style={{ marginBottom: 10, fontSize: 12 }}>Ch?a c? t?i kho?n n?o</div>
                   <button className="btn btn-primary btn-sm" onClick={() => setShowLogin(true)}>
-                    + Thêm tài khoản
+                    + Th?m t?i kho?n
                   </button>
                 </td>
               </tr>
@@ -216,7 +197,7 @@ export function AccountManager({ socket }) {
                   key={acc.accountId}
                   className={selected ? styles.rowSelected : ""}
                   onContextMenu={(e) => handleRightClick(e, acc)}
-                  title="Chuột phải để xem tùy chọn"
+                  title="Chu?t ph?i ?? xem t?y ch?n"
                 >
                   <td>
                     <input type="checkbox" checked={selected}
@@ -232,41 +213,38 @@ export function AccountManager({ socket }) {
                       <span className={styles.accName}>{acc.name}</span>
                     </div>
                   </td>
-                  <td className={styles.mono}>{acc.phone || "—"}</td>
+                  <td className={styles.mono}>{acc.phone || EMPTY}</td>
 
-                  {/* Bạn bè */}
                   <td className={styles.countCell}>
                     {loading ? (
                       <span className={styles.countLoading}>...</span>
                     ) : (
                       <span className={styles.countBadge}>
-                        🤝 {info?.friends ?? "—"}
+                        ?? {info?.friends ?? EMPTY}
                       </span>
                     )}
                   </td>
 
-                  {/* Nhóm */}
                   <td className={styles.countCell}>
                     {loading ? (
                       <span className={styles.countLoading}>...</span>
                     ) : (
                       <span className={styles.countBadge}>
-                        👥 {info?.groups ?? "—"}
+                        ?? {info?.groups ?? EMPTY}
                       </span>
                     )}
                   </td>
 
                   <td><span className="badge badge-green">{acc.status}</span></td>
 
-                  {/* Nút refresh */}
                   <td>
                     <button
                       className={styles.refreshBtn}
                       onClick={(e) => { e.stopPropagation(); refreshExtra(acc.accountId); }}
-                      title="Làm mới số bạn bè / nhóm"
+                      title="L?m m?i s? b?n b? / nh?m"
                       disabled={loading}
                     >
-                      {loading ? "⏳" : "↻"}
+                      {loading ? "?" : "?"}
                     </button>
                   </td>
                 </tr>
@@ -281,7 +259,7 @@ export function AccountManager({ socket }) {
           socket={socket}
           uid={user?.uid}
           onClose={() => setShowLogin(false)}
-          onSuccess={() => fetchAccounts()}
+          onSuccess={() => fetchAccounts(user?.uid)}
         />
       )}
       {qrRelogin && (
@@ -291,7 +269,7 @@ export function AccountManager({ socket }) {
           initialStep="qr"
           targetAccount={qrRelogin}
           onClose={() => setQrRelogin(null)}
-          onSuccess={() => { fetchAccounts(); setQrRelogin(null); }}
+          onSuccess={() => { fetchAccounts(user?.uid); setQrRelogin(null); }}
         />
       )}
       {ctxMenu && (
@@ -301,6 +279,7 @@ export function AccountManager({ socket }) {
           onClose={() => setCtxMenu(null)}
           onRemove={handleRemove}
           onLoginQr={(acc) => { setQrRelogin(acc); setCtxMenu(null); }}
+          onAccountUpdated={() => fetchAccounts(user?.uid)}
         />
       )}
     </div>

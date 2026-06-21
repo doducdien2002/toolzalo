@@ -399,40 +399,7 @@ groupRoutes.post("/members", async (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
-// POST /api/groups/debug
-groupRoutes.post("/debug", async (req, res) => {
-  const zaloManager = req.app.get("zaloManager");
-  const { accountId, groupId } = req.body;
 
-  if (!accountId || !groupId)
-    return res.status(400).json({ success: false, error: "Thiếu accountId hoặc groupId." });
-
-  try {
-    const api = zaloManager.getApi(accountId);
-    if (!api) return res.status(401).json({ success: false, error: "Account not found" });
-
-    const res2 = await api.getGroupInfo([groupId]);
-    const group = res2?.gridInfoMap?.[groupId];
-
-    const result = {
-      totalMember:       group?.totalMember,
-      memberIds_length:  group?.memberIds?.length,
-      memVerList_length: group?.memVerList?.length,
-      currentMems_length: group?.currentMems?.length,
-      hasMoreMember:     group?.hasMoreMember,
-      version:           group?.version,
-      // Xem 5 phần tử đầu của mỗi field để biết format
-      memberIds_sample:  group?.memberIds?.slice(0, 5),
-      memVerList_sample: group?.memVerList?.slice(0, 5),
-      currentMems_sample: group?.currentMems?.slice(0, 3),
-    };
-
-    console.log("[debug-group]", JSON.stringify(result, null, 2));
-    return res.json({ success: true, ...result });
-  } catch (err) {
-    return res.status(500).json({ success: false, error: err.message });
-  }
-});
 // ══════════════════════════════════════════════════════════════════════════════
 // CHAT ROUTES
 // ══════════════════════════════════════════════════════════════════════════════

@@ -9,6 +9,7 @@ import {
 } from "firebase/firestore";
 import { db } from "../firebase";
 import { API_URL, BACKEND_URL } from "../config/backend";
+import { getAuthHeaders } from "../utils/authHeaders";
 
 const API         = API_URL;
 const socket      = io(BACKEND_URL);
@@ -851,12 +852,13 @@ set({ accounts, selectedAccountIds: nextSelected });
         return { success: false };
       }
       try {
-        const { data } = await axios.post(`${API}/accounts/add`, payload);
+        const headers = await getAuthHeaders();
+        const { data } = await axios.post(`${API}/accounts/add`, payload, { headers });
         if (!data.success) {
           get().addToast({ type: "error", message: `❌ ${data.error || "Thêm tài khoản thất bại"}` });
           return data;
         }
-        const account = data.account ?? payload;
+        const account = data.account ?? { accountId: data.accountId, ...(data.info || {}) };
         await setDoc(
           doc(db, "users", uid, "accounts", account.accountId),
           {
@@ -878,7 +880,8 @@ set({ accounts, selectedAccountIds: nextSelected });
     removeAccount: async (accountId) => {
       const uid = get()._currentUid;
       try {
-        await axios.delete(`${API}/accounts/${accountId}`);
+        const headers = await getAuthHeaders();
+        await axios.delete(`${API}/accounts/${accountId}`, { headers });
         if (uid) {
           await deleteDoc(doc(db, "users", uid, "accounts", accountId));
         }

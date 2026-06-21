@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import axios from "axios";
 import { useStore } from "../store/useStore";
 import { API_URL, BACKEND_URL } from "../config/backend";
+import { getAuthHeaders } from "../utils/authHeaders";
 
 const API = API_URL;
 const LEGACY_IMPORTANT_LABELS_KEY = "zaloImportantConversations:v1";
@@ -1280,7 +1281,8 @@ export function ZaloBrowser({ socket }) {
     setFetchError(null);
 
     try {
-      const res = await axios.get(`${API}/accounts`, { timeout: 8000 });
+      const headers = await getAuthHeaders();
+      const res = await axios.get(`${API}/accounts`, { headers, timeout: 8000 });
 
       if (res.data?.success && res.data.accounts?.length > 0) {
         const loadedAccounts = res.data.accounts;

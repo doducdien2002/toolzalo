@@ -297,9 +297,29 @@ function JoinedGroupPicker({ selectedAccountIds, groupLinks, onChange, onFetch, 
   const [groups, setGroups] = useState([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [groupError, setGroupError] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [groupSearch, setGroupSearch] = useState("");
+  const [hasLoadedGroups, setHasLoadedGroups] = useState(false);
+  const dropdownRef = useRef(null);
 
   const selectedSet = new Set((groupLinks || []).map(String));
   const selectedCount = selectedSet.size;
+  const groupTargets = groups.map(getJoinedGroupTarget).filter(Boolean);
+  const selectedGroups = groups.filter((group) => selectedSet.has(getJoinedGroupTarget(group)));
+  const allGroupsSelected = !!groupTargets.length && selectedCount === groupTargets.length;
+  const searchTerm = groupSearch.trim().toLowerCase();
+  const visibleGroups = searchTerm
+    ? groups.filter((group) => {
+        const target = getJoinedGroupTarget(group);
+        return [
+          group.name,
+          group.groupName,
+          group.groupId,
+          group.groupLink,
+          target,
+        ].some((value) => String(value || "").toLowerCase().includes(searchTerm));
+      })
+    : groups;
 
   const loadGroups = async () => {
     if (!activeAccountId) {
@@ -316,10 +336,11 @@ function JoinedGroupPicker({ selectedAccountIds, groupLinks, onChange, onFetch, 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
       setGroups(data.groups || []);
+      setHasLoadedGroups(true);
     } catch (err) {
-      const message = err?.message || "Khong load duoc danh sach nhom.";
+      const message = err?.message || "Không tải được danh sách nhóm.";
       setGroupError(message);
-      addToast?.({ type: "error", message: `Khong load duoc danh sach nhom: ${message}`, duration: 6000 });
+      addToast?.({ type: "error", message: `Không tải được danh sách nhóm: ${message}`, duration: 6000 });
     } finally {
       setLoadingGroups(false);
     }
@@ -327,9 +348,23 @@ function JoinedGroupPicker({ selectedAccountIds, groupLinks, onChange, onFetch, 
 
   useEffect(() => {
     onChange([]);
-    loadGroups();
+    setGroups([]);
+    setDropdownOpen(false);
+    setGroupSearch("");
+    setHasLoadedGroups(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeAccountId]);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (!dropdownRef.current?.contains(event.target)) {
+        setDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   const toggleGroup = (group) => {
     const target = getJoinedGroupTarget(group);
@@ -341,28 +376,106 @@ function JoinedGroupPicker({ selectedAccountIds, groupLinks, onChange, onFetch, 
   };
 
   const toggleAllGroups = () => {
-    const targets = groups.map(getJoinedGroupTarget).filter(Boolean);
-    onChange(selectedCount && selectedCount === targets.length ? [] : targets);
+    onChange(allGroupsSelected ? [] : groupTargets);
   };
 
+  const handleDropdownToggle = () => {
+    const nextOpen = !dropdownOpen;
+    setDropdownOpen(nextOpen);
+    if (nextOpen && activeAccountId && !hasLoadedGroups && !loadingGroups) {
+      loadGroups();
+    }
+  };
+
+  const selectedSummary = selectedCount
+    ? selectedGroups.slice(0, 2).map((group) => group.name || group.groupName || getJoinedGroupTarget(group)).join(", ")
+    : "Chọn nhóm đã tham gia";
+
   return (
-    <div className={styles.groupInput} style={{ alignItems: "stretch", flexDirection: "column", gap: 8 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <span className={styles.inputLabel}>Nhom da tham gia</span>
+    <div className={`${styles.groupInput} ${styles.joinedGroupPicker}`}>
+      <div className={styles.joinedGroupToolbar}>
+        <span className={styles.inputLabel}>Nhóm đã tham gia</span>
+
+        <div className={styles.joinedDropdown} ref={dropdownRef}>
+          <button
+            type="button"
+            className={styles.joinedSelectBtn}
+            onClick={handleDropdownToggle}
+            disabled={!activeAccountId}
+            title={selectedSummary}
+          >
+            <span className={styles.joinedSelectText}>
+              {selectedSummary}
+              {selectedCount > 2 ? ` +${selectedCount - 2}` : ""}
+            </span>
+            <span className={styles.joinedSelectCount}>{selectedCount || 0}</span>
+            <span className={`${styles.joinedChevron} ${dropdownOpen ? styles.joinedChevronOpen : ""}`}>⌄</span>
+          </button>
+
+          {dropdownOpen && (
+            <div className={styles.joinedMenu}>
+              <div className={styles.joinedMenuHead}>
+                <input
+                  className={styles.joinedSearch}
+                  value={groupSearch}
+                  onChange={(e) => setGroupSearch(e.target.value)}
+                  placeholder="Tìm nhóm..."
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className={styles.joinedTextBtn}
+                  onClick={toggleAllGroups}
+                  disabled={!groups.length || loadingGroups}
+                >
+                  {allGroupsSelected ? "Bỏ tất cả" : "Chọn tất cả"}
+                </button>
+              </div>
+
+              <div className={styles.joinedList}>
+                {loadingGroups ? (
+                  <div className={styles.joinedEmpty}>Đang tải nhóm...</div>
+                ) : visibleGroups.length ? visibleGroups.map((group) => {
+                  const target = getJoinedGroupTarget(group);
+                  const checked = selectedSet.has(target);
+
+                  return (
+                    <button
+                      key={target}
+                      type="button"
+                      className={`${styles.joinedOption} ${checked ? styles.joinedOptionSelected : ""}`}
+                      onClick={() => toggleGroup(group)}
+                      title={group.groupId || group.groupLink || group.name}
+                    >
+                      <input type="checkbox" checked={checked} readOnly />
+                      <span className={styles.joinedOptionMeta}>
+                        <span className={styles.joinedOptionName}>{group.name || group.groupName || target}</span>
+                        <span className={styles.joinedOptionSub}>{group.totalMember || 0} thành viên</span>
+                      </span>
+                    </button>
+                  );
+                }) : (
+                  <div className={styles.joinedEmpty}>
+                    {groups.length ? "Không tìm thấy nhóm phù hợp." : "Tài khoản này chưa có nhóm hoặc chưa tải được nhóm."}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         <button className="btn btn-ghost btn-sm" onClick={loadGroups} disabled={!activeAccountId || loadingGroups}>
-          {loadingGroups ? "Dang tai..." : "Tai lai"}
+          {loadingGroups ? "Đang tải..." : "Tải lại"}
         </button>
-        <button className="btn btn-ghost btn-sm" onClick={toggleAllGroups} disabled={!groups.length || loadingGroups}>
-          {selectedCount && selectedCount === groups.length ? "Bo chon tat ca" : "Chon tat ca"}
-        </button>
+
         <button className="btn btn-primary btn-sm" onClick={onFetch} disabled={loadingMembers || !selectedCount}>
-          {loadingMembers ? "Dang quet..." : `Quet (${selectedCount})`}
+          {loadingMembers ? "Đang quét..." : `Quét (${selectedCount})`}
         </button>
       </div>
 
       {!activeAccountId && (
         <div style={{ color: "var(--text2)", fontSize: 12 }}>
-          Chon tai khoan truoc de lay danh sach nhom da tham gia.
+          Chọn tài khoản trước để lấy danh sách nhóm đã tham gia.
         </div>
       )}
 
@@ -372,46 +485,9 @@ function JoinedGroupPicker({ selectedAccountIds, groupLinks, onChange, onFetch, 
         </div>
       )}
 
-      {activeAccountId && (
-        <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
-          {loadingGroups ? (
-            <span style={{ color: "var(--text2)", fontSize: 12 }}>Dang tai nhom...</span>
-          ) : groups.length ? groups.map((group) => {
-            const target = getJoinedGroupTarget(group);
-            const checked = selectedSet.has(target);
-            return (
-              <button
-                key={target}
-                type="button"
-                onClick={() => toggleGroup(group)}
-                title={group.groupId || group.groupLink || group.name}
-                style={{
-                  minWidth: 190,
-                  maxWidth: 260,
-                  border: `1px solid ${checked ? "var(--primary,#3b82f6)" : "var(--border)"}`,
-                  background: checked ? "rgba(59,130,246,0.12)" : "var(--bg2)",
-                  color: "var(--text)",
-                  borderRadius: 8,
-                  padding: "7px 9px",
-                  cursor: "pointer",
-                  textAlign: "left",
-                  flexShrink: 0,
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
-                  <input type="checkbox" checked={checked} readOnly style={{ accentColor: "var(--primary,#3b82f6)" }} />
-                  <span style={{ fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {group.name || group.groupName || target}
-                  </span>
-                </div>
-                <div style={{ marginTop: 3, color: "var(--text2)", fontSize: 11 }}>
-                  {group.totalMember || 0} thanh vien
-                </div>
-              </button>
-            );
-          }) : (
-            <span style={{ color: "var(--text2)", fontSize: 12 }}>Tai khoan nay chua co nhom hoac chua load duoc nhom.</span>
-          )}
+      {activeAccountId && selectedCount > 0 && (
+        <div className={styles.joinedSelectedLine}>
+          Đã chọn {selectedCount} nhóm
         </div>
       )}
     </div>

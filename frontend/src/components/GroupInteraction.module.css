@@ -63,6 +63,214 @@
   color: var(--text3, #8a96aa);
 }
 
+.joinedGroupPicker {
+  align-items: stretch;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.joinedGroupToolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.joinedDropdown {
+  position: relative;
+  flex: 1;
+  min-width: 260px;
+}
+
+.joinedSelectBtn {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px 0 12px;
+  border: 1px solid #d8e1ee;
+  border-radius: 9px;
+  background: #f8fafc;
+  color: #172033;
+  cursor: pointer;
+  text-align: left;
+  outline: none;
+}
+
+.joinedSelectBtn:hover:not(:disabled),
+.joinedSelectBtn:focus-visible {
+  border-color: #8fb0f8;
+  background: #fff;
+}
+
+.joinedSelectBtn:disabled {
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.joinedSelectText {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.joinedSelectCount {
+  min-width: 24px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #eef5ff;
+  color: #2563eb;
+  font-size: 11px;
+  font-weight: 850;
+  text-align: center;
+}
+
+.joinedChevron {
+  color: #64748b;
+  font-size: 15px;
+  line-height: 1;
+  transition: transform 0.14s ease;
+}
+
+.joinedChevronOpen {
+  transform: rotate(180deg);
+}
+
+.joinedMenu {
+  position: absolute;
+  z-index: 80;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  border: 1px solid #d8e1ee;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.16);
+}
+
+.joinedMenuHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  border-bottom: 1px solid #edf2f7;
+  background: #f8fafc;
+}
+
+.joinedSearch {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d8e1ee;
+  border-radius: 8px;
+  background: #fff;
+  color: #172033;
+  font-size: 13px;
+  outline: none;
+}
+
+.joinedSearch:focus {
+  border-color: #5b7cfa;
+  box-shadow: 0 0 0 3px rgba(91, 124, 250, 0.1);
+}
+
+.joinedTextBtn {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d8e1ee;
+  border-radius: 8px;
+  background: #fff;
+  color: #2563eb;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.joinedTextBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.joinedList {
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.joinedOption {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: #172033;
+  cursor: pointer;
+  text-align: left;
+}
+
+.joinedOption:hover {
+  background: #f8fbff;
+}
+
+.joinedOptionSelected {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.joinedOption input {
+  width: 15px;
+  height: 15px;
+  accent-color: #2563eb;
+  pointer-events: none;
+}
+
+.joinedOptionMeta {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.joinedOptionName {
+  overflow: hidden;
+  color: #111827;
+  font-size: 13px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.joinedOptionSub {
+  color: #64748b;
+  font-size: 11.5px;
+}
+
+.joinedEmpty {
+  padding: 18px 10px;
+  color: #64748b;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.joinedSelectedLine {
+  color: #64748b;
+  font-size: 12px;
+}
+
 /* Stats */
 .stats {
   display: flex;
