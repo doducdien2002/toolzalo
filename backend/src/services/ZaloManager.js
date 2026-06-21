@@ -29,24 +29,30 @@ function imageSourceToAttachment(src, meta = {}, size = 0, index = 0) {
   };
 }
 
-function getRecipientKeys(member = {}) {
+function getRecipientKey(member = {}) {
   return [
-    member.globalId,
-    member.userId,
-    member.uid,
-    member.phone,
+    ["userId", member.userId],
+    ["globalId", member.globalId],
+    ["uid", member.uid],
+    ["phone", member.phone],
   ]
-    .map((value) => String(value || "").trim())
-    .filter(Boolean);
+    .map(([field, value]) => {
+
+      const key = String(value || "").trim();
+
+      return key && key !== "0" ? `${field}:${key}` : "";
+
+    })
+    .find(Boolean) || "";
 }
 
 function dedupeRecipients(members = []) {
   const seen = new Set();
 
   return members.filter((member) => {
-    const keys = getRecipientKeys(member);
-    if (!keys.length || keys.some((key) => seen.has(key))) return false;
-    keys.forEach((key) => seen.add(key));
+    const key = getRecipientKey(member);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
