@@ -790,8 +790,12 @@ function attachFullGroupMembersApi(api) {
       [
         linkRoot?.currentMems,
         linkRoot?.members,
+        linkRoot?.mems,
+        linkRoot?.memberList,
         linkRoot?.memberIds,
         linkRoot?.memVerList,
+        linkRoot?.member_profiles,
+        linkRoot?.profiles,
       ].forEach((source) => toList(source).forEach(addMemberId));
 
       for (let page = 1; page <= 200; page++) {
@@ -836,7 +840,13 @@ function attachFullGroupMembersApi(api) {
 
         const root = data?.data && typeof data.data === "object" ? data.data : data;
 
-        const group = root?.[groupId] || root?.grids?.[groupId] || root?.gridInfoMap?.[groupId] || null;
+        const group =
+          root?.[groupId] ||
+          root?.grids?.[groupId] ||
+          root?.gridInfoMap?.[groupId] ||
+          root?.groups?.[groupId] ||
+          root?.groupInfoMap?.[groupId] ||
+          null;
 
         if (!group) break;
 
@@ -852,9 +862,18 @@ function attachFullGroupMembersApi(api) {
 
         }
 
-        const pageMembers = group.members || group.memberIds || group.memVerList || [];
+        const pageMembers = [
+          group.members,
+          group.currentMems,
+          group.mems,
+          group.memberList,
+          group.memberIds,
+          group.memVerList,
+          group.member_profiles,
+          group.profiles,
+        ].flatMap((source) => toList(source));
 
-        toList(pageMembers).forEach(addMemberId);
+        pageMembers.forEach(addMemberId);
 
         const hasMore = group.hasMoreMember === true || pageMembers.length >= 500;
 
@@ -890,7 +909,12 @@ function attachFullGroupMembersApi(api) {
 
         );
 
-        const profileData = data?.profiles || data?.data?.profiles || {};
+        const profileData =
+          data?.profiles ||
+          data?.data?.profiles ||
+          data?.changed_profiles ||
+          data?.data?.changed_profiles ||
+          {};
 
         if (Array.isArray(profileData)) profiles.push(...profileData);
 
@@ -1691,7 +1715,15 @@ async removeAccount(accountId, ownerUid = "") {
 
     const memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
 
-    if (!groupId || !memberIds.length) return null;
+    if (!groupId) {
+      console.warn("[getGroupMembers] public-link scan khong lay duoc groupId tu link:", groupLink);
+      return null;
+    }
+
+    if (!memberIds.length) {
+      console.warn("[getGroupMembers] public-link scan co groupId nhung khong co memberIds:", groupId);
+      return null;
+    }
 
     const creatorId = normalizeGroupMemberId(data?.creatorId);
 
@@ -1840,6 +1872,17 @@ async removeAccount(accountId, ownerUid = "") {
 
 
         if (!group) {
+          if (groupLink) {
+            try {
+              const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
+
+              if (publicLinkResult?.success && publicLinkResult.members?.length) {
+                return publicLinkResult;
+              }
+            } catch (err) {
+              console.warn("[getGroupMembers] fallback public-link sau getGroupInfo loi:", err.message);
+            }
+          }
 
           return {
 
