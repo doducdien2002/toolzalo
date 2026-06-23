@@ -737,224 +737,158 @@ function attachFullGroupMembersApi(api) {
 
     if (typeof api.getGroupMembersByPublicLink === "function") return;
 
-    api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
-
-      const link = String(props?.link || "").trim();
-
-      const imei = String(props?.imei || "").trim();
-
-      if (!link) throw new Error("Missing group link");
-
-      const commonHeaders = {
-
-        Origin: "https://chat.zalo.me",
-
-        Referer: "https://chat.zalo.me/",
-
-      };
-
-      const encodeBody = (params) => `params=${encodeURIComponent(utils.encodeAES(JSON.stringify(params)))}`;
-
-      const resolveZalo = async (url, options = {}) => utils.resolve(await utils.request(url, options));
-
-      const linkParams = utils.encodeAES(JSON.stringify({ link, mpage: 1 }));
-
-      const linkInfo = await resolveZalo(
-
-        utils.makeURL("https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo", {
-
-          zpw_ver: "678",
-
-          zpw_type: "30",
-
-          params: linkParams,
-
-        }),
-
-        { method: "GET", headers: commonHeaders }
-
-      );
-
-      const linkRoot = linkInfo?.data && typeof linkInfo.data === "object" ? linkInfo.data : linkInfo;
-
-      const groupId = String(linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || "").trim();
-
-      if (!groupId) throw new Error("Không lấy được groupId từ link nhóm.");
-
-      let groupName = linkRoot?.name || linkRoot?.groupName || "Nhóm Zalo";
-
-      let creatorId = "";
-
-      let adminIds = [];
-
-      let totalMember = Number(linkRoot?.totalMember || linkRoot?.totalMem || linkRoot?.memberCount || 0);
-
-      const memberIds = [];
-
-      const addMemberId = (value) => {
-
-        const id = normalizeGroupMemberId(value);
-
-        if (id && !memberIds.includes(id)) memberIds.push(id);
-
-      };
-
-      [
-        linkRoot?.currentMems,
-        linkRoot?.members,
-        linkRoot?.mems,
-        linkRoot?.memberList,
-        linkRoot?.memberIds,
-        linkRoot?.memVerList,
-        linkRoot?.member_profiles,
-        linkRoot?.profiles,
-      ].forEach((source) => toList(source).forEach(addMemberId));
-
-      for (let page = 1; page <= 200; page++) {
-
-        const body = encodeBody({
-
-          grids: [groupId],
-
-          avatar_size: 160,
-
-          member_avatar_size: 160,
-
-          mpage: page,
-
-          mcount: 500,
-
-          imei,
-
-        });
-
-        const data = await resolveZalo(
-
-          "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
-
-          {
-
-            method: "POST",
-
-            headers: {
-
-              ...commonHeaders,
-
-              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-
-            },
-
-            body,
-
-          }
-
-        );
-
-        const root = data?.data && typeof data.data === "object" ? data.data : data;
-
-        const group =
-          root?.[groupId] ||
-          root?.grids?.[groupId] ||
-          root?.gridInfoMap?.[groupId] ||
-          root?.groups?.[groupId] ||
-          root?.groupInfoMap?.[groupId] ||
-          null;
-
-        if (!group) break;
-
-        if (page === 1) {
-
-          groupName = group.name || groupName;
-
-          creatorId = String(group.creatorId || creatorId || "");
-
-          adminIds = Array.isArray(group.adminIds) ? group.adminIds.map(String) : adminIds;
-
-          totalMember = Number(group.totalMember || group.totalMem || group.memberCount || totalMember || 0);
-
-        }
-
-        const pageMembers = [
-          group.members,
-          group.currentMems,
-          group.mems,
-          group.memberList,
-          group.memberIds,
-          group.memVerList,
-          group.member_profiles,
-          group.profiles,
-        ].flatMap((source) => toList(source));
-
-        pageMembers.forEach(addMemberId);
-
-        const hasMore = group.hasMoreMember === true || pageMembers.length >= 500;
-
-        if (!hasMore) break;
-
-      }
-
-      const profiles = [];
-
-      for (let i = 0; i < memberIds.length; i += 50) {
-
-        const chunk = memberIds.slice(i, i + 50).map((id) => String(id).includes("_") ? String(id) : `${id}_0`);
-
-        const data = await resolveZalo(
-
-          "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
-
-          {
-
-            method: "POST",
-
-            headers: {
-
-              ...commonHeaders,
-
-              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-
-            },
-
-            body: encodeBody({ friend_pversion_map: chunk }),
-
-          }
-
-        );
-
-        const profileData =
-          data?.profiles ||
-          data?.data?.profiles ||
-          data?.changed_profiles ||
-          data?.data?.changed_profiles ||
-          {};
-
-        if (Array.isArray(profileData)) profiles.push(...profileData);
-
-        else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
-
-      }
-
-      return {
-
-        groupId,
-
-        groupLink: link,
-
-        groupName,
-
-        creatorId,
-
-        adminIds,
-
-        totalMember,
-
-        memberIds,
-
-        profiles,
-
-      };
-
+  api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
+  const link = String(props?.link || "").trim();
+  const imei = String(props?.imei || "").trim();
+  if (!link) throw new Error("Missing group link");
+
+  const commonHeaders = {
+    Origin: "https://chat.zalo.me",
+    Referer: "https://chat.zalo.me/",
+  };
+
+  // ✅ Helper encode body cho POST
+  const encodeBody = (params) => {
+    const encoded = utils.encodeAES(JSON.stringify(params));
+    if (!encoded) throw new Error("encodeAES trả về null — session có thể hết hạn");
+    return `params=${encodeURIComponent(encoded)}`;
+  };
+
+  // ✅ Helper encode params cho GET (vào query string)
+  const encodeQuery = (params) => {
+    const encoded = utils.encodeAES(JSON.stringify(params));
+    if (!encoded) throw new Error("encodeAES trả về null — session có thể hết hạn");
+    return encodeURIComponent(encoded);
+  };
+
+  const resolveZalo = async (url, options = {}) => utils.resolve(await utils.request(url, options));
+
+  // ✅ FIX: link/ginfo dùng GET với params trong query string
+  const ginfoParams = encodeQuery({ link, mpage: 1 });
+  const linkInfo = await resolveZalo(
+    `https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo?zpw_ver=678&zpw_type=30&params=${ginfoParams}`,
+    {
+      method: "GET",
+      headers: commonHeaders,
+    }
+  );
+
+  const linkRoot = linkInfo?.data && typeof linkInfo.data === "object" ? linkInfo.data : linkInfo;
+  const groupId = String(linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || "").trim();
+  if (!groupId) throw new Error("Không lấy được groupId từ link nhóm.");
+
+  let groupName = linkRoot?.name || linkRoot?.groupName || "Nhóm Zalo";
+  let creatorId = "";
+  let adminIds = [];
+  let totalMember = Number(linkRoot?.totalMember || linkRoot?.totalMem || linkRoot?.memberCount || 0);
+
+  const memberIds = [];
+  const addMemberId = (value) => {
+    const id = normalizeGroupMemberId(value);
+    if (id && !memberIds.includes(id)) memberIds.push(id);
+  };
+
+  [
+    linkRoot?.currentMems,
+    linkRoot?.members,
+    linkRoot?.mems,
+    linkRoot?.memberList,
+    linkRoot?.memberIds,
+    linkRoot?.memVerList,
+    linkRoot?.member_profiles,
+    linkRoot?.profiles,
+  ].forEach((source) => toList(source).forEach(addMemberId));
+
+  // ✅ getmg dùng POST với body (đã đúng từ trước, giữ nguyên)
+  for (let page = 1; page <= 200; page++) {
+    const body = encodeBody({
+      grids: [groupId],
+      avatar_size: 160,
+      member_avatar_size: 160,
+      mpage: page,
+      mcount: 500,
+      imei,
     });
+
+    const data = await resolveZalo(
+      "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
+      {
+        method: "POST",
+        headers: {
+          ...commonHeaders,
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        },
+        body,
+      }
+    );
+
+    const root = data?.data && typeof data.data === "object" ? data.data : data;
+    const group =
+      root?.[groupId] ||
+      root?.grids?.[groupId] ||
+      root?.gridInfoMap?.[groupId] ||
+      root?.groups?.[groupId] ||
+      root?.groupInfoMap?.[groupId] ||
+      null;
+
+    if (!group) break;
+
+    if (page === 1) {
+      groupName = group.name || groupName;
+      creatorId = String(group.creatorId || creatorId || "");
+      adminIds = Array.isArray(group.adminIds) ? group.adminIds.map(String) : adminIds;
+      totalMember = Number(group.totalMember || group.totalMem || group.memberCount || totalMember || 0);
+    }
+
+    const pageMembers = [
+      group.members,
+      group.currentMems,
+      group.mems,
+      group.memberList,
+      group.memberIds,
+      group.memVerList,
+      group.member_profiles,
+      group.profiles,
+    ].flatMap((source) => toList(source));
+
+    pageMembers.forEach(addMemberId);
+
+    const hasMore = group.hasMoreMember === true || pageMembers.length >= 500;
+    if (!hasMore) break;
+  }
+
+  // profile theo chunk 50
+  const profiles = [];
+  for (let i = 0; i < memberIds.length; i += 50) {
+    const chunk = memberIds
+      .slice(i, i + 50)
+      .map((id) => (String(id).includes("_") ? String(id) : `${id}_0`));
+
+    const data = await resolveZalo(
+      "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
+      {
+        method: "POST",
+        headers: {
+          ...commonHeaders,
+          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        },
+        body: encodeBody({ friend_pversion_map: chunk }),
+      }
+    );
+
+    const profileData =
+      data?.profiles ||
+      data?.data?.profiles ||
+      data?.changed_profiles ||
+      data?.data?.changed_profiles ||
+      {};
+
+    if (Array.isArray(profileData)) profiles.push(...profileData);
+    else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
+  }
+
+  return { groupId, groupLink: link, groupName, creatorId, adminIds, totalMember, memberIds, profiles };
+});
 
   } catch (err) {
 
