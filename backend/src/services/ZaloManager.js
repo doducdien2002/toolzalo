@@ -747,19 +747,18 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     Referer: "https://chat.zalo.me/",
   };
 
-  // ✅ GET: dùng utils.makeURL — nó tự xử lý encoding đúng cách
+  // GET: utils.makeURL uses URLSearchParams, so pass the raw AES string.
   const makeGetUrl = (baseUrl, params) => {
     const encoded = utils.encodeAES(JSON.stringify(params));
     if (!encoded) throw new Error("encodeAES null");
-    // KHÔNG encodeURIComponent — utils.makeURL sẽ tự làm
     return utils.makeURL(baseUrl, {
       zpw_ver: "678",
       zpw_type: "30",
-      params: encodeURIComponent(encoded),
+      params: encoded,
     });
   };
 
-  // ✅ POST: body dạng form-urlencoded
+  // POST: body is form-urlencoded, matching the original browser-side flow.
   const makePostBody = (params) => {
     const encoded = utils.encodeAES(JSON.stringify(params));
     if (!encoded) throw new Error("encodeAES null");
