@@ -830,12 +830,9 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
     linkRoot?.memberList,
     linkRoot?.memberIds,
     linkRoot?.memVerList,
+    linkRoot?.membersId,
+    linkRoot?.membersIds,
   ].forEach((src) => toList(src).forEach(addId));
-
-  const getmgUrls = [
-    "https://tt-group-wpa.chat.zalo.me/api/group/getmg-v2?zpw_ver=678&zpw_type=30&nretry=0",
-    "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
-  ];
 
   for (let page = 1; page <= 200; page++) {
     const params = {
@@ -849,14 +846,14 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
 
     let root = null;
     let lastErr = null;
-    for (const url of getmgUrls) {
-      try {
-        const data = await client.post(url, params);
-        root = data?.data && typeof data.data === "object" ? data.data : data;
-        break;
-      } catch (err) {
-        lastErr = err;
-      }
+    try {
+      const data = await client.post(
+        "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
+        params
+      );
+      root = data?.data && typeof data.data === "object" ? data.data : data;
+    } catch (err) {
+      lastErr = err;
     }
     if (!root && lastErr) throw lastErr;
 
@@ -883,34 +880,60 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
       group.memVerList,
       group.currentMems,
       group.mems,
+      group.memberList,
+      group.membersId,
+      group.membersIds,
     ].forEach((src) => toList(src).forEach(addId));
 
     const pageCount = memberIds.length - before;
-    const hasMore = group.hasMoreMember === true || group.hasMoreMember === 1 || pageCount >= 500;
+    const sourceCount = [
+      group.members,
+      group.memberIds,
+      group.memVerList,
+      group.currentMems,
+      group.mems,
+      group.memberList,
+      group.membersId,
+      group.membersIds,
+    ].reduce((count, src) => count + toList(src).length, 0);
+    const hasMore = group.hasMoreMember === true || group.hasMoreMember === 1 || sourceCount >= 500 || pageCount >= 500;
     if (!hasMore) break;
   }
 
   const profiles = [];
+  const chunks = [];
   for (let i = 0; i < memberIds.length; i += 50) {
     const chunk = memberIds
       .slice(i, i + 50)
       .map((id) => (String(id).includes("_") ? String(id) : `${id}_0`));
 
-    const data = await client.post(
-      "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
-      { friend_pversion_map: chunk }
-    );
-
-    const profileData =
-      data?.profiles ||
-      data?.data?.profiles ||
-      data?.changed_profiles ||
-      data?.data?.changed_profiles ||
-      {};
-
-    if (Array.isArray(profileData)) profiles.push(...profileData);
-    else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
+    chunks.push(chunk);
   }
+
+  let chunkIndex = 0;
+  const workers = Array.from({ length: Math.min(4, chunks.length) }, async () => {
+    while (chunkIndex < chunks.length) {
+      const current = chunks[chunkIndex++];
+      const data = await client.post(
+        "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
+        { friend_pversion_map: current }
+      );
+
+      const profileData =
+        data?.profiles ||
+        data?.data?.profiles ||
+        data?.profile ||
+        data?.data?.profile ||
+        data?.changed_profiles ||
+        data?.data?.changed_profiles ||
+        {};
+
+      if (Array.isArray(profileData)) profiles.push(...profileData);
+      else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
+    }
+  });
+
+  await Promise.all(workers);
 
   return {
     groupId,
@@ -1993,27 +2016,72 @@ async removeAccount(accountId, ownerUid = "") {
       userAgent: account.userAgent || capturedSession.userAgent || account.directSession?.userAgent || "",
     };
 
+    const scanDirectOrCustom = async () => {
+      try {
+        return await scanGroupMembersByPublicLinkDirect({
+          session: directSession,
+          link: groupLink,
+        });
+      } catch (err) {
+        if (typeof api.getGroupMembersByPublicLink !== "function") {
+          throw err;
+        }
+
+        console.warn("[getGroupMembers] direct public-link scan loi, thu fallback custom API:", err.message);
+        return api.getGroupMembersByPublicLink({
+          link: groupLink,
+          imei: directSession.imei || "",
+        });
+      }
+    };
+
     try {
       account.directSession = directSession;
-      data = await scanGroupMembersByPublicLinkDirect({
-        session: directSession,
-        link: groupLink,
-      });
+      data = await scanDirectOrCustom();
     } catch (err) {
-      if (typeof api.getGroupMembersByPublicLink !== "function") {
-        throw err;
-      }
-
-      console.warn("[getGroupMembers] direct public-link scan loi, thu fallback custom API:", err.message);
-      data = await api.getGroupMembersByPublicLink({
-        link: groupLink,
-        imei: directSession.imei || "",
-      });
+      console.warn("[getGroupMembers] public-link scan truoc join loi, thu logic join tam nhu C#:", err.message);
     }
 
-    const groupId = String(data?.groupId || "").trim();
+    let groupId = String(data?.groupId || "").trim();
+    let memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
+    let expectedTotalMember = Number(data?.totalMember || 0);
 
-    const memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
+    if ((!memberIds.length || (expectedTotalMember > 0 && memberIds.length < expectedTotalMember)) && typeof api.joinGroupLink === "function") {
+      let joinedByScan = false;
+      let joinErr = null;
+
+      try {
+        try {
+          await api.joinGroupLink(groupLink);
+          joinedByScan = true;
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+        } catch (err) {
+          joinErr = err;
+          const code = String(err?.code || err?.error_code || "");
+          const msg = String(err?.message || err || "").toLowerCase();
+          const alreadyMember = code === "178" || msg.includes("already") || msg.includes("member") || msg.includes("joined") || msg.includes("đã là");
+          if (!alreadyMember) {
+            console.warn("[getGroupMembers] join tam de quet link khong thanh cong:", err.message);
+          }
+        }
+
+        data = await scanDirectOrCustom();
+        groupId = String(data?.groupId || groupId || "").trim();
+        memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
+        expectedTotalMember = Number(data?.totalMember || expectedTotalMember || 0);
+      } catch (err) {
+        if (!joinErr) throw err;
+        console.warn("[getGroupMembers] scan sau join tam loi:", err.message);
+      } finally {
+        if (joinedByScan && groupId && typeof api.leaveGroup === "function") {
+          try {
+            await api.leaveGroup(groupId, true);
+          } catch (err) {
+            console.warn("[getGroupMembers] roi nhom sau khi quet tam loi:", err.message);
+          }
+        }
+      }
+    }
 
     if (!groupId) {
       console.warn("[getGroupMembers] public-link scan khong lay duoc groupId tu link:", groupLink);
@@ -2091,7 +2159,7 @@ async removeAccount(accountId, ownerUid = "") {
 
       totalMember: Number(data?.totalMember || 0) || members.length,
 
-      source: "publicLinkWebApi",
+      source: "publicLinkCSharpFlow",
 
     };
 
