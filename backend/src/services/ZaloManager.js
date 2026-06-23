@@ -743,22 +743,19 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
   if (!link) throw new Error("Missing group link");
 
   const commonHeaders = {
+    Accept: "application/json, text/plain, */*",
     Origin: "https://chat.zalo.me",
     Referer: "https://chat.zalo.me/",
   };
 
-  // GET: utils.makeURL uses URLSearchParams, so pass the raw AES string.
+  // Match the C# flow: url + "?zpw_ver=678&zpw_type=30&params=" + EscapeDataString(enc)
   const makeGetUrl = (baseUrl, params) => {
     const encoded = utils.encodeAES(JSON.stringify(params));
     if (!encoded) throw new Error("encodeAES null");
-    return utils.makeURL(baseUrl, {
-      zpw_ver: "678",
-      zpw_type: "30",
-      params: encoded,
-    });
+    return `${baseUrl}?zpw_ver=678&zpw_type=30&params=${encodeURIComponent(encoded)}`;
   };
 
-  // POST: body is form-urlencoded, matching the original browser-side flow.
+  // Match the C# flow: body = "params=" + EscapeDataString(enc)
   const makePostBody = (params) => {
     const encoded = utils.encodeAES(JSON.stringify(params));
     if (!encoded) throw new Error("encodeAES null");
@@ -780,7 +777,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
       method: "POST",
       headers: {
         ...commonHeaders,
-        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+        "Content-Type": "application/x-www-form-urlencoded",
       },
       body,
     });
@@ -1698,7 +1695,25 @@ async removeAccount(accountId, ownerUid = "") {
 
     const account = this.accounts.get(accountId) || {};
 
-    const data = await api.getGroupMembersByPublicLink({
+    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    let joinedForScan = false;
+
+    let data = null;
+
+    try {
+
+      if (typeof api.joinGroupLink === "function") {
+
+        const joinResult = await this.joinGroup(accountId, groupLink);
+
+        joinedForScan = !!(joinResult?.success && !joinResult?.alreadyMember);
+
+        if (joinedForScan) await delay(3000);
+
+      }
+
+      data = await api.getGroupMembersByPublicLink({
 
       link: groupLink,
 
@@ -1706,7 +1721,43 @@ async removeAccount(accountId, ownerUid = "") {
 
     });
 
+    } catch (err) {
+
+      if (joinedForScan && typeof api.leaveGroup === "function") {
+
+        try {
+
+          const joinedGroupId = await this._findJoinedGroupIdByLink(api, groupLink);
+
+          if (joinedGroupId) await api.leaveGroup(joinedGroupId, true);
+
+        } catch (leaveErr) {
+
+          console.warn("[getGroupMembers] roi nhom sau loi scan link that bai:", leaveErr.message);
+
+        }
+
+      }
+
+      throw err;
+
+    }
+
     const groupId = String(data?.groupId || "").trim();
+
+    if (joinedForScan && groupId && typeof api.leaveGroup === "function") {
+
+      try {
+
+        await api.leaveGroup(groupId, true);
+
+      } catch (err) {
+
+        console.warn("[getGroupMembers] roi nhom sau khi quet link loi:", err.message);
+
+      }
+
+    }
 
     const memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
 
