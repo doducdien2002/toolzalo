@@ -22,6 +22,47 @@
   backdrop-filter: blur(12px);
 }
 
+.scanPicker {
+  display: flex;
+  flex: 1;
+  min-width: 320px;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.scanModeTabs {
+  display: inline-flex;
+  width: fit-content;
+  padding: 3px;
+  gap: 3px;
+  background: #eef7ff;
+  border: 1px solid #cfe8f8;
+  border-radius: 10px;
+}
+
+.scanModeBtn {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.scanModeBtn:hover {
+  color: #2563eb;
+  background: #fff;
+}
+
+.scanModeBtnActive {
+  color: #fff;
+  background: #2563eb;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.18);
+}
+
 .groupInput {
   display: flex;
   align-items: center;

@@ -653,11 +653,13 @@ async function deleteAccountFromFirebase(accountId, ownerUid) {
 }
 
 function attachFullGroupMembersApi(api) {
-  if (!api?.custom || typeof api.getFullGroupMembers === "function") return;
+  if (!api?.custom) return;
 
 
 
   try {
+
+    if (typeof api.getFullGroupMembers !== "function") {
 
     api.custom("getFullGroupMembers", async ({ utils, props }) => {
 
@@ -711,9 +713,209 @@ function attachFullGroupMembersApi(api) {
 
     });
 
+    }
+
   } catch (err) {
 
     console.warn("[attachFullGroupMembersApi] cannot attach custom API:", err.message);
+
+  }
+
+  try {
+
+    if (typeof api.getGroupMembersByPublicLink === "function") return;
+
+    api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
+
+      const link = String(props?.link || "").trim();
+
+      const imei = String(props?.imei || "").trim();
+
+      if (!link) throw new Error("Missing group link");
+
+      const commonHeaders = {
+
+        Origin: "https://chat.zalo.me",
+
+        Referer: "https://chat.zalo.me/",
+
+      };
+
+      const encodeBody = (params) => `params=${encodeURIComponent(utils.encodeAES(JSON.stringify(params)))}`;
+
+      const resolveZalo = async (url, options = {}) => utils.resolve(await utils.request(url, options));
+
+      const linkParams = utils.encodeAES(JSON.stringify({ link, mpage: 1 }));
+
+      const linkInfo = await resolveZalo(
+
+        utils.makeURL("https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo", {
+
+          zpw_ver: "678",
+
+          zpw_type: "30",
+
+          params: linkParams,
+
+        }),
+
+        { method: "GET", headers: commonHeaders }
+
+      );
+
+      const linkRoot = linkInfo?.data && typeof linkInfo.data === "object" ? linkInfo.data : linkInfo;
+
+      const groupId = String(linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || "").trim();
+
+      if (!groupId) throw new Error("Không lấy được groupId từ link nhóm.");
+
+      let groupName = linkRoot?.name || linkRoot?.groupName || "Nhóm Zalo";
+
+      let creatorId = "";
+
+      let adminIds = [];
+
+      let totalMember = Number(linkRoot?.totalMember || linkRoot?.totalMem || linkRoot?.memberCount || 0);
+
+      const memberIds = [];
+
+      const addMemberId = (value) => {
+
+        const id = normalizeGroupMemberId(value);
+
+        if (id && !memberIds.includes(id)) memberIds.push(id);
+
+      };
+
+      for (let page = 1; page <= 200; page++) {
+
+        const body = encodeBody({
+
+          grids: [groupId],
+
+          avatar_size: 160,
+
+          member_avatar_size: 160,
+
+          mpage: page,
+
+          mcount: 500,
+
+          imei,
+
+        });
+
+        const data = await resolveZalo(
+
+          "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
+
+          {
+
+            method: "POST",
+
+            headers: {
+
+              ...commonHeaders,
+
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+
+            },
+
+            body,
+
+          }
+
+        );
+
+        const root = data?.data && typeof data.data === "object" ? data.data : data;
+
+        const group = root?.[groupId] || root?.grids?.[groupId] || root?.gridInfoMap?.[groupId] || null;
+
+        if (!group) break;
+
+        if (page === 1) {
+
+          groupName = group.name || groupName;
+
+          creatorId = String(group.creatorId || creatorId || "");
+
+          adminIds = Array.isArray(group.adminIds) ? group.adminIds.map(String) : adminIds;
+
+          totalMember = Number(group.totalMember || group.totalMem || group.memberCount || totalMember || 0);
+
+        }
+
+        const pageMembers = group.members || group.memberIds || group.memVerList || [];
+
+        toList(pageMembers).forEach(addMemberId);
+
+        const hasMore = group.hasMoreMember === true || pageMembers.length >= 500;
+
+        if (!hasMore) break;
+
+      }
+
+      const profiles = [];
+
+      for (let i = 0; i < memberIds.length; i += 50) {
+
+        const chunk = memberIds.slice(i, i + 50).map((id) => String(id).includes("_") ? String(id) : `${id}_0`);
+
+        const data = await resolveZalo(
+
+          "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
+
+          {
+
+            method: "POST",
+
+            headers: {
+
+              ...commonHeaders,
+
+              "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+
+            },
+
+            body: encodeBody({ friend_pversion_map: chunk }),
+
+          }
+
+        );
+
+        const profileData = data?.profiles || data?.data?.profiles || {};
+
+        if (Array.isArray(profileData)) profiles.push(...profileData);
+
+        else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
+
+      }
+
+      return {
+
+        groupId,
+
+        groupLink: link,
+
+        groupName,
+
+        creatorId,
+
+        adminIds,
+
+        totalMember,
+
+        memberIds,
+
+        profiles,
+
+      };
+
+    });
+
+  } catch (err) {
+
+    console.warn("[attachFullGroupMembersApi] cannot attach public link scan API:", err.message);
 
   }
 
@@ -873,6 +1075,7 @@ stopBatch(batchId) {
 
   async addLiveAccount({ api, info, cookie = "", imei = "", userAgent = "", ownerUid = "", _forceId } = {}) {
     const accountId = _forceId || uuidv4();
+    attachFullGroupMembersApi(api);
     const account = { api, info, status: "Live", cookie, imei, userAgent, ownerUid: ownerUid || "" };
     this.accounts.set(accountId, account);
     this._attachChatListener(accountId, api);
@@ -1463,6 +1666,98 @@ async removeAccount(accountId, ownerUid = "") {
 
   }
 
+  async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
+
+    if (typeof api.getGroupMembersByPublicLink !== "function") return null;
+
+    const account = this.accounts.get(accountId) || {};
+
+    const data = await api.getGroupMembersByPublicLink({
+
+      link: groupLink,
+
+      imei: account.imei || "",
+
+    });
+
+    const groupId = String(data?.groupId || "").trim();
+
+    const memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
+
+    if (!groupId || !memberIds.length) return null;
+
+    const creatorId = normalizeGroupMemberId(data?.creatorId);
+
+    const adminIds = new Set((data?.adminIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean));
+
+    const profileMap = new Map();
+
+    (data?.profiles || []).forEach((profile) => {
+
+      const id = normalizeGroupMemberId(profile?.id || profile?.userId || profile?.uid || profile?.globalId);
+
+      if (id) profileMap.set(id, profile);
+
+    });
+
+    const members = memberIds.map((memberId, idx) => {
+
+      const profile = profileMap.get(memberId) || {};
+
+      return formatGroupMember({
+
+        id: memberId,
+
+        userId: memberId,
+
+        globalId: profile.globalId || profile.uid || profile.id || profile.userId || memberId,
+
+        displayName: profile.displayName,
+
+        zaloName: profile.zaloName,
+
+        dName: profile.dName,
+
+        username: profile.username,
+
+        avatar: profile.avatar || profile.avt || profile.fullAvt,
+
+        phoneNumber: profile.phoneNumber,
+
+        phone: profile.phone,
+
+        gender: profile.gender,
+
+        sdob: profile.sdob,
+
+        dob: profile.dob,
+
+      }, idx, creatorId, adminIds);
+
+    }).filter(Boolean);
+
+    return {
+
+      success: true,
+
+      members,
+
+      groupId,
+
+      groupLink,
+
+      groupName: data?.groupName || "Nhóm Zalo",
+
+      total: members.length,
+
+      totalMember: Number(data?.totalMember || 0) || members.length,
+
+      source: "publicLinkWebApi",
+
+    };
+
+  }
+
 
 
   async getGroupMembers(accountId, groupTarget) {
@@ -1668,6 +1963,22 @@ async removeAccount(accountId, ownerUid = "") {
       if (!groupLink) {
 
         return { success: false, error: "Thiếu link nhóm hoặc ID nhóm." };
+
+      }
+
+      try {
+
+        const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
+
+        if (publicLinkResult?.success && publicLinkResult.members?.length) {
+
+          return publicLinkResult;
+
+        }
+
+      } catch (err) {
+
+        console.warn("[getGroupMembers] quét link bằng web API lỗi:", err.message);
 
       }
 

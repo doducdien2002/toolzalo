@@ -124,8 +124,6 @@ function useCountdown(running, delayMin, delayMax) {
   return countdown;
 }
 
-// Kept for rollback compatibility; the active flow uses JoinedGroupPicker below.
-// eslint-disable-next-line no-unused-vars
 function MultiLinkInput({ groupLinks, onChange, onFetch, loadingMembers }) {
   const [expanded, setExpanded] = useState(false);
   const textareaRef = useRef(null);
@@ -557,6 +555,7 @@ export function GroupInteraction() {
   const [searchText, setSearchText] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [logAccountFilter, setLogAccountFilter] = useState("all");
+  const [scanMode, setScanMode] = useState("link");
   const [saving, setSaving] = useState(false);
   const [startingBatch, setStartingBatch] = useState(false);
   const startingBatchRef = useRef(false);
@@ -617,7 +616,7 @@ export function GroupInteraction() {
     }
 
     if (!linkCount) {
-      notifyRunError("Vui long chon nhom da tham gia truoc khi quet.");
+      notifyRunError(scanMode === "link" ? "Vui lòng nhập link hoặc ID nhóm trước khi quét." : "Vui lòng chọn nhóm đã tham gia trước khi quét.");
       return;
     }
 
@@ -691,14 +690,49 @@ export function GroupInteraction() {
   return (
     <div className={styles.wrap}>
       <div className={styles.topBar}>
-        <JoinedGroupPicker
-          selectedAccountIds={selectedAccountIds}
-          groupLinks={groupLinks}
-          onChange={handleGroupLinksChange}
-          onFetch={handleFetchMembers}
-          loadingMembers={loadingMembers}
-          addToast={addToast}
-        />
+        <div className={styles.scanPicker}>
+          <div className={styles.scanModeTabs}>
+            <button
+              type="button"
+              className={`${styles.scanModeBtn} ${scanMode === "link" ? styles.scanModeBtnActive : ""}`}
+              onClick={() => {
+                setScanMode("link");
+                setGroupLinks([]);
+              }}
+            >
+              Quét bằng link/ID
+            </button>
+
+            <button
+              type="button"
+              className={`${styles.scanModeBtn} ${scanMode === "joined" ? styles.scanModeBtnActive : ""}`}
+              onClick={() => {
+                setScanMode("joined");
+                setGroupLinks([]);
+              }}
+            >
+              Nhóm đã tham gia
+            </button>
+          </div>
+
+          {scanMode === "link" ? (
+            <MultiLinkInput
+              groupLinks={groupLinks}
+              onChange={handleGroupLinksChange}
+              onFetch={handleFetchMembers}
+              loadingMembers={loadingMembers}
+            />
+          ) : (
+            <JoinedGroupPicker
+              selectedAccountIds={selectedAccountIds}
+              groupLinks={groupLinks}
+              onChange={handleGroupLinksChange}
+              onFetch={handleFetchMembers}
+              loadingMembers={loadingMembers}
+              addToast={addToast}
+            />
+          )}
+        </div>
 
         <div className={styles.stats}>
           <div className={styles.statChip}>
