@@ -787,6 +787,13 @@ function attachFullGroupMembersApi(api) {
 
       };
 
+      [
+        linkRoot?.currentMems,
+        linkRoot?.members,
+        linkRoot?.memberIds,
+        linkRoot?.memVerList,
+      ].forEach((source) => toList(source).forEach(addMemberId));
+
       for (let page = 1; page <= 200; page++) {
 
         const body = encodeBody({
@@ -1784,6 +1791,26 @@ async removeAccount(accountId, ownerUid = "") {
 
       const groupId = String(rawGroupId || (!groupLink ? rawGroupLink : "")).trim();
 
+      if (groupLink) {
+
+        try {
+
+          const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
+
+          if (publicLinkResult?.success && publicLinkResult.members?.length) {
+
+            return publicLinkResult;
+
+          }
+
+        } catch (err) {
+
+          console.warn("[getGroupMembers] quét link bằng web API lỗi:", err.message);
+
+        }
+
+      }
+
 
 
       if (groupId) {
@@ -1965,24 +1992,6 @@ async removeAccount(accountId, ownerUid = "") {
         return { success: false, error: "Thiếu link nhóm hoặc ID nhóm." };
 
       }
-
-      try {
-
-        const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
-
-        if (publicLinkResult?.success && publicLinkResult.members?.length) {
-
-          return publicLinkResult;
-
-        }
-
-      } catch (err) {
-
-        console.warn("[getGroupMembers] quét link bằng web API lỗi:", err.message);
-
-      }
-
-
 
       let joinedGroupId = await this._findJoinedGroupIdByLink(api, groupLink);
 

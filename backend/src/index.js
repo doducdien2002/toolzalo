@@ -978,145 +978,7 @@ io.on("connection", (socket) => {
         });
       }
 
-      let members = [];
-
-      if (groupId) {
-        const result = await zaloManager.getGroupMembers(accountId, { groupId });
-        if (!result.success) {
-          return socket.emit("group-members:error", {
-            accountId,
-            accountName: accName,
-            errorType: "notfound",
-            message: result.error || "Không lấy được thành viên nhóm.",
-          });
-        }
-
-        members = result.members || [];
-        if (skipLeader) {
-          members = members.filter(m => m.role === "Thành viên");
-        }
-
-        console.log(`[get:group-members] getGroupInfo service → ${members.length} thành viên`);
-        return socket.emit("group-members:list", members);
-      }
-
-      if (groupLink) {
-        console.log(`[get:group-members] Dùng getGroupLinkInfo, link=${groupLink}`);
-        try {
-          const firstPage = await api.getGroupLinkInfo({ link: groupLink, memberPage: 1 });
-          let allMems     = firstPage?.currentMems || [];
-          const total     = firstPage?.totalMember || 0;
-          const creatorId = String(firstPage?.creatorId || "");
-          const adminIds  = new Set((firstPage?.adminIds || []).map(String));
-
-          let page = 2;
-          while (allMems.length < total) {
-            const next = await api.getGroupLinkInfo({ link: groupLink, memberPage: page });
-            const more = next?.currentMems || [];
-            if (!more.length) break;
-            allMems = allMems.concat(more);
-            page++;
-            if (page > 100) break;
-          }
-
-          members = allMems.map((m, idx) => {
-            const memberId = String(m.id || m.userId || m.uid || "");
-            let role = "Thành viên";
-            if (memberId === creatorId)      role = "Trưởng nhóm";
-            else if (adminIds.has(memberId)) role = "Phó nhóm";
-            return {
-              stt:    idx + 1,
-              userId: memberId,
-              globalId: String(m.globalId || m.uid || m.id || m.userId || memberId),
-              name:   m.dName || m.displayName || m.zaloName || memberId,
-              avatar: normalizeAvatar(m.avatar),
-              gender: parseGender(m.gender),
-              dob:    parseDob(m.sdob, m.dob),
-              phone:  m.phoneNumber || m.phone || "",
-              role,
-            };
-          });
-
-          console.log(`[get:group-members] getGroupLinkInfo → ${members.length}/${total} thành viên`);
-
-        } catch (err) {
-          const errInfo = classifyError(err, accountId, accName);
-          console.error("[get:group-members] getGroupLinkInfo lỗi:", errInfo.message);
-          return socket.emit("group-members:error", {
-            accountId, accountName: accName,
-            errorType: errInfo.type,
-            message: errInfo.message,
-          });
-        }
-
-      } else if (groupId) {
-        console.log(`[get:group-members] Dùng getGroupInfo, groupId=${groupId}`);
-        let res;
-        try {
-          res = await api.getGroupInfo([groupId]);
-        } catch (err) {
-          const errInfo = classifyError(err, accountId, accName);
-          return socket.emit("group-members:error", {
-            accountId, accountName: accName,
-            errorType: errInfo.type,
-            message: errInfo.message,
-          });
-        }
-
-        const group = res?.gridInfoMap?.[groupId];
-        if (!group) {
-          return socket.emit("group-members:error", {
-            accountId, accountName: accName,
-            errorType: "notfound",
-            message: "Không tìm thấy nhóm. Tài khoản có thể không trong nhóm này.",
-          });
-        }
-
-        const creatorId = String(group.creatorId || "");
-        const adminIds  = new Set((group.adminIds || []).map(String));
-
-        members = (group.memVerList || []).map((item, idx) => {
-          const userId = item.split("_")[0];
-          let role = "Thành viên";
-          if (userId === creatorId)      role = "Trưởng nhóm";
-          else if (adminIds.has(userId)) role = "Phó nhóm";
-          return {
-            stt: idx + 1, userId,
-            globalId: userId,
-            name: userId, avatar: "",
-            gender: "", dob: "", phone: "", role,
-          };
-        });
-
-        for (let i = 0; i < members.length; i += 50) {
-          const chunk = members.slice(i, i + 50);
-          try {
-            const resInfo  = await api.getUserInfo(chunk.map(m => m.userId));
-            const profiles = resInfo?.changed_profiles || {};
-
-            if (i === 0) {
-              console.log("[get:group-members] getUserInfo keys sample:", Object.keys(profiles).slice(0, 2));
-            }
-
-            chunk.forEach(m => {
-              const info = profiles[m.userId] || profiles[String(m.userId)];
-              if (info) {
-                m.name   = info.displayName || info.zaloName || info.username || m.userId;
-                m.avatar = normalizeAvatar(info.avatar);
-                m.phone  = info.phoneNumber || "";
-                m.gender = parseGender(info.gender);
-                m.dob    = parseDob(info.sdob, info.dob);
-              }
-            });
-          } catch (err) {
-            console.warn(`[get:group-members] getUserInfo lỗi batch ${i}:`, err.message);
-            chunk.forEach(m => { if (!m.name || m.name === m.userId) m.name = m.userId; });
-          }
-        }
-
-        console.log(`[get:group-members] getGroupInfo → ${members.length} thành viên`);
-
-      } else {
+      if (!groupLink && !groupId) {
         return socket.emit("group-members:error", {
           accountId, accountName: accName,
           errorType: "validation",
@@ -1124,11 +986,29 @@ io.on("connection", (socket) => {
         });
       }
 
-      if (skipLeader) {
-        members = members.filter(m => m.role === "Thành viên");
+      const result = await zaloManager.getGroupMembers(accountId, { groupLink, groupId });
+      if (!result.success) {
+        const errInfo = classifyError(new Error(result.error || ""), accountId, accName);
+        return socket.emit("group-members:error", {
+          accountId,
+          accountName: accName,
+          errorType: result.authError ? "auth" : errInfo.type,
+          message: result.error || "Không lấy được thành viên nhóm.",
+        });
       }
 
-      console.log(`[get:group-members] ✅ Emit ${members.length} thành viên`);
+      let members = result.members || [];
+      if (skipLeader) {
+        members = members.filter((m) => {
+          const role = String(m.role || "");
+          return role !== "Trưởng nhóm" && role !== "Phó nhóm";
+        });
+      }
+
+      console.log(
+        `[get:group-members] service ${result.source || "unknown"} -> ${members.length} thanh vien` +
+        `${result.totalMember ? `/${result.totalMember}` : ""}`
+      );
       socket.emit("group-members:list", members);
 
     } catch (err) {
