@@ -737,61 +737,91 @@ function attachFullGroupMembersApi(api) {
 
     if (typeof api.getGroupMembersByPublicLink === "function") return;
 
-  api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
-    
+api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
   const link = String(props?.link || "").trim();
   const imei = String(props?.imei || "").trim();
   if (!link) throw new Error("Missing group link");
- const ginfoEncoded = utils.encodeAES(JSON.stringify({ link, mpage: 1 }));
-  console.log("[debug-ginfo] link:", link);
-  console.log("[debug-ginfo] encoded:", ginfoEncoded);
-  console.log("[debug-ginfo] encoded type:", typeof ginfoEncoded);
+
   const commonHeaders = {
     Origin: "https://chat.zalo.me",
     Referer: "https://chat.zalo.me/",
   };
 
-  // ✅ Helper encode body cho POST
-  const encodeBody = (params) => {
+  // ✅ GET: dùng utils.makeURL — nó tự xử lý encoding đúng cách
+  const makeGetUrl = (baseUrl, params) => {
     const encoded = utils.encodeAES(JSON.stringify(params));
-    if (!encoded) throw new Error("encodeAES trả về null — session có thể hết hạn");
+    if (!encoded) throw new Error("encodeAES null");
+    // KHÔNG encodeURIComponent — utils.makeURL sẽ tự làm
+    return utils.makeURL(baseUrl, {
+      zpw_ver: "678",
+      zpw_type: "30",
+      params: encoded,
+    });
+  };
+
+  // ✅ POST: body dạng form-urlencoded
+  const makePostBody = (params) => {
+    const encoded = utils.encodeAES(JSON.stringify(params));
+    if (!encoded) throw new Error("encodeAES null");
     return `params=${encodeURIComponent(encoded)}`;
   };
 
-  // ✅ Helper encode params cho GET (vào query string)
-  const encodeQuery = (params) => {
-    const encoded = utils.encodeAES(JSON.stringify(params));
-    if (!encoded) throw new Error("encodeAES trả về null — session có thể hết hạn");
-    return encodeURIComponent(encoded);
-  };
-
-  const resolveZalo = async (url, options = {}) => utils.resolve(await utils.request(url, options));
-
-  // ✅ FIX: link/ginfo dùng GET với params trong query string
-  const ginfoParams = encodeQuery({ link, mpage: 1 });
-  const linkInfo = await resolveZalo(
-    `https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo?zpw_ver=678&zpw_type=30&params=${ginfoParams}`,
-    {
+  const doGet = async (url) => {
+    const raw = await utils.request(url, {
       method: "GET",
       headers: commonHeaders,
-    }
-  );
+    });
+    const result = utils.resolve(raw);
+    console.log("[zca-debug] GET", url.split("?")[0], "→", JSON.stringify(result)?.slice(0, 200));
+    return result;
+  };
 
-  const linkRoot = linkInfo?.data && typeof linkInfo.data === "object" ? linkInfo.data : linkInfo;
-  const groupId = String(linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || "").trim();
-  if (!groupId) throw new Error("Không lấy được groupId từ link nhóm.");
+  const doPost = async (url, body) => {
+    const raw = await utils.request(url, {
+      method: "POST",
+      headers: {
+        ...commonHeaders,
+        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      },
+      body,
+    });
+    const result = utils.resolve(raw);
+    console.log("[zca-debug] POST", url.split("?")[0], "→", JSON.stringify(result)?.slice(0, 200));
+    return result;
+  };
+
+  // ── BƯỚC 1: Lấy groupId từ link ─────────────────────────────
+  const ginfoUrl = makeGetUrl(
+    "https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo",
+    { link, mpage: 1 }
+  );
+  const linkInfo = await doGet(ginfoUrl);
+
+  const linkRoot = linkInfo?.data && typeof linkInfo.data === "object"
+    ? linkInfo.data
+    : linkInfo;
+
+  const groupId = String(
+    linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || ""
+  ).trim();
+
+  if (!groupId) throw new Error("Không lấy được groupId từ link: " + link);
 
   let groupName = linkRoot?.name || linkRoot?.groupName || "Nhóm Zalo";
   let creatorId = "";
   let adminIds = [];
-  let totalMember = Number(linkRoot?.totalMember || linkRoot?.totalMem || linkRoot?.memberCount || 0);
+  let totalMember = Number(
+    linkRoot?.totalMember || linkRoot?.totalMem || linkRoot?.memberCount || 0
+  );
 
+  // ── BƯỚC 2: Lấy memberIds qua getmg (phân trang) ─────────────
   const memberIds = [];
-  const addMemberId = (value) => {
+  const addId = (value) => {
     const id = normalizeGroupMemberId(value);
     if (id && !memberIds.includes(id)) memberIds.push(id);
   };
 
+  // Lấy members từ ginfo trước
   [
     linkRoot?.currentMems,
     linkRoot?.members,
@@ -799,13 +829,10 @@ function attachFullGroupMembersApi(api) {
     linkRoot?.memberList,
     linkRoot?.memberIds,
     linkRoot?.memVerList,
-    linkRoot?.member_profiles,
-    linkRoot?.profiles,
-  ].forEach((source) => toList(source).forEach(addMemberId));
+  ].forEach((src) => toList(src).forEach(addId));
 
-  // ✅ getmg dùng POST với body (đã đúng từ trước, giữ nguyên)
   for (let page = 1; page <= 200; page++) {
-    const body = encodeBody({
+    const body = makePostBody({
       grids: [groupId],
       avatar_size: 160,
       member_avatar_size: 160,
@@ -814,70 +841,76 @@ function attachFullGroupMembersApi(api) {
       imei,
     });
 
-    const data = await resolveZalo(
+    const data = await doPost(
       "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
-      {
-        method: "POST",
-        headers: {
-          ...commonHeaders,
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        },
-        body,
-      }
+      body
     );
 
     const root = data?.data && typeof data.data === "object" ? data.data : data;
+
+    // C# tìm theo nhiều key
     const group =
       root?.[groupId] ||
       root?.grids?.[groupId] ||
       root?.gridInfoMap?.[groupId] ||
       root?.groups?.[groupId] ||
-      root?.groupInfoMap?.[groupId] ||
       null;
 
-    if (!group) break;
-
-    if (page === 1) {
-      groupName = group.name || groupName;
-      creatorId = String(group.creatorId || creatorId || "");
-      adminIds = Array.isArray(group.adminIds) ? group.adminIds.map(String) : adminIds;
-      totalMember = Number(group.totalMember || group.totalMem || group.memberCount || totalMember || 0);
+    if (!group) {
+      console.warn(`[getmg] page=${page} không tìm thấy groupId=${groupId} trong response`);
+      break;
     }
 
-    const pageMembers = [
+    if (page === 1) {
+      groupName   = group.name       || groupName;
+      creatorId   = String(group.creatorId || creatorId || "");
+      adminIds    = Array.isArray(group.adminIds)
+        ? group.adminIds.map(String)
+        : adminIds;
+      totalMember = Number(
+        group.totalMember || group.totalMem || group.memberCount || totalMember || 0
+      );
+    }
+
+    // C# lấy theo thứ tự ưu tiên: members → memberIds → memVerList
+    const pageSrc = [
       group.members,
-      group.currentMems,
-      group.mems,
-      group.memberList,
       group.memberIds,
       group.memVerList,
-      group.member_profiles,
-      group.profiles,
-    ].flatMap((source) => toList(source));
+      group.currentMems,
+      group.mems,
+    ];
+    let pageCount = 0;
+    pageSrc.forEach((src) =>
+      toList(src).forEach((item) => {
+        addId(item);
+        pageCount++;
+      })
+    );
 
-    pageMembers.forEach(addMemberId);
+    console.log(`[getmg] page=${page} pageCount=${pageCount} total=${memberIds.length}`);
 
-    const hasMore = group.hasMoreMember === true || pageMembers.length >= 500;
+    // C# check hasMoreMember hoặc pageCount >= 500
+    const hasMore =
+      group.hasMoreMember === true || group.hasMoreMember === 1 || pageCount >= 500;
     if (!hasMore) break;
   }
 
-  // profile theo chunk 50
+  console.log(`[getmg] Tổng memberIds=${memberIds.length}`);
+
+  // ── BƯỚC 3: Lấy profiles theo chunk 50 ──────────────────────
   const profiles = [];
+
   for (let i = 0; i < memberIds.length; i += 50) {
     const chunk = memberIds
       .slice(i, i + 50)
       .map((id) => (String(id).includes("_") ? String(id) : `${id}_0`));
 
-    const data = await resolveZalo(
+    const body = makePostBody({ friend_pversion_map: chunk });
+
+    const data = await doPost(
       "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
-      {
-        method: "POST",
-        headers: {
-          ...commonHeaders,
-          "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-        },
-        body: encodeBody({ friend_pversion_map: chunk }),
-      }
+      body
     );
 
     const profileData =
@@ -887,13 +920,26 @@ function attachFullGroupMembersApi(api) {
       data?.data?.changed_profiles ||
       {};
 
-    if (Array.isArray(profileData)) profiles.push(...profileData);
-    else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
+    if (Array.isArray(profileData)) {
+      profiles.push(...profileData);
+    } else if (profileData && typeof profileData === "object") {
+      profiles.push(...Object.values(profileData));
+    }
+
+    console.log(`[profiles] chunk ${i}~${i + 50} → +${profiles.length} profiles tổng`);
   }
 
-  return { groupId, groupLink: link, groupName, creatorId, adminIds, totalMember, memberIds, profiles };
+  return {
+    groupId,
+    groupLink: link,
+    groupName,
+    creatorId,
+    adminIds,
+    totalMember,
+    memberIds,
+    profiles,
+  };
 });
-
   } catch (err) {
 
     console.warn("[attachFullGroupMembersApi] cannot attach public link scan API:", err.message);
