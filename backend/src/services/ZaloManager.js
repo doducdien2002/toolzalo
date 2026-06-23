@@ -177,6 +177,104 @@ function toList(value) {
 
 }
 
+function unwrapZaloData(value) {
+  let current = value;
+  for (let i = 0; i < 3; i++) {
+    if (!current || typeof current !== "object" || Array.isArray(current)) break;
+    if (current.data && typeof current.data === "object" && !Array.isArray(current.data)) {
+      current = current.data;
+      continue;
+    }
+    break;
+  }
+  return current;
+}
+
+function findGroupIdFromLinkInfo(info = {}) {
+  const seen = new Set();
+  const queue = [
+    info,
+    info?.data,
+    info?.groupInfo,
+    info?.group,
+    info?.info,
+    info?.linkInfo,
+    info?.data?.groupInfo,
+    info?.data?.group,
+    info?.data?.info,
+    info?.data?.linkInfo,
+  ].filter(Boolean);
+
+  while (queue.length) {
+    const item = queue.shift();
+    if (!item || typeof item !== "object" || seen.has(item)) continue;
+    seen.add(item);
+
+    const id = String(item.groupId || item.grid || item.gridId || item.id || "").trim();
+    if (id) return id;
+
+    for (const key of ["data", "groupInfo", "group", "info", "linkInfo", "groupLinkInfo"]) {
+      if (item[key] && typeof item[key] === "object") queue.push(item[key]);
+    }
+  }
+
+  return "";
+}
+
+function findGroupInfoFromGetMg(root = {}, groupId = "") {
+  const dataRoot = unwrapZaloData(root) || root;
+  const id = String(groupId || "").trim();
+  if (!dataRoot || typeof dataRoot !== "object") return null;
+
+  const direct =
+    dataRoot?.[id] ||
+    dataRoot?.grids?.[id] ||
+    dataRoot?.gridInfoMap?.[id] ||
+    dataRoot?.groups?.[id] ||
+    dataRoot?.data?.[id] ||
+    dataRoot?.data?.grids?.[id] ||
+    dataRoot?.data?.gridInfoMap?.[id] ||
+    dataRoot?.data?.groups?.[id] ||
+    null;
+
+  if (direct) return direct;
+
+  const containers = [dataRoot, dataRoot.grids, dataRoot.gridInfoMap, dataRoot.groups, dataRoot.data].filter(
+    (item) => item && typeof item === "object"
+  );
+
+  for (const container of containers) {
+    for (const [key, value] of Object.entries(container)) {
+      if (String(key) === id && value && typeof value === "object") return value;
+      if (
+        value &&
+        typeof value === "object" &&
+        String(value.groupId || value.grid || value.id || "") === id
+      ) {
+        return value;
+      }
+    }
+  }
+
+  return null;
+}
+
+function getProfileContainer(data = {}) {
+  const root = unwrapZaloData(data) || data;
+  return (
+    root?.profiles ||
+    root?.profile ||
+    root?.changed_profiles ||
+    data?.profiles ||
+    data?.data?.profiles ||
+    data?.profile ||
+    data?.data?.profile ||
+    data?.changed_profiles ||
+    data?.data?.changed_profiles ||
+    {}
+  );
+}
+
 
 
 function collectGroupMemberIds(group = {}, { includePreview = false } = {}) {
@@ -683,27 +781,85 @@ function buildCookieHeader(cookie) {
   return "";
 }
 
-function encodeZaloAES(data, secretKey) {
-  const key = Buffer.from(secretKey || "", "base64");
-  if (!key.length) throw new Error("Thiếu zpw_enk để mã hóa request Zalo.");
-  const cipher = crypto.createCipheriv("aes-256-cbc", key, Buffer.alloc(16));
-  return Buffer.concat([cipher.update(String(data || ""), "utf8"), cipher.final()]).toString("base64");
+function md5Hex(input) {
+  return crypto.createHash("md5").update(input).digest("hex");
 }
 
-function decodeZaloAES(data, secretKey) {
-  const key = Buffer.from(secretKey || "", "base64");
-  if (!key.length) throw new Error("Thiếu zpw_enk để giải mã response Zalo.");
-  const decipher = crypto.createDecipheriv("aes-256-cbc", key, Buffer.alloc(16));
+function splitEvenOdd(value = "") {
+  const even = [];
+  const odd = [];
+  [...String(value || "")].forEach((char, index) => {
+    (index % 2 === 0 ? even : odd).push(char);
+  });
+  return { even, odd };
+}
+
+function createZaloLoginEncKey(zcid, zcidExt) {
+  const md5Parts = splitEvenOdd(md5Hex(Buffer.from(String(zcidExt || ""), "utf8")).toUpperCase());
+  const zcidParts = splitEvenOdd(zcid || "");
+  const key = [
+    ...md5Parts.even.slice(0, 8),
+    ...zcidParts.even.slice(0, 12),
+    ...zcidParts.odd.reverse().slice(0, 12),
+  ].join("");
+  return Buffer.from(key.padEnd(32).slice(0, 32), "utf8");
+}
+
+function encodeZaloAesWithKey(data, key, { output = "base64" } = {}) {
+  const cipher = crypto.createCipheriv(getAesCbcAlgorithm(key), key, Buffer.alloc(16));
+  const encrypted = Buffer.concat([cipher.update(String(data || ""), "utf8"), cipher.final()]);
+  return output === "hex" ? encrypted.toString("hex").toUpperCase() : encrypted.toString("base64");
+}
+
+function decodeZaloAesWithKey(data, key) {
+  const decipher = crypto.createDecipheriv(getAesCbcAlgorithm(key), key, Buffer.alloc(16));
   return Buffer.concat([
     decipher.update(Buffer.from(decodeURIComponent(String(data || "")), "base64")),
     decipher.final(),
   ]).toString("utf8");
 }
 
+function encodeZaloAES(data, secretKey) {
+  const key = Buffer.from(secretKey || "", "base64");
+  if (!key.length) throw new Error("Thiếu zpw_enk để mã hóa request Zalo.");
+  return encodeZaloAesWithKey(data, key);
+}
+
+function decodeZaloAES(data, secretKey) {
+  const key = Buffer.from(secretKey || "", "base64");
+  if (!key.length) throw new Error("Thiếu zpw_enk để giải mã response Zalo.");
+  return decodeZaloAesWithKey(data, key);
+}
+
+function getAesCbcAlgorithm(key) {
+  if (key.length === 16) return "aes-128-cbc";
+  if (key.length === 24) return "aes-192-cbc";
+  if (key.length === 32) return "aes-256-cbc";
+  throw new Error(`zpw_enk không đúng độ dài AES (${key.length} bytes).`);
+}
+
+function hasUsableAesSessionKey(secretKey = "") {
+  try {
+    const key = Buffer.from(String(secretKey || ""), "base64");
+    return key.length === 16 || key.length === 24 || key.length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function throwZaloError(payload = {}) {
+  const code = payload.error_code ?? payload.errorCode ?? payload.code;
+  const message = payload.error_message || payload.errorMessage || payload.message || `Zalo error ${code}`;
+  const err = new Error(message);
+  err.error_code = code;
+  err.code = code;
+  throw err;
+}
+
 function normalizeZaloDecodedPayload(payload) {
   if (!payload || typeof payload !== "object") return payload;
   if (payload.error_code && Number(payload.error_code) !== 0) {
-    throw new Error(payload.error_message || `Zalo error ${payload.error_code}`);
+    throwZaloError(payload);
   }
   return payload.data && typeof payload.data === "object" ? payload.data : payload;
 }
@@ -720,7 +876,7 @@ async function resolveZaloResponse(response, secretKey) {
   }
 
   if (json.error_code && Number(json.error_code) !== 0) {
-    throw new Error(json.error_message || `Zalo error ${json.error_code}`);
+    throwZaloError(json);
   }
 
   if (typeof json.data !== "string") return normalizeZaloDecodedPayload(json.data || json);
@@ -775,6 +931,84 @@ function makeDirectZaloClient(session = {}) {
   };
 }
 
+async function refreshZaloDirectSessionKey(session = {}) {
+  const cookieHeader = session.cookieHeader || "";
+  const imei = session.imei || uuidv4();
+  if (!cookieHeader) throw new Error("Thiếu cookie để lấy zpw_enk.");
+
+  const ts = Date.now();
+  const zcid = encodeZaloAesWithKey(
+    `30,${imei},${ts}`,
+    Buffer.from("3FC4F0D2AB50057BCE0D90D9187A22B1", "utf8"),
+    { output: "hex" }
+  );
+  const zcidExt = crypto.randomBytes(5).toString("hex");
+  const encKey = createZaloLoginEncKey(zcid, zcidExt);
+  const paramsPayload = JSON.stringify({
+    computer_name: "Web",
+    imei,
+    language: "vi",
+    ts,
+  });
+  const encP = encodeZaloAesWithKey(paramsPayload, encKey);
+  const apiParams = {
+    zcid,
+    zcid_ext: zcidExt,
+    enc_ver: "v2",
+    params: encP,
+    type: "30",
+    client_version: "678",
+    nretry: "0",
+  };
+  const signBase = Object.keys(apiParams)
+    .sort()
+    .reduce((text, key) => text + apiParams[key], "zsecuregetlogininfo");
+  const signkey = md5Hex(Buffer.from(signBase, "utf8"));
+
+  const url = new URL("https://wpa.chat.zalo.me/api/login/getLoginInfo");
+  Object.entries({ ...apiParams, signkey }).forEach(([key, value]) => url.searchParams.set(key, value));
+
+  const response = await fetch(url, {
+    method: "GET",
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      Origin: "https://chat.zalo.me",
+      Referer: "https://chat.zalo.me/",
+      Cookie: cookieHeader,
+      "User-Agent": session.userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    },
+  });
+
+  const text = await response.text();
+  if (!response.ok) throw new Error(`getLoginInfo HTTP ${response.status}: ${text.slice(0, 200)}`);
+
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`getLoginInfo không trả JSON: ${text.slice(0, 200)}`);
+  }
+
+  if (String(json.error_code) !== "0") {
+    throwZaloError(json);
+  }
+
+  const decodedText = decodeZaloAesWithKey(json.data || "", encKey);
+  const decoded = JSON.parse(decodedText);
+  const root = unwrapZaloData(decoded) || decoded;
+  const secretKey = String(root?.zpw_enk || "").trim();
+  if (!secretKey || !hasUsableAesSessionKey(secretKey)) {
+    throw new Error("getLoginInfo không trả zpw_enk hợp lệ.");
+  }
+
+  return {
+    ...session,
+    secretKey,
+    imei,
+    uid: root?.uid || session.uid || "",
+  };
+}
+
 function attachZaloSessionCapture(api) {
   if (!api?.custom) return null;
 
@@ -805,11 +1039,11 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
 
   const linkInfo = await client.get(
     "https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo",
-    { link: normalizedLink, mpage: 1 }
+    { link: normalizedLink, avatar_size: 160, member_avatar_size: 160, mpage: 1 }
   );
 
-  const linkRoot = linkInfo?.data && typeof linkInfo.data === "object" ? linkInfo.data : linkInfo;
-  const groupId = String(linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || "").trim();
+  const linkRoot = unwrapZaloData(linkInfo) || linkInfo;
+  const groupId = findGroupIdFromLinkInfo(linkInfo);
   if (!groupId) throw new Error("Không lấy được groupId từ link: " + normalizedLink);
 
   let groupName = linkRoot?.name || linkRoot?.groupName || "Nhóm Zalo";
@@ -851,18 +1085,13 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
         "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
         params
       );
-      root = data?.data && typeof data.data === "object" ? data.data : data;
+      root = data;
     } catch (err) {
       lastErr = err;
     }
     if (!root && lastErr) throw lastErr;
 
-    const group =
-      root?.[groupId] ||
-      root?.grids?.[groupId] ||
-      root?.gridInfoMap?.[groupId] ||
-      root?.groups?.[groupId] ||
-      null;
+    const group = findGroupInfoFromGetMg(root, groupId);
 
     if (!group) break;
 
@@ -919,14 +1148,7 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
         { friend_pversion_map: current }
       );
 
-      const profileData =
-        data?.profiles ||
-        data?.data?.profiles ||
-        data?.profile ||
-        data?.data?.profile ||
-        data?.changed_profiles ||
-        data?.data?.changed_profiles ||
-        {};
+      const profileData = getProfileContainer(data);
 
       if (Array.isArray(profileData)) profiles.push(...profileData);
       else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
@@ -1075,17 +1297,13 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
   // ── BƯỚC 1: Lấy groupId từ link ─────────────────────────────
   const ginfoUrl = makeGetUrl(
     `${groupService}/api/group/link/ginfo`,
-    { link, mpage: 1 }
+    { link, avatar_size: 160, member_avatar_size: 160, mpage: 1 }
   );
   const linkInfo = await doGet(ginfoUrl);
 
-  const linkRoot = linkInfo?.data && typeof linkInfo.data === "object"
-    ? linkInfo.data
-    : linkInfo;
+  const linkRoot = unwrapZaloData(linkInfo) || linkInfo;
 
-  const groupId = String(
-    linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || ""
-  ).trim();
+  const groupId = findGroupIdFromLinkInfo(linkInfo);
 
   if (!groupId) throw new Error("Không lấy được groupId từ link: " + link);
 
@@ -1130,15 +1348,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
       body
     );
 
-    const root = data?.data && typeof data.data === "object" ? data.data : data;
-
-    // C# tìm theo nhiều key
-    const group =
-      root?.[groupId] ||
-      root?.grids?.[groupId] ||
-      root?.gridInfoMap?.[groupId] ||
-      root?.groups?.[groupId] ||
-      null;
+    const group = findGroupInfoFromGetMg(data, groupId);
 
     if (!group) {
       console.warn(`[getmg] page=${page} không tìm thấy groupId=${groupId} trong response`);
@@ -1146,7 +1356,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     }
 
     if (page === 1) {
-      groupName   = group.name       || groupName;
+      groupName   = group.name || group.groupName || groupName;
       creatorId   = String(group.creatorId || creatorId || "");
       adminIds    = Array.isArray(group.adminIds)
         ? group.adminIds.map(String)
@@ -1209,14 +1419,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
         body
       );
 
-      const profileData =
-        data?.profiles ||
-        data?.data?.profiles ||
-        data?.profile ||
-        data?.data?.profile ||
-        data?.changed_profiles ||
-        data?.data?.changed_profiles ||
-        {};
+      const profileData = getProfileContainer(data);
 
       if (Array.isArray(profileData)) {
         profiles.push(...profileData);
@@ -2039,6 +2242,7 @@ async removeAccount(accountId, ownerUid = "") {
     };
 
     const scanDirectOrCustom = async () => {
+      let customErr = null;
       if (typeof api.getGroupMembersByPublicLink === "function") {
         try {
           return await api.getGroupMembersByPublicLink({
@@ -2046,8 +2250,13 @@ async removeAccount(accountId, ownerUid = "") {
             imei: directSession.imei || "",
           });
         } catch (err) {
-          console.warn("[getGroupMembers] custom zca-js public-link scan loi, thu fallback direct C#:", err.message);
+          customErr = err;
+          console.warn("[getGroupMembers] custom zca-js public-link scan loi:", err.message);
         }
+      }
+
+      if (!hasUsableAesSessionKey(directSession.secretKey)) {
+        throw customErr || new Error("Không có zpw_enk hợp lệ để quét direct.");
       }
 
       try {
