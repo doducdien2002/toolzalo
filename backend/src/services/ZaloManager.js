@@ -1024,6 +1024,8 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
   const link = String(props?.link || "").trim();
   const imei = String(props?.imei || "").trim();
   if (!link) throw new Error("Missing group link");
+  const groupService = api?.zpwServiceMap?.group?.[0] || "https://tt-group-wpa.chat.zalo.me";
+  const profileService = api?.zpwServiceMap?.profile?.[0] || "https://tt-profile-wpa.chat.zalo.me";
 
   const commonHeaders = {
     Accept: "application/json, text/plain, */*",
@@ -1035,7 +1037,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
   const makeGetUrl = (baseUrl, params) => {
     const encoded = utils.encodeAES(JSON.stringify(params));
     if (!encoded) throw new Error("encodeAES null");
-    return `${baseUrl}?zpw_ver=678&zpw_type=30&params=${encodeURIComponent(encoded)}`;
+    return utils.makeURL(baseUrl, { params: encoded });
   };
 
   // Match the C# flow: body = "params=" + EscapeDataString(enc)
@@ -1044,6 +1046,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     if (!encoded) throw new Error("encodeAES null");
     return `params=${encodeURIComponent(encoded)}`;
   };
+  const makePostUrl = (baseUrl) => utils.makeURL(baseUrl, { nretry: 0 });
 
   const doGet = async (url) => {
     const raw = await utils.request(url, {
@@ -1071,7 +1074,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
 
   // ── BƯỚC 1: Lấy groupId từ link ─────────────────────────────
   const ginfoUrl = makeGetUrl(
-    "https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo",
+    `${groupService}/api/group/link/ginfo`,
     { link, mpage: 1 }
   );
   const linkInfo = await doGet(ginfoUrl);
@@ -1108,6 +1111,8 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     linkRoot?.memberList,
     linkRoot?.memberIds,
     linkRoot?.memVerList,
+    linkRoot?.membersId,
+    linkRoot?.membersIds,
   ].forEach((src) => toList(src).forEach(addId));
 
   for (let page = 1; page <= 200; page++) {
@@ -1121,7 +1126,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     });
 
     const data = await doPost(
-      "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
+      makePostUrl(`${groupService}/api/group/getmg`),
       body
     );
 
@@ -1158,6 +1163,9 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
       group.memVerList,
       group.currentMems,
       group.mems,
+      group.memberList,
+      group.membersId,
+      group.membersIds,
     ];
     let pageCount = 0;
     pageSrc.forEach((src) =>
@@ -1170,8 +1178,9 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     console.log(`[getmg] page=${page} pageCount=${pageCount} total=${memberIds.length}`);
 
     // C# check hasMoreMember hoặc pageCount >= 500
+    const sourceCount = pageSrc.reduce((count, src) => count + toList(src).length, 0);
     const hasMore =
-      group.hasMoreMember === true || group.hasMoreMember === 1 || pageCount >= 500;
+      group.hasMoreMember === true || group.hasMoreMember === 1 || sourceCount >= 500 || pageCount >= 500;
     if (!hasMore) break;
   }
 
@@ -1179,34 +1188,47 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
 
   // ── BƯỚC 3: Lấy profiles theo chunk 50 ──────────────────────
   const profiles = [];
+  const chunks = [];
 
   for (let i = 0; i < memberIds.length; i += 50) {
     const chunk = memberIds
       .slice(i, i + 50)
       .map((id) => (String(id).includes("_") ? String(id) : `${id}_0`));
 
-    const body = makePostBody({ friend_pversion_map: chunk });
-
-    const data = await doPost(
-      "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
-      body
-    );
-
-    const profileData =
-      data?.profiles ||
-      data?.data?.profiles ||
-      data?.changed_profiles ||
-      data?.data?.changed_profiles ||
-      {};
-
-    if (Array.isArray(profileData)) {
-      profiles.push(...profileData);
-    } else if (profileData && typeof profileData === "object") {
-      profiles.push(...Object.values(profileData));
-    }
-
-    console.log(`[profiles] chunk ${i}~${i + 50} → +${profiles.length} profiles tổng`);
+    chunks.push({ start: i, ids: chunk });
   }
+
+  let chunkIndex = 0;
+  const workers = Array.from({ length: Math.min(4, chunks.length) }, async () => {
+    while (chunkIndex < chunks.length) {
+      const { start, ids } = chunks[chunkIndex++];
+      const body = makePostBody({ friend_pversion_map: ids });
+
+      const data = await doPost(
+        makePostUrl(`${profileService}/api/social/group/members`),
+        body
+      );
+
+      const profileData =
+        data?.profiles ||
+        data?.data?.profiles ||
+        data?.profile ||
+        data?.data?.profile ||
+        data?.changed_profiles ||
+        data?.data?.changed_profiles ||
+        {};
+
+      if (Array.isArray(profileData)) {
+        profiles.push(...profileData);
+      } else if (profileData && typeof profileData === "object") {
+        profiles.push(...Object.values(profileData));
+      }
+
+      console.log(`[profiles] chunk ${start}~${start + 50} → +${profiles.length} profiles tổng`);
+    }
+  });
+
+  await Promise.all(workers);
 
   return {
     groupId,
@@ -2017,21 +2039,24 @@ async removeAccount(accountId, ownerUid = "") {
     };
 
     const scanDirectOrCustom = async () => {
+      if (typeof api.getGroupMembersByPublicLink === "function") {
+        try {
+          return await api.getGroupMembersByPublicLink({
+            link: groupLink,
+            imei: directSession.imei || "",
+          });
+        } catch (err) {
+          console.warn("[getGroupMembers] custom zca-js public-link scan loi, thu fallback direct C#:", err.message);
+        }
+      }
+
       try {
         return await scanGroupMembersByPublicLinkDirect({
           session: directSession,
           link: groupLink,
         });
       } catch (err) {
-        if (typeof api.getGroupMembersByPublicLink !== "function") {
-          throw err;
-        }
-
-        console.warn("[getGroupMembers] direct public-link scan loi, thu fallback custom API:", err.message);
-        return api.getGroupMembersByPublicLink({
-          link: groupLink,
-          imei: directSession.imei || "",
-        });
+        throw err;
       }
     };
 
