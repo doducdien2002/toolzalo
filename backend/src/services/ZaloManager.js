@@ -755,7 +755,7 @@ api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
     return utils.makeURL(baseUrl, {
       zpw_ver: "678",
       zpw_type: "30",
-      params: encoded,
+      params: encodeURIComponent(encoded),
     });
   };
 
