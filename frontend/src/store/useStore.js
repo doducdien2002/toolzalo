@@ -41,6 +41,23 @@ function isZaloGroupLink(value = "") {
   return /^(https?:\/\/)?zalo\.me\/g\//i.test(String(value).trim());
 }
 
+function isLikelyZaloGroupInviteCode(value = "") {
+  const s = String(value || "").trim();
+  if (!s || s.includes("/") || s.includes(".")) return false;
+  if (/^g\d+$/i.test(s)) return false;
+  return /^[A-Za-z0-9_-]{6,32}$/.test(s) && /[A-Za-z]/.test(s);
+}
+
+function normalizeZaloGroupLink(value = "") {
+  const s = String(value || "").trim();
+  if (!s) return "";
+  if (s.startsWith("https://zalo.me/g/")) return s;
+  if (s.startsWith("http://zalo.me/g/")) return s.replace("http://", "https://");
+  if (/^zalo\.me\/g\//i.test(s)) return `https://${s}`;
+  if (isLikelyZaloGroupInviteCode(s)) return `https://zalo.me/g/${s}`;
+  return "";
+}
+
 function toUserKey(userId) {
   return `u_${String(userId)}`;
 }
@@ -1021,15 +1038,16 @@ set({ accounts, selectedAccountIds: nextSelected });
 
         for (const link of allLinks) {
           try {
-            const useLink = isZaloGroupLink(link);
+            const normalizedGroupLink = normalizeZaloGroupLink(link);
+            const useLink = Boolean(normalizedGroupLink || isZaloGroupLink(link));
             const { data } = await axios.post(`${API}/groups/members`, {
               accountId: selectedAccountIds[0],
-              ...(useLink ? { groupLink: link } : { groupId: link }),
+              ...(useLink ? { groupLink: normalizedGroupLink || link } : { groupId: link }),
             });
             if (data.success) {
               const membersWithSource = data.members.map(m => ({
                 ...m,
-                _groupLink: data.groupLink || (useLink ? link : ""),
+                _groupLink: data.groupLink || (useLink ? (normalizedGroupLink || link) : ""),
                 _groupId: data.groupId || (!useLink ? link : ""),
               }));
               allMembers = [...allMembers, ...membersWithSource];

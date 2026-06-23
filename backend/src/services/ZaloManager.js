@@ -328,6 +328,18 @@ function isZaloGroupLink(value = "") {
 
 }
 
+function isLikelyZaloGroupInviteCode(value = "") {
+
+  const s = String(value || "").trim();
+
+  if (!s || s.includes("/") || s.includes(".")) return false;
+
+  if (/^g\d+$/i.test(s)) return false;
+
+  return /^[A-Za-z0-9_-]{6,32}$/.test(s) && /[A-Za-z]/.test(s);
+
+}
+
 
 
 function normalizeGroupLinkInput(value = "") {
@@ -1819,9 +1831,13 @@ async removeAccount(accountId, ownerUid = "") {
 
       const rawGroupId = target.groupId || target.id || "";
 
-      const groupLink = isZaloGroupLink(rawGroupLink) ? normalizeGroupLinkInput(rawGroupLink) : "";
+      const rawTarget = String(rawGroupLink || rawGroupId || "").trim();
 
-      const groupId = String(rawGroupId || (!groupLink ? rawGroupLink : "")).trim();
+      const groupLink =
+        (isZaloGroupLink(rawGroupLink) ? normalizeGroupLinkInput(rawGroupLink) : "") ||
+        (isLikelyZaloGroupInviteCode(rawTarget) ? normalizeGroupLinkCandidate(rawTarget) : "");
+
+      const groupId = String(groupLink ? "" : (rawGroupId || rawGroupLink)).trim();
 
       if (groupLink) {
 
