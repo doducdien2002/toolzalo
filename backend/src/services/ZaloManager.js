@@ -738,10 +738,14 @@ function attachFullGroupMembersApi(api) {
     if (typeof api.getGroupMembersByPublicLink === "function") return;
 
   api.custom("getGroupMembersByPublicLink", async ({ utils, props }) => {
+    
   const link = String(props?.link || "").trim();
   const imei = String(props?.imei || "").trim();
   if (!link) throw new Error("Missing group link");
-
+ const ginfoEncoded = utils.encodeAES(JSON.stringify({ link, mpage: 1 }));
+  console.log("[debug-ginfo] link:", link);
+  console.log("[debug-ginfo] encoded:", ginfoEncoded);
+  console.log("[debug-ginfo] encoded type:", typeof ginfoEncoded);
   const commonHeaders = {
     Origin: "https://chat.zalo.me",
     Referer: "https://chat.zalo.me/",
