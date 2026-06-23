@@ -7,6 +7,7 @@ import sharp from "sharp";
 import fs from "fs";
 
 import path from "path";
+import crypto from "node:crypto";
 
 import { fileURLToPath } from "url";
 
@@ -664,6 +665,265 @@ async function deleteAccountFromFirebase(accountId, ownerUid) {
   }
 }
 
+function buildCookieHeader(cookie) {
+  if (!cookie) return "";
+  if (typeof cookie === "string") return cookie;
+  if (Array.isArray(cookie)) {
+    return cookie
+      .map((c) => {
+        if (!c?.name) return "";
+        return `${c.name}=${c.value ?? ""}`;
+      })
+      .filter(Boolean)
+      .join("; ");
+  }
+  if (typeof cookie === "object") {
+    return Object.entries(cookie).map(([name, value]) => `${name}=${value}`).join("; ");
+  }
+  return "";
+}
+
+function encodeZaloAES(data, secretKey) {
+  const key = Buffer.from(secretKey || "", "base64");
+  if (!key.length) throw new Error("Thiếu zpw_enk để mã hóa request Zalo.");
+  const cipher = crypto.createCipheriv("aes-256-cbc", key, Buffer.alloc(16));
+  return Buffer.concat([cipher.update(String(data || ""), "utf8"), cipher.final()]).toString("base64");
+}
+
+function decodeZaloAES(data, secretKey) {
+  const key = Buffer.from(secretKey || "", "base64");
+  if (!key.length) throw new Error("Thiếu zpw_enk để giải mã response Zalo.");
+  const decipher = crypto.createDecipheriv("aes-256-cbc", key, Buffer.alloc(16));
+  return Buffer.concat([
+    decipher.update(Buffer.from(decodeURIComponent(String(data || "")), "base64")),
+    decipher.final(),
+  ]).toString("utf8");
+}
+
+function normalizeZaloDecodedPayload(payload) {
+  if (!payload || typeof payload !== "object") return payload;
+  if (payload.error_code && Number(payload.error_code) !== 0) {
+    throw new Error(payload.error_message || `Zalo error ${payload.error_code}`);
+  }
+  return payload.data && typeof payload.data === "object" ? payload.data : payload;
+}
+
+async function resolveZaloResponse(response, secretKey) {
+  const text = await response.text();
+  if (!response.ok) throw new Error(`Zalo HTTP ${response.status}: ${text.slice(0, 200)}`);
+
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`Zalo trả response không phải JSON: ${text.slice(0, 200)}`);
+  }
+
+  if (json.error_code && Number(json.error_code) !== 0) {
+    throw new Error(json.error_message || `Zalo error ${json.error_code}`);
+  }
+
+  if (typeof json.data !== "string") return normalizeZaloDecodedPayload(json.data || json);
+
+  const decodedText = decodeZaloAES(json.data, secretKey);
+  if (!decodedText) return {};
+
+  try {
+    return normalizeZaloDecodedPayload(JSON.parse(decodedText));
+  } catch {
+    return decodedText;
+  }
+}
+
+function makeDirectZaloClient(session = {}) {
+  const { secretKey, cookieHeader, userAgent } = session;
+  if (!secretKey) throw new Error("Thiếu zpw_enk. Vui lòng đăng nhập lại tài khoản Zalo.");
+  if (!cookieHeader) throw new Error("Thiếu cookie phiên đăng nhập Zalo.");
+
+  const headers = {
+    Accept: "application/json, text/plain, */*",
+    Origin: "https://chat.zalo.me",
+    Referer: "https://chat.zalo.me/",
+    Cookie: cookieHeader,
+    "User-Agent": userAgent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+  };
+
+  const encryptParams = (params) => encodeZaloAES(JSON.stringify(params), secretKey);
+
+  return {
+    async get(baseUrl, params) {
+      const url = new URL(baseUrl);
+      url.searchParams.set("zpw_ver", "678");
+      url.searchParams.set("zpw_type", "30");
+      url.searchParams.set("params", encryptParams(params));
+      const response = await fetch(url, { method: "GET", headers });
+      return resolveZaloResponse(response, secretKey);
+    },
+
+    async post(baseUrl, params) {
+      const body = new URLSearchParams({ params: encryptParams(params) }).toString();
+      const response = await fetch(baseUrl, {
+        method: "POST",
+        headers: {
+          ...headers,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body,
+      });
+      return resolveZaloResponse(response, secretKey);
+    },
+  };
+}
+
+function attachZaloSessionCapture(api) {
+  if (!api?.custom) return null;
+
+  const method = "__getDirectZaloSession";
+  try {
+    if (typeof api[method] !== "function") {
+      api.custom(method, ({ ctx }) => ({
+        secretKey: ctx?.secretKey || "",
+        imei: ctx?.imei || "",
+        userAgent: ctx?.userAgent || "",
+        uid: ctx?.uid || "",
+        cookieHeader: buildCookieHeader(ctx?.cookie),
+      }));
+    }
+    return api[method]();
+  } catch (err) {
+    console.warn("[direct-zalo] Không capture được session:", err.message);
+    return null;
+  }
+}
+
+async function scanGroupMembersByPublicLinkDirect({ session, link }) {
+  const normalizedLink = normalizeGroupLinkCandidate(link);
+  if (!normalizedLink) throw new Error("Link nhóm không hợp lệ.");
+
+  const client = makeDirectZaloClient(session);
+  const imei = session.imei || "";
+
+  const linkInfo = await client.get(
+    "https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo",
+    { link: normalizedLink, mpage: 1 }
+  );
+
+  const linkRoot = linkInfo?.data && typeof linkInfo.data === "object" ? linkInfo.data : linkInfo;
+  const groupId = String(linkRoot?.groupId || linkRoot?.grid || linkRoot?.id || "").trim();
+  if (!groupId) throw new Error("Không lấy được groupId từ link: " + normalizedLink);
+
+  let groupName = linkRoot?.name || linkRoot?.groupName || "Nhóm Zalo";
+  let creatorId = "";
+  let adminIds = [];
+  let totalMember = Number(linkRoot?.totalMember || linkRoot?.totalMem || linkRoot?.memberCount || 0);
+
+  const memberIds = [];
+  const addId = (value) => {
+    const id = normalizeGroupMemberId(value);
+    if (id && !memberIds.includes(id)) memberIds.push(id);
+  };
+
+  [
+    linkRoot?.currentMems,
+    linkRoot?.members,
+    linkRoot?.mems,
+    linkRoot?.memberList,
+    linkRoot?.memberIds,
+    linkRoot?.memVerList,
+  ].forEach((src) => toList(src).forEach(addId));
+
+  const getmgUrls = [
+    "https://tt-group-wpa.chat.zalo.me/api/group/getmg-v2?zpw_ver=678&zpw_type=30&nretry=0",
+    "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
+  ];
+
+  for (let page = 1; page <= 200; page++) {
+    const params = {
+      grids: [groupId],
+      avatar_size: 160,
+      member_avatar_size: 160,
+      mpage: page,
+      mcount: 500,
+      imei,
+    };
+
+    let root = null;
+    let lastErr = null;
+    for (const url of getmgUrls) {
+      try {
+        const data = await client.post(url, params);
+        root = data?.data && typeof data.data === "object" ? data.data : data;
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!root && lastErr) throw lastErr;
+
+    const group =
+      root?.[groupId] ||
+      root?.grids?.[groupId] ||
+      root?.gridInfoMap?.[groupId] ||
+      root?.groups?.[groupId] ||
+      null;
+
+    if (!group) break;
+
+    if (page === 1) {
+      groupName = group.name || group.groupName || groupName;
+      creatorId = String(group.creatorId || creatorId || "");
+      adminIds = Array.isArray(group.adminIds) ? group.adminIds.map(String) : adminIds;
+      totalMember = Number(group.totalMember || group.totalMem || group.memberCount || totalMember || 0);
+    }
+
+    const before = memberIds.length;
+    [
+      group.members,
+      group.memberIds,
+      group.memVerList,
+      group.currentMems,
+      group.mems,
+    ].forEach((src) => toList(src).forEach(addId));
+
+    const pageCount = memberIds.length - before;
+    const hasMore = group.hasMoreMember === true || group.hasMoreMember === 1 || pageCount >= 500;
+    if (!hasMore) break;
+  }
+
+  const profiles = [];
+  for (let i = 0; i < memberIds.length; i += 50) {
+    const chunk = memberIds
+      .slice(i, i + 50)
+      .map((id) => (String(id).includes("_") ? String(id) : `${id}_0`));
+
+    const data = await client.post(
+      "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
+      { friend_pversion_map: chunk }
+    );
+
+    const profileData =
+      data?.profiles ||
+      data?.data?.profiles ||
+      data?.changed_profiles ||
+      data?.data?.changed_profiles ||
+      {};
+
+    if (Array.isArray(profileData)) profiles.push(...profileData);
+    else if (profileData && typeof profileData === "object") profiles.push(...Object.values(profileData));
+  }
+
+  return {
+    groupId,
+    groupLink: normalizedLink,
+    groupName,
+    creatorId,
+    adminIds,
+    totalMember,
+    memberIds,
+    profiles,
+  };
+}
+
 function attachFullGroupMembersApi(api) {
   if (!api?.custom) return;
 
@@ -1099,7 +1359,22 @@ stopBatch(batchId) {
   async addLiveAccount({ api, info, cookie = "", imei = "", userAgent = "", ownerUid = "", _forceId } = {}) {
     const accountId = _forceId || uuidv4();
     attachFullGroupMembersApi(api);
-    const account = { api, info, status: "Live", cookie, imei, userAgent, ownerUid: ownerUid || "" };
+    const capturedSession = attachZaloSessionCapture(api) || {};
+    const account = {
+      api,
+      info,
+      status: "Live",
+      cookie,
+      imei: imei || capturedSession.imei || "",
+      userAgent: userAgent || capturedSession.userAgent || "",
+      ownerUid: ownerUid || "",
+      directSession: {
+        ...capturedSession,
+        cookieHeader: capturedSession.cookieHeader || buildCookieHeader(cookie),
+        imei: imei || capturedSession.imei || "",
+        userAgent: userAgent || capturedSession.userAgent || "",
+      },
+    };
     this.accounts.set(accountId, account);
     this._attachChatListener(accountId, api);
     persistAccounts(this.accounts);
@@ -1192,6 +1467,7 @@ stopBatch(batchId) {
       const api = await zalo.login({ cookie: parsedCookie, imei: imei || uuidv4(), userAgent: ua });
 
       attachFullGroupMembersApi(api);
+      const capturedSession = attachZaloSessionCapture(api) || {};
 
 
 
@@ -1213,7 +1489,21 @@ stopBatch(batchId) {
 
 
 
-      this.accounts.set(accountId, { api, info, status: "Live", cookie, imei, userAgent, ownerUid: ownerUid || "" });
+      this.accounts.set(accountId, {
+        api,
+        info,
+        status: "Live",
+        cookie,
+        imei: imei || capturedSession.imei || "",
+        userAgent: userAgent || ua || capturedSession.userAgent || "",
+        ownerUid: ownerUid || "",
+        directSession: {
+          ...capturedSession,
+          cookieHeader: capturedSession.cookieHeader || buildCookieHeader(cookie || parsedCookie),
+          imei: imei || capturedSession.imei || "",
+          userAgent: userAgent || ua || capturedSession.userAgent || "",
+        },
+      });
       this._attachChatListener(accountId, api);
       persistAccounts(this.accounts);
       await persistAccountToFirebase(accountId, this.accounts.get(accountId));
@@ -1691,73 +1981,37 @@ async removeAccount(accountId, ownerUid = "") {
 
   async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
 
-    if (typeof api.getGroupMembersByPublicLink !== "function") return null;
-
     const account = this.accounts.get(accountId) || {};
-
-    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-    let joinedForScan = false;
-
+    const capturedSession = attachZaloSessionCapture(api) || {};
     let data = null;
+    const directSession = {
+      ...(account.directSession || {}),
+      ...capturedSession,
+      secretKey: capturedSession.secretKey || account.directSession?.secretKey || "",
+      cookieHeader: capturedSession.cookieHeader || account.directSession?.cookieHeader || buildCookieHeader(account.cookie),
+      imei: account.imei || capturedSession.imei || account.directSession?.imei || "",
+      userAgent: account.userAgent || capturedSession.userAgent || account.directSession?.userAgent || "",
+    };
 
     try {
-
-      if (typeof api.joinGroupLink === "function") {
-
-        const joinResult = await this.joinGroup(accountId, groupLink);
-
-        joinedForScan = !!(joinResult?.success && !joinResult?.alreadyMember);
-
-        if (joinedForScan) await delay(3000);
-
-      }
-
-      data = await api.getGroupMembersByPublicLink({
-
-      link: groupLink,
-
-      imei: account.imei || "",
-
-    });
-
+      account.directSession = directSession;
+      data = await scanGroupMembersByPublicLinkDirect({
+        session: directSession,
+        link: groupLink,
+      });
     } catch (err) {
-
-      if (joinedForScan && typeof api.leaveGroup === "function") {
-
-        try {
-
-          const joinedGroupId = await this._findJoinedGroupIdByLink(api, groupLink);
-
-          if (joinedGroupId) await api.leaveGroup(joinedGroupId, true);
-
-        } catch (leaveErr) {
-
-          console.warn("[getGroupMembers] roi nhom sau loi scan link that bai:", leaveErr.message);
-
-        }
-
+      if (typeof api.getGroupMembersByPublicLink !== "function") {
+        throw err;
       }
 
-      throw err;
-
+      console.warn("[getGroupMembers] direct public-link scan loi, thu fallback custom API:", err.message);
+      data = await api.getGroupMembersByPublicLink({
+        link: groupLink,
+        imei: directSession.imei || "",
+      });
     }
 
     const groupId = String(data?.groupId || "").trim();
-
-    if (joinedForScan && groupId && typeof api.leaveGroup === "function") {
-
-      try {
-
-        await api.leaveGroup(groupId, true);
-
-      } catch (err) {
-
-        console.warn("[getGroupMembers] roi nhom sau khi quet link loi:", err.message);
-
-      }
-
-    }
 
     const memberIds = [...new Set((data?.memberIds || []).map((id) => normalizeGroupMemberId(id)).filter(Boolean))];
 
@@ -1829,7 +2083,7 @@ async removeAccount(accountId, ownerUid = "") {
 
       groupId,
 
-      groupLink,
+      groupLink: data?.groupLink || groupLink,
 
       groupName: data?.groupName || "Nhóm Zalo",
 
@@ -1873,6 +2127,8 @@ async removeAccount(accountId, ownerUid = "") {
 
       const groupId = String(groupLink ? "" : (rawGroupId || rawGroupLink)).trim();
 
+      let publicLinkError = "";
+
       if (groupLink) {
 
         try {
@@ -1887,6 +2143,7 @@ async removeAccount(accountId, ownerUid = "") {
 
         } catch (err) {
 
+          publicLinkError = err?.message || String(err) || "";
           console.warn("[getGroupMembers] quét link bằng web API lỗi:", err.message);
 
         }
@@ -2118,13 +2375,15 @@ async removeAccount(accountId, ownerUid = "") {
 
         success: false,
 
-        error: "Nick này chưa tham gia nhóm này hoặc không tìm thấy groupId trong danh sách nhóm đã tham gia.",
+        error: publicLinkError
+          ? `Không quét được link nhóm công khai: ${publicLinkError}`
+          : "Không quét được link nhóm công khai hoặc link không hợp lệ.",
 
         groupLink,
 
         total: 0,
 
-        source: "joinedGroupsOnly",
+        source: "publicLinkWebApi",
 
       };
 
