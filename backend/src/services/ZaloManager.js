@@ -2216,6 +2216,7 @@ async removeAccount(accountId, ownerUid = "") {
   }
 
 async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
+  console.log(`[_getGroupMembersViaPublicLink] Bắt đầu quét link: ${groupLink}`);
     const account = this.accounts.get(accountId);
     const session = account?.directSession || {};
 
@@ -2369,36 +2370,28 @@ async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
 
 
 
-        if (!group && typeof api.getGroupInfo2 === "function") {
-
-          res = await api.getGroupInfo2(groupId);
-
-          group = res?.data || res?.groupInfo || res;
-
-        }
-
-
-
-        if (!group) {
-          if (groupLink) {
-            try {
-              const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
-
-              if (publicLinkResult?.success && publicLinkResult.members?.length) {
-                return publicLinkResult;
-              }
-            } catch (err) {
-              console.warn("[getGroupMembers] fallback public-link sau getGroupInfo loi:", err.message);
-            }
+       if (!groupId && groupLink) {
+        try {
+          console.log(`[getGroupMembers] Thử quét public link: ${groupLink}`);
+          const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
+          
+          if (publicLinkResult?.success && publicLinkResult.members?.length > 0) {
+            console.log(`[getGroupMembers] ✅ Public link thành công: ${publicLinkResult.members.length} thành viên`);
+            return publicLinkResult;
           }
+        } catch (err) {
+          console.error("[getGroupMembers] Public link error:", err.message);
+          publicLinkError = err.message;
+        }
+      }
 
-          return {
-
-            success: false,
-
-            error: "Không tìm thấy nhóm. Hãy chọn đúng nick đang nằm trong nhóm này.",
-
-          };
+      return {
+        success: false,
+        error: publicLinkError || "Không tìm thấy nhóm hoặc không quét được link công khai.",
+        groupLink,
+        total: 0,
+        source: "publicLinkFailed",
+      };
 
         }
 
