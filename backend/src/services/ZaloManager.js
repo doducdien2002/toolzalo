@@ -1131,10 +1131,10 @@ async function scanGroupMembersByPublicLinkDirect({ session, link }) {
   const workers = Array.from({ length: Math.min(4, chunks.length) }, async () => {
     while (chunkIndex < chunks.length) {
       const current = chunks[chunkIndex++];
-   const data = await client.post(
-    "https://tt-profile-wpa.chat.zalo.me/api/social/friend/getprofiles/v2?zpw_ver=678&zpw_type=30&nretry=0",
-    { friend_pversion_map: current }
-);
+      const data = await client.post(
+        "https://tt-profile-wpa.chat.zalo.me/api/social/group/members?zpw_ver=678&zpw_type=30&nretry=0",
+        { friend_pversion_map: current }
+      );
 
       const profileData = getProfileContainer(data);
 
@@ -2214,86 +2214,146 @@ async removeAccount(accountId, ownerUid = "") {
     return "";
 
   }
-
-async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
-  console.log(`[_getGroupMembersViaPublicLink] Bắt đầu quét link: ${groupLink}`);
+// Thêm hàm này vào class ZaloManager
+async ensureDirectSession(accountId) {
     const account = this.accounts.get(accountId);
-    const session = account?.directSession || {};
+    if (!account) throw new Error("Account không tồn tại");
 
+    let session = account.directSession || {};
+
+    // Nếu chưa có secretKey hoặc lỗi session
+    if (!session.secretKey || !hasUsableAesSessionKey(session.secretKey)) {
+        console.log(`[EnsureSession] Refreshing direct session for ${accountId}...`);
+        
+        try {
+            const refreshed = await refreshZaloDirectSessionKey({
+                cookieHeader: buildCookieHeader(account.cookie),
+                userAgent: account.userAgent || account.info?.userAgent,
+                imei: account.imei || uuidv4()
+            });
+
+            // Cập nhật lại account
+            account.directSession = refreshed;
+            this.accounts.set(accountId, account);
+
+            console.log(`[EnsureSession] ✅ Refresh thành công cho ${accountId}`);
+            return refreshed;
+        } catch (err) {
+            console.error(`[EnsureSession] ❌ Refresh thất bại:`, err.message);
+            throw new Error("Không thể refresh session. Vui lòng đăng nhập lại tài khoản.");
+        }
+    }
+
+    return session;
+}
+async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
+  await this.ensureDirectSession(accountId);
+    const account = this.accounts.get(accountId);
+    if (!account?.directSession?.secretKey) {
+        throw new Error("Session direct (zpw_enk) chưa sẵn sàng. Hãy refresh session.");
+    }
+
+    const session = account.directSession;
     const client = makeDirectZaloClient(session);
+    const normalizedLink = normalizeGroupLinkCandidate(groupLink);
 
-    // 1. Lấy groupId từ link
+    if (!normalizedLink) throw new Error("Link nhóm không hợp lệ");
+
+    console.log(`[PublicScan] Quét: ${normalizedLink}`);
+
+    // 1. LẤY GROUP ID
     const linkInfo = await client.get(
         "https://tt-group-wpa.chat.zalo.me/api/group/link/ginfo",
-        { link: groupLink, mpage: 1 }
+        { link: normalizedLink, mpage: 1 }
     );
 
     const groupId = findGroupIdFromLinkInfo(linkInfo);
-    if (!groupId) throw new Error("Không tìm thấy groupId từ link");
+    if (!groupId) throw new Error("Không extract được groupId từ link");
 
-    // 2. Quét memVerList qua getmg
-    let allUids = [];
     let groupName = "Nhóm Zalo";
     let creatorId = "";
     let adminIds = new Set();
 
-    for (let page = 1; page <= 5; page++) {
-        const data = await client.post(
-            "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
-            {
-                grids: [groupId],
-                avatar_size: 160,
-                member_avatar_size: 160,
-                mpage: page,
-                mcount: 500,
-                imei: session.imei || ""
+    // 2. QUÉT UID QUA GETMG
+    const memberIds = [];
+    const addId = (val) => {
+        const id = normalizeGroupMemberId(val);
+        if (id && !memberIds.includes(id)) memberIds.push(id);
+    };
+
+    for (let page = 1; page <= 15; page++) {
+        await new Promise(r => setTimeout(r, 900 + Math.random() * 600));
+
+        try {
+            const data = await client.post(
+                "https://tt-group-wpa.chat.zalo.me/api/group/getmg?zpw_ver=678&zpw_type=30&nretry=0",
+                {
+                    grids: [groupId],
+                    avatar_size: 160,
+                    member_avatar_size: 160,
+                    mpage: page,
+                    mcount: 500,
+                    imei: session.imei || ""
+                }
+            );
+
+            const group = findGroupInfoFromGetMg(data, groupId);
+            if (!group) break;
+
+            if (page === 1) {
+                groupName = group.name || group.groupName || groupName;
+                creatorId = String(group.creatorId || "");
+                if (group.adminIds) adminIds = new Set(group.adminIds.map(String));
             }
-        );
 
-        const group = findGroupInfoFromGetMg(data, groupId);
-        if (!group) break;
+            // Ưu tiên memVerList
+            [group.memVerList, group.memberIds, group.members, group.currentMems]
+                .forEach(src => toList(src).forEach(addId));
 
-        if (page === 1) {
-            groupName = group.name || groupName;
-            creatorId = String(group.creatorId || "");
-            if (group.adminIds) adminIds = new Set(group.adminIds.map(String));
+            const hasMore = group.hasMoreMember === true || 
+                           group.hasMoreMember === 1 || 
+                           (group.memVerList?.length || 0) >= 450;
+
+            if (!hasMore) break;
+        } catch (e) {
+            console.warn(`[getmg] Page ${page} lỗi:`, e.message);
+            break;
         }
-
-        const memVerList = group.memVerList || [];
-        for (const item of memVerList) {
-            const uid = normalizeGroupMemberId(item);
-            if (uid && !allUids.includes(uid)) allUids.push(uid);
-        }
-
-        if (group.hasMoreMember !== true) break;
     }
 
-    if (allUids.length === 0) throw new Error("Không lấy được UID nào");
+    if (memberIds.length < 10) {
+        throw new Error(`Chỉ lấy được ${memberIds.length} UID. Nhóm có thể private.`);
+    }
 
-    // 3. Batch lấy tên + avatar (getprofiles/v2)
+    // 3. LẤY PROFILE
     const profiles = [];
-    const BATCH_SIZE = 50;
+    const BATCH_SIZE = 35;
 
-    for (let i = 0; i < allUids.length; i += BATCH_SIZE) {
-        const batch = allUids.slice(i, i + BATCH_SIZE).map(uid => `${uid}_0`);
+    for (let i = 0; i < memberIds.length; i += BATCH_SIZE) {
+        const batch = memberIds.slice(i, i + BATCH_SIZE)
+            .map(uid => String(uid).includes("_") ? uid : `${uid}_0`);
 
-        const res = await client.post(
-            "https://tt-profile-wpa.chat.zalo.me/api/social/friend/getprofiles/v2?zpw_ver=678&zpw_type=30&nretry=0",
-            { friend_pversion_map: batch }
-        );
+        await new Promise(r => setTimeout(r, 700));
 
-        const container = getProfileContainer(res);
-        if (Array.isArray(container)) profiles.push(...container);
-        else if (container) profiles.push(...Object.values(container));
+        try {
+            const res = await client.post(
+                "https://tt-profile-wpa.chat.zalo.me/api/social/friend/getprofiles/v2?zpw_ver=678&zpw_type=30&nretry=0",
+                { friend_pversion_map: batch }
+            );
 
-        await new Promise(r => setTimeout(r, 400));
+            const container = getProfileContainer(res);
+            if (Array.isArray(container)) profiles.push(...container);
+            else if (container) profiles.push(...Object.values(container));
+        } catch (e) {
+            console.warn(`[Profile] Batch ${i} lỗi:`, e.message);
+        }
     }
 
-    // Xây dựng danh sách member
-    const members = allUids.map((uid, idx) => {
+    // 4. BUILD MEMBERS
+    const members = memberIds.map((uid, idx) => {
         const p = profiles.find(pr => normalizeGroupMemberId(pr) === uid) || {};
         return formatGroupMember({ id: uid, ...p }, idx, creatorId, adminIds);
-    });
+    }).filter(Boolean);
 
     return {
         success: true,
@@ -2301,10 +2361,9 @@ async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
         groupId,
         groupName,
         total: members.length,
-        source: "publicLinkFixed"
+        source: "publicLinkFixed_vFinal"
     };
 }
-
   async getGroupMembers(accountId, groupTarget) {
 
     const api = this.getApi(accountId);
@@ -2370,31 +2429,24 @@ async _getGroupMembersViaPublicLink(accountId, api, groupLink) {
 
 
 
-       if (!groupId && groupLink) {
-        try {
-          console.log(`[getGroupMembers] Thử quét public link: ${groupLink}`);
-          const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
-          
-          if (publicLinkResult?.success && publicLinkResult.members?.length > 0) {
-            console.log(`[getGroupMembers] ✅ Public link thành công: ${publicLinkResult.members.length} thành viên`);
+        if (!group && typeof api.getGroupInfo2 === "function") {
+
+          res = await api.getGroupInfo2(groupId);
+
+          group = res?.data || res?.groupInfo || res;
+
+        }
+
+
+
+      if (!group) {
+    if (groupLink) {
+        const publicLinkResult = await this._getGroupMembersViaPublicLink(accountId, api, groupLink);
+        if (publicLinkResult?.success && publicLinkResult.members?.length) {
             return publicLinkResult;
-          }
-        } catch (err) {
-          console.error("[getGroupMembers] Public link error:", err.message);
-          publicLinkError = err.message;
         }
-      }
-
-      return {
-        success: false,
-        error: publicLinkError || "Không tìm thấy nhóm hoặc không quét được link công khai.",
-        groupLink,
-        total: 0,
-        source: "publicLinkFailed",
-      };
-
-        }
-
+    }
+}
 
 
         let joinedGroupLink = getGroupJoinLink(group);
