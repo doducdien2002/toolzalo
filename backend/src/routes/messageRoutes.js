@@ -139,11 +139,36 @@ function normalizeSeedMessage(m, fallbackThreadId = "") {
   return {
     msgId: m.msgId || m.cliMsgId || m.clientId || "",
     threadId: String(m.toId || m.grid || m.toid || fallbackThreadId || ""),
+    senderId: String(m.uidFrom || m.senderId || m.userId || m.globalId || ""),
     senderName: m.dName || m.senderName || m.displayName || "",
     content: String(content || "").trim(),
     timestamp: Number(m.ts || m.timestamp || Date.now()),
     attachments,
   };
+}
+
+function buildSenderMatchedSeedPlan(messages = [], accountIds = []) {
+  let accountIndex = -1;
+  let lastSenderKey = null;
+
+  return messages.map((message) => {
+    const senderKey =
+      message.senderId ||
+      message.senderName ||
+      `${message.threadId || "group"}:${message.timestamp || ""}`;
+
+    if (senderKey !== lastSenderKey) {
+      accountIndex = (accountIndex + 1) % accountIds.length;
+      lastSenderKey = senderKey;
+    }
+
+    return {
+      message,
+      accountId: accountIds[accountIndex],
+      sourceSenderKey: senderKey,
+      sourceSenderName: message.senderName || message.senderId || "Nguoi gui",
+    };
+  });
 }
 
 async function loadGroupMessages(api, threadId, limit) {
@@ -214,12 +239,13 @@ messageRoutes.post("/seed-groups", async (req, res) => {
     }
 
     const results = [];
-    for (let i = 0; i < seedMessages.length; i++) {
-      const accountId = usableAccountIds[i % usableAccountIds.length];
+    const seedPlan = buildSenderMatchedSeedPlan(seedMessages, usableAccountIds);
+
+    for (let i = 0; i < seedPlan.length; i++) {
+      const { message: msg, accountId, sourceSenderName } = seedPlan[i];
       const api = zaloManager.getApi(accountId);
       const accInfo = zaloManager.getAccounts().find((a) => a.accountId === accountId);
       const accName = accInfo?.name || accountId;
-      const msg = seedMessages[i];
 
       if (!api) {
         results.push({ index: i + 1, accountId, accountName: accName, success: false, error: "Tài khoản chưa đăng nhập." });
@@ -257,6 +283,7 @@ messageRoutes.post("/seed-groups", async (req, res) => {
           index: i + 1,
           accountId,
           accountName: accName,
+          sourceSenderName,
           targetThreadId,
           success: true,
           textLength: text.length,
@@ -269,6 +296,7 @@ messageRoutes.post("/seed-groups", async (req, res) => {
           index: i + 1,
           accountId,
           accountName: accName,
+          sourceSenderName,
           success: false,
           error: err?.message || String(err),
         };

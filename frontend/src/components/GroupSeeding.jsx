@@ -55,10 +55,11 @@ export function GroupSeeding({ socket }) {
   useEffect(() => {
     if (!socket) return;
 
-    const onProgress = ({ done, total, accountName, success, error, imageCount, textLength }) => {
+    const onProgress = ({ done, total, accountName, sourceSenderName, success, error, imageCount, textLength }) => {
       setProgress({ done, total });
       if (success) {
-        addLog(`[${done}/${total}] ${accountName || "Tai khoan"} da seed ${textLength ? "text" : ""}${imageCount ? ` + ${imageCount} anh` : ""}`, "success");
+        const source = sourceSenderName ? `tu ${sourceSenderName} -> ` : "";
+        addLog(`[${done}/${total}] ${source}${accountName || "Tai khoan"} da seed ${textLength ? "text" : ""}${imageCount ? ` + ${imageCount} anh` : ""}`, "success");
       } else {
         addLog(`[${done}/${total}] Loi ${accountName || "tai khoan"}: ${error}`, "error");
       }
