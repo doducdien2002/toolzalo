@@ -2,6 +2,7 @@ import { Router } from "express";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
+import { ThreadType } from "zca-js";
 
 export const messageRoutes = Router();
 
@@ -44,6 +45,258 @@ messageRoutes.post("/upload-images", upload.array("images", 10), (req, res) => {
   }));
 
   res.json({ success: true, files });
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+const clampNumber = (value, fallback, min, max) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+};
+
+function normalizeGroupInput(input = "") {
+  const s = String(input || "").trim();
+  if (!s) return "";
+  if (/^https?:\/\/zalo\.me\/g\//i.test(s)) return s.replace(/^http:\/\//i, "https://");
+  if (/^zalo\.me\/g\//i.test(s)) return `https://${s}`;
+  if (s.includes("/")) return s;
+  return s;
+}
+
+function extractGroupIdFromLinkInfo(data) {
+  const candidates = [
+    data?.groupId,
+    data?.grid,
+    data?.id,
+    data?.data?.groupId,
+    data?.data?.grid,
+    data?.data?.id,
+    data?.groupInfo?.groupId,
+    data?.groupInfo?.grid,
+    data?.groupInfo?.id,
+    data?.data?.groupInfo?.groupId,
+    data?.data?.groupInfo?.grid,
+    data?.data?.groupInfo?.id,
+  ];
+  return String(candidates.find(Boolean) || "");
+}
+
+async function resolveGroupThreadId(api, input) {
+  const value = normalizeGroupInput(input);
+  if (!value) return "";
+  if (!/^https?:\/\/zalo\.me\/g\//i.test(value)) return value;
+
+  if (typeof api.getGroupLinkInfo === "function") {
+    const info = await api.getGroupLinkInfo({ link: value, memberPage: 1 });
+    const groupId = extractGroupIdFromLinkInfo(info);
+    if (groupId) return groupId;
+  }
+
+  if (typeof api.getGroupLinkDetail === "function") {
+    const detail = await api.getGroupLinkDetail(value);
+    const groupId = extractGroupIdFromLinkInfo(detail);
+    if (groupId) return groupId;
+  }
+
+  throw new Error("Không resolve được link nhóm. Hãy nhập ID nhóm nếu tài khoản đã ở trong nhóm đó.");
+}
+
+function normalizeSeedMessage(m, fallbackThreadId = "") {
+  let content = "";
+  if (typeof m.content === "string") {
+    content = m.content;
+  } else if (m.content && typeof m.content === "object") {
+    content = m.content.title || m.content.msg || "";
+  }
+  content = content || m.msg || m.message || "";
+
+  const attachments = [];
+  const addImage = (url, extra = {}) => {
+    if (!url) return;
+    attachments.push({
+      type: "image",
+      url,
+      hdUrl: extra.hdUrl || "",
+      previewUrl: extra.previewUrl || url,
+      name: extra.name || "seed_image.jpg",
+    });
+  };
+
+  addImage(m.content?.normalUrl, { hdUrl: m.content?.hdUrl, previewUrl: m.content?.thumb });
+  addImage(m.content?.thumb);
+
+  (m.attachments || m.attachment || []).forEach((att, index) => {
+    if (!att) return;
+    if (att.type && att.type !== "image" && !att.url && !att.normalUrl && !att.hdUrl) return;
+    addImage(att.hdUrl || att.normalUrl || att.url || att.previewUrl || att.thumb, {
+      hdUrl: att.hdUrl,
+      previewUrl: att.previewUrl || att.thumb,
+      name: att.name || `seed_image_${index + 1}.jpg`,
+    });
+  });
+
+  return {
+    msgId: m.msgId || m.cliMsgId || m.clientId || "",
+    threadId: String(m.toId || m.grid || m.toid || fallbackThreadId || ""),
+    senderName: m.dName || m.senderName || m.displayName || "",
+    content: String(content || "").trim(),
+    timestamp: Number(m.ts || m.timestamp || Date.now()),
+    attachments,
+  };
+}
+
+async function loadGroupMessages(api, threadId, limit) {
+  let msgData = null;
+
+  if (typeof api.getMessageHistory === "function") {
+    msgData = await api.getMessageHistory(threadId, 1, { count: limit });
+  } else if (typeof api.getMsgList === "function") {
+    msgData = await api.getMsgList({ threadId, type: 1, count: limit });
+  } else if (typeof api.getMessages === "function") {
+    msgData = await api.getMessages(threadId, 1, limit);
+  } else {
+    throw new Error("API tài khoản này không hỗ trợ đọc lịch sử tin nhắn nhóm.");
+  }
+
+  const raw =
+    msgData?.data?.msgs ||
+    msgData?.groupMsgs ||
+    msgData?.msgs ||
+    msgData?.messages ||
+    (Array.isArray(msgData) ? msgData : []);
+
+  return raw.map((m) => normalizeSeedMessage(m, threadId));
+}
+
+// Copy tin nhắn/ảnh từ nhóm nguồn sang nhóm đích.
+messageRoutes.post("/seed-groups", async (req, res) => {
+  const zaloManager = req.app.get("zaloManager");
+  const {
+    accountIds = [],
+    sourceGroup = "",
+    targetGroup = "",
+    includeText = true,
+    includeImages = true,
+    messageLimit = 10,
+    accountLimit = 1,
+    delayMin = 3,
+    delayMax = 8,
+  } = req.body;
+
+  const selectedAccountIds = Array.isArray(accountIds) ? accountIds.filter(Boolean) : [];
+  if (!selectedAccountIds.length) return res.status(400).json({ success: false, error: "Chưa chọn tài khoản seeding." });
+  if (!String(sourceGroup).trim()) return res.status(400).json({ success: false, error: "Chưa nhập group nguồn." });
+  if (!String(targetGroup).trim()) return res.status(400).json({ success: false, error: "Chưa nhập group đích." });
+  if (!includeText && !includeImages) return res.status(400).json({ success: false, error: "Hãy bật chuyển tiếp tin nhắn hoặc ảnh." });
+
+  const maxMessages = clampNumber(messageLimit, 10, 1, 200);
+  const maxAccounts = clampNumber(accountLimit, selectedAccountIds.length, 1, selectedAccountIds.length);
+  const minDelay = clampNumber(delayMin, 3, 0, 3600);
+  const maxDelay = clampNumber(delayMax, Math.max(minDelay, 8), minDelay, 3600);
+  const usableAccountIds = selectedAccountIds.slice(0, maxAccounts);
+  const io = req.app.get("io");
+
+  try {
+    const sourceApi = zaloManager.getApi(usableAccountIds[0]);
+    if (!sourceApi) return res.status(401).json({ success: false, error: "Tài khoản đọc group nguồn chưa đăng nhập." });
+
+    const sourceThreadId = await resolveGroupThreadId(sourceApi, sourceGroup);
+    const sourceMessages = await loadGroupMessages(sourceApi, sourceThreadId, Math.max(maxMessages * 3, maxMessages));
+    const seedMessages = sourceMessages
+      .filter((m) => !m.isRecalled)
+      .filter((m) => (includeText && m.content) || (includeImages && m.attachments.length))
+      .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
+      .slice(-maxMessages);
+
+    if (!seedMessages.length) {
+      return res.status(404).json({ success: false, error: "Không tìm thấy tin nhắn phù hợp trong group nguồn." });
+    }
+
+    const results = [];
+    for (let i = 0; i < seedMessages.length; i++) {
+      const accountId = usableAccountIds[i % usableAccountIds.length];
+      const api = zaloManager.getApi(accountId);
+      const accInfo = zaloManager.getAccounts().find((a) => a.accountId === accountId);
+      const accName = accInfo?.name || accountId;
+      const msg = seedMessages[i];
+
+      if (!api) {
+        results.push({ index: i + 1, accountId, accountName: accName, success: false, error: "Tài khoản chưa đăng nhập." });
+        continue;
+      }
+
+      try {
+        const targetThreadId = await resolveGroupThreadId(api, targetGroup);
+        const text = includeText ? msg.content : "";
+        const imageSources = includeImages
+          ? msg.attachments.map((att) => ({
+              type: "url",
+              value: att.hdUrl || att.url || att.previewUrl,
+              previewUrl: att.previewUrl || att.url || att.hdUrl,
+              originalName: att.name || "seed_image.jpg",
+            })).filter((src) => src.value)
+          : [];
+
+        let sendResult;
+        if (imageSources.length) {
+          sendResult = await zaloManager.sendChatImages({
+            accountId,
+            threadId: targetThreadId,
+            type: "group",
+            peerName: "Group seeding",
+            messageText: text,
+            imageSources,
+          });
+          if (!sendResult.success) throw new Error(sendResult.error || sendResult.message || "Gửi ảnh thất bại.");
+        } else {
+          sendResult = await api.sendMessage({ msg: text }, targetThreadId, ThreadType.Group);
+        }
+
+        const row = {
+          index: i + 1,
+          accountId,
+          accountName: accName,
+          targetThreadId,
+          success: true,
+          textLength: text.length,
+          imageCount: imageSources.length,
+        };
+        results.push(row);
+        io?.emit("seed:progress", { done: i + 1, total: seedMessages.length, ...row });
+      } catch (err) {
+        const row = {
+          index: i + 1,
+          accountId,
+          accountName: accName,
+          success: false,
+          error: err?.message || String(err),
+        };
+        results.push(row);
+        io?.emit("seed:progress", { done: i + 1, total: seedMessages.length, ...row });
+      }
+
+      if (i < seedMessages.length - 1) {
+        await sleep(randomInt(minDelay, maxDelay) * 1000);
+      }
+    }
+
+    const successCount = results.filter((r) => r.success).length;
+    const failCount = results.length - successCount;
+    io?.emit("seed:done", { total: results.length, successCount, failCount });
+
+    return res.json({
+      success: true,
+      sourceThreadId,
+      total: results.length,
+      successCount,
+      failCount,
+      results,
+    });
+  } catch (err) {
+    io?.emit("seed:error", { message: err?.message || String(err) });
+    return res.status(500).json({ success: false, error: err?.message || String(err) });
+  }
 });
 
 // ─── ADD FRIEND (đơn lẻ) ─────────────────────────────────────────────────────

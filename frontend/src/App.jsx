@@ -13,6 +13,7 @@ import styles from "./App.module.css";
 import { MessageByPhone }   from "./components/MessageByPhone";
 import { MessageByFriends } from "./components/MessageByFriends";
 import { MessageByGroup }   from "./components/MessageByGroup";
+import { GroupSeeding }     from "./components/GroupSeeding";
 import { ToastContainer }   from "./components/GroupInteraction";
 import GroupSearch from "./components/GroupSearch";
 import { ZaloBrowser } from "./components/ZaloBrowser";
@@ -56,6 +57,7 @@ const NAV = [
       { id: "msg-phone",   label: "Theo Số Điện Thoại" },
       { id: "msg-friends", label: "Theo Bạn Bè" },
       { id: "msg-group",   label: "Theo Nhóm" },
+      { id: "msg-seeding", label: "Seeding Nhóm" },
     ],
   },
    {
@@ -663,6 +665,7 @@ function MainApp() {
       case "msg-phone":         return <MessageByPhone   socket={socket} />;
       case "msg-friends":       return <MessageByFriends socket={socket} />;
       case "msg-group":         return <MessageByGroup   socket={socket} />;
+      case "msg-seeding":       return <GroupSeeding     socket={socket} />;
       case "friend-add":        return <UsageGuide />;
       case "friend-manage":     return <ComingSoon icon="📂" label="Quản lý kết bạn" />;
       case "util-search-group": return <GroupSearch />;
